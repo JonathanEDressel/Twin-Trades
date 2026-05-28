@@ -428,10 +428,10 @@ export default function AdminUsersScreen() {
 
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.primary },
+  safe: { flex: 1, backgroundColor: colors.background },
   list: { paddingBottom: spacing.xl },
   listHeader: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.background,
     paddingHorizontal: spacing.md,
     paddingTop: spacing.md,
     shadowColor: '#000',

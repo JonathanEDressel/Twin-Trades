@@ -11,13 +11,14 @@ import {
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
-import { fetchBrokerageConnections, initiateOAuth, disconnectBrokerage, fetchAvailableBrokerages } from '@/services/brokerage';
+import { fetchBrokerageConnections, initiateOAuth, handleOAuthCallback, disconnectBrokerage, fetchAvailableBrokerages } from '@/services/brokerage';
 import { BrokerageConnection } from '@/models/Brokerage';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
 import { colors, spacing, typography, radius, shadow } from '@/helpers/designTokens';
 import * as Linking from 'expo-linking';
+import { setPendingSlug } from '@/services/joinContext';
 
 function ScreenHeader({ title }: { title: string }) {
   return (
@@ -49,6 +50,21 @@ export default function BrokeragesScreen() {
     setLoading(true);
     try {
       const { auth_url } = await initiateOAuth(slug);
+
+      // Simulated adapter returns a twintrades:// deep link directly —
+      // parse it and complete the OAuth handshake in-app without a browser.
+      if (auth_url.startsWith('twintrades://')) {
+        const parsed = new URL(auth_url);
+        const code = parsed.searchParams.get('code') ?? '';
+        const state = parsed.searchParams.get('state') ?? '';
+        const urlSlug = parsed.searchParams.get('slug') ?? slug;
+        await handleOAuthCallback({ code, state, brokerage_slug: urlSlug });
+        refetchBrokerages();
+        setToast({ message: 'Simulated account connected.', variant: 'success' });
+        return;
+      }
+
+      setPendingSlug(slug);
       await Linking.openURL(auth_url);
     } catch {
       setToast({ message: 'Failed to initiate connection.', variant: 'error' });
@@ -91,7 +107,9 @@ export default function BrokeragesScreen() {
                 <View style={styles.brokerageRow}>
                   <Ionicons name="checkmark-circle" size={20} color={colors.success} />
                   <Text style={styles.brokerageSlug}>
-                    {b.brokerage_slug.charAt(0).toUpperCase() + b.brokerage_slug.slice(1)}
+                    {b.brokerage_slug === 'simulated'
+                      ? 'Simulated (Test)'
+                      : b.brokerage_slug.charAt(0).toUpperCase() + b.brokerage_slug.slice(1)}
                   </Text>
                   <TouchableOpacity onPress={() => handleDisconnect(b)}>
                     <Text style={styles.disconnectText}>Disconnect</Text>
@@ -144,7 +162,7 @@ const headerStyles = StyleSheet.create({
 });
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.primary },
+  safe: { flex: 1, backgroundColor: colors.background },
   scroll: { padding: spacing.md, paddingBottom: spacing.xl },
   card: {
     backgroundColor: colors.surface,

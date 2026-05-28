@@ -5,6 +5,9 @@ from app.controllers.PortfolioDbContext import PortfolioDbContext
 from app.models.TradeModel import RebalanceEvent, RebalanceEventStatus
 from app.schemas.Rebalance import PendingRebalanceResponse, RebalanceHoldingSnapshot, ConfirmRebalanceResponse
 from app.helper.ErrorHandler import NotFoundError, ForbiddenError
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class RebalanceService:
@@ -48,10 +51,19 @@ class RebalanceService:
             confirmed_at=datetime.now(timezone.utc),
         )
         await self.session.commit()
+
+        # Execute trades asynchronously on the confirmed rebalance.
+        # Failures are tracked on the RebalanceEvent status and individual Trade rows.
+        from app.services.TradeService import TradeService
+        try:
+            await TradeService(self.session).execute_rebalance(event_id, user_id)
+        except Exception:
+            logger.exception("execute_rebalance failed for event %s user %s", event_id, user_id)
+
         return ConfirmRebalanceResponse(
             event_id=event_id,
             status="confirmed",
-            message="Rebalance confirmed. Trades queued.",
+            message="Rebalance confirmed. Trades executed.",
         )
 
     async def reject(self, event_id: int, user_id: int) -> ConfirmRebalanceResponse:

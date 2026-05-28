@@ -13,8 +13,8 @@ router = APIRouter(prefix="/brokerages", tags=["brokerages"])
 
 
 @router.get("/available", response_model=list[str])
-async def list_available(_current_user=Depends(get_current_user)):
-    return BrokerageFactory.list_available()
+async def list_available(current_user=Depends(get_current_user)):
+    return BrokerageFactory.list_available(role=current_user.role.value)
 
 
 @router.get("/connections", response_model=list[BrokerageConnectionResponse])

@@ -23,3 +23,6 @@ class AlpacaAdapter(IBrokerageAdapter):
 
     async def get_positions(self, access_token_enc: str) -> list[dict]:
         raise NotImplementedError("Alpaca integration is coming soon.")
+
+    async def get_quote(self, ticker: str) -> Decimal:
+        raise NotImplementedError("Alpaca integration is coming soon.")

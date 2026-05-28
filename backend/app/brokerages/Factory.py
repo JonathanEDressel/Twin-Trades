@@ -19,5 +19,11 @@ class BrokerageFactory:
         return _registry[slug]
 
     @staticmethod
-    def list_available() -> list[str]:
-        return sorted(slug for slug, adapter in _registry.items() if adapter.IS_AVAILABLE)
+    def list_available(role: str | None = None) -> list[str]:
+        admin_roles = {"admin", "ultimate_admin"}
+        return sorted(
+            slug
+            for slug, adapter in _registry.items()
+            if adapter.IS_AVAILABLE
+            and (not adapter.IS_ADMIN_ONLY or role in admin_roles)
+        )

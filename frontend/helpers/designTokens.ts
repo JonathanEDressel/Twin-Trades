@@ -1,17 +1,35 @@
 export const colors = {
-  primary: '#F0F4FF',
-  accent: '#5B4FE9',
-  accentHover: '#4A40C8',
+  // App backgrounds
+  background: '#F0F4FF',
   surface: '#FFFFFF',
   card: '#FFFFFF',
   border: '#E4E2F5',
+
+  // Brand accents
+  accent: '#3D8BF5',
+  accentHover: '#2B6FDF',
+  accentTeal: '#00C9A7',
+
+  // Text
   textPrimary: '#1A1A2E',
   textMuted: '#6B7280',
-  success: '#10B981',
+
+  // Status
+  success: '#00C9A7',
   danger: '#EF4444',
   warning: '#F59E0B',
-  info: '#06B6D4',
+  info: '#3D8BF5',
+
+  // Auth screens (light theme — kept separate)
+  primary: '#F0F4FF',
+  authSurface: '#FFFFFF',
+  authBorder: '#E4E2F5',
+  authTextPrimary: '#1A1A2E',
+  authTextMuted: '#6B7280',
 } as const;
+
+/** Blue → teal gradient used on primary buttons and key accent elements. */
+export const accentGradient: [string, string] = ['#3D8BF5', '#00C9A7'];
 
 export const spacing = {
   xs: 4,

@@ -68,7 +68,7 @@ export default function AdminChangelogScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.primary },
+  safe: { flex: 1, backgroundColor: colors.background },
   list: { padding: spacing.md },
   title: { ...typography.title, color: colors.textPrimary, marginBottom: spacing.md },
   row: {

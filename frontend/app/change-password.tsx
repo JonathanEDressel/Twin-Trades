@@ -73,7 +73,7 @@ export default function ChangePasswordScreen() {
         <TextInput
           style={styles.input}
           placeholder="Current password"
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={colors.authTextMuted}
           secureTextEntry
           value={currentPassword}
           onChangeText={setCurrentPassword}
@@ -81,7 +81,7 @@ export default function ChangePasswordScreen() {
         <TextInput
           style={styles.input}
           placeholder="New password"
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={colors.authTextMuted}
           secureTextEntry
           value={newPassword}
           onChangeText={setNewPassword}
@@ -111,14 +111,14 @@ const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.primary },
   container: { flexGrow: 1, padding: spacing.lg, justifyContent: 'center' },
   logo: { width: 120, height: 120, alignSelf: 'center', marginBottom: spacing.lg },
-  title: { ...typography.title, color: colors.textPrimary, marginBottom: spacing.xs },
-  subtitle: { ...typography.body, color: colors.textMuted, marginBottom: spacing.xl },
+  title: { ...typography.title, color: colors.authTextPrimary, marginBottom: spacing.xs },
+  subtitle: { ...typography.body, color: colors.authTextMuted, marginBottom: spacing.xl },
   input: {
-    backgroundColor: colors.surface,
-    color: colors.textPrimary,
+    backgroundColor: colors.authSurface,
+    color: colors.authTextPrimary,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.authBorder,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 4,
     marginBottom: spacing.sm,

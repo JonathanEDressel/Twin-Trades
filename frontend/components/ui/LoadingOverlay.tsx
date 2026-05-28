@@ -13,7 +13,7 @@ export function LoadingOverlay() {
 const styles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(13,13,15,0.7)',
+    backgroundColor: 'rgba(240,244,255,0.85)',
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 100,

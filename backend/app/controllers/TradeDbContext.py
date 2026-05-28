@@ -1,5 +1,5 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_
+from sqlalchemy import select, func, and_, update
 from datetime import datetime
 from app.models.TradeModel import Trade, TradeStatus
 
@@ -65,8 +65,24 @@ class TradeDbContext:
         await self.session.flush()
         return trade
 
-    async def update_trade_status(self, trade_id: int, status: TradeStatus, broker_order_id: str | None = None, price=None, executed_at: datetime | None = None, error_message: str | None = None) -> None:
-        # UPDATE the trade row with execution results from the brokerage API response.
-        # Set executed_at when status transitions to "filled" or "cancelled".
-        # Preserve error_message for failed trades so admins can diagnose via error_logs.
-        pass
+    async def update_trade_status(
+        self,
+        trade_id: int,
+        status: TradeStatus,
+        broker_order_id: str | None = None,
+        price=None,
+        executed_at: datetime | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        values: dict = {"status": status}
+        if broker_order_id is not None:
+            values["broker_order_id"] = broker_order_id
+        if price is not None:
+            values["price"] = price
+        if executed_at is not None:
+            values["executed_at"] = executed_at
+        if error_message is not None:
+            values["error_message"] = error_message
+        await self.session.execute(
+            update(Trade).where(Trade.id == trade_id).values(**values)
+        )

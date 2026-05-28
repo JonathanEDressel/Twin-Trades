@@ -64,7 +64,7 @@ export default function AdminDashboard() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.primary },
+  safe: { flex: 1, backgroundColor: colors.background },
   scroll: { padding: spacing.md },
   title: { ...typography.title, color: colors.textPrimary, marginBottom: spacing.md },
   statsRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md },

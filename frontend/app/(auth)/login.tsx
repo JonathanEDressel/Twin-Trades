@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Animated,
+  Easing,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -31,6 +33,42 @@ export default function LoginScreen() {
     null
   );
 
+  // Splash animation — runs every time this screen mounts
+  const [showSplash, setShowSplash] = useState(true);
+  const splashOpacity = useRef(new Animated.Value(1)).current;
+  const translateY = useRef(new Animated.Value(-700)).current;
+  const spinValue = useRef(new Animated.Value(0)).current;
+  const scale = useRef(new Animated.Value(1)).current;
+
+  const rotation = spinValue.interpolate({
+    inputRange: [0, 3],
+    outputRange: ['0deg', '1080deg'],
+  });
+
+  useEffect(() => {
+    Animated.sequence([
+      Animated.parallel([
+        Animated.timing(translateY, {
+          toValue: 0,
+          duration: 1600,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(spinValue, {
+          toValue: 3,
+          duration: 1600,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.timing(scale, { toValue: 0.8, duration: 200, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      Animated.timing(scale, { toValue: 1.15, duration: 300, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      Animated.timing(scale, { toValue: 1.0, duration: 220, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+      Animated.delay(600),
+      Animated.timing(splashOpacity, { toValue: 0, duration: 800, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+    ]).start(() => setShowSplash(false));
+  }, []);
+
   async function handleLogin() {
     if (!validateEmail(email)) {
       setToast({ message: 'Please enter a valid email address.', variant: 'error' });
@@ -61,10 +99,11 @@ export default function LoginScreen() {
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <View style={styles.root}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <Image
           source={require('@/assets/twin-trades-logo.png')}
@@ -77,7 +116,7 @@ export default function LoginScreen() {
         <TextInput
           style={styles.input}
           placeholder="Email"
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={colors.authTextMuted}
           autoCapitalize="none"
           keyboardType="email-address"
           value={email}
@@ -86,7 +125,7 @@ export default function LoginScreen() {
         <TextInput
           style={styles.input}
           placeholder="Password"
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={colors.authTextMuted}
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
@@ -111,34 +150,49 @@ export default function LoginScreen() {
         </TouchableOpacity>
       </ScrollView>
 
-      {toast && (
-        <Toast
-          message={toast.message}
-          variant={toast.variant}
-          visible
-          onHide={() => setToast(null)}
-        />
+        {toast && (
+          <Toast
+            message={toast.message}
+            variant={toast.variant}
+            visible
+            onHide={() => setToast(null)}
+          />
+        )}
+      </KeyboardAvoidingView>
+
+      {showSplash && (
+        <Animated.View style={[StyleSheet.absoluteFill, styles.splash, { opacity: splashOpacity }]}>
+          <Animated.Image
+            source={require('@/assets/twin-trades-logo.png')}
+            resizeMode="contain"
+            style={[
+              styles.splashLogo,
+              { transform: [{ translateY }, { rotate: rotation }, { scale }] },
+            ]}
+          />
+        </Animated.View>
       )}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: { flex: 1 },
   flex: { flex: 1, backgroundColor: colors.primary },
   container: {
     flexGrow: 1,
     padding: spacing.lg,
     justifyContent: 'center',
   },
-  logo: { width: 120, height: 120, alignSelf: 'center', marginBottom: spacing.lg },
-  title: { ...typography.title, color: colors.textPrimary, marginBottom: spacing.xs },
-  subtitle: { ...typography.body, color: colors.textMuted, marginBottom: spacing.xl },
+  logo: { width: 120, height: 120, alignSelf: 'center', marginBottom: spacing.lg, borderRadius: 45 },
+  title: { ...typography.title, color: colors.authTextPrimary, marginBottom: spacing.xs },
+  subtitle: { ...typography.body, color: colors.authTextMuted, marginBottom: spacing.xl },
   input: {
-    backgroundColor: colors.surface,
-    color: colors.textPrimary,
+    backgroundColor: colors.authSurface,
+    color: colors.authTextPrimary,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.authBorder,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 4,
     marginBottom: spacing.sm,
@@ -148,5 +202,16 @@ const styles = StyleSheet.create({
   link: { color: colors.accent },
   btn: { marginTop: spacing.sm },
   registerLink: { marginTop: spacing.lg, alignItems: 'center' },
-  mutedText: { ...typography.body, color: colors.textMuted },
+  mutedText: { ...typography.body, color: colors.authTextMuted },
+  splash: {
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+  },
+  splashLogo: {
+    width: 160,
+    height: 160,
+    borderRadius: 50,
+  },
 });

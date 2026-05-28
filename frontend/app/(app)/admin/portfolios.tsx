@@ -321,7 +321,7 @@ export default function AdminPortfoliosScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.primary },
+  safe: { flex: 1, backgroundColor: colors.background },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -421,7 +421,7 @@ const styles = StyleSheet.create({
   modalTitle: { ...typography.headline, color: colors.textPrimary, marginBottom: spacing.md },
   label: { ...typography.caption, color: colors.textMuted, marginBottom: spacing.xs },
   input: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.card,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,

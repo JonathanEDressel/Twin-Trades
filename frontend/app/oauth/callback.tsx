@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { handleOAuthCallback } from '@/services/brokerage';
-import { getPendingJoin, setPendingJoin } from '@/services/joinContext';
+import { getPendingJoin, setPendingJoin, getPendingSlug, setPendingSlug } from '@/services/joinContext';
 import { Toast } from '@/components/ui/Toast';
 import { colors, spacing, typography } from '@/helpers/designTokens';
 
@@ -15,7 +15,12 @@ export default function OAuthCallbackScreen() {
   }, []);
 
   async function processCallback() {
-    const { code, state, slug } = params;
+    const { code, state } = params;
+    // Webull (and other brokerages) only return `code` and `state` in the redirect.
+    // Fall back to the slug stored before the OAuth redirect was opened.
+    const slug = params.slug ?? getPendingSlug() ?? '';
+    setPendingSlug(null);
+
     if (!code || !state || !slug) {
       setError('Invalid callback parameters.');
       return;
@@ -63,7 +68,7 @@ export default function OAuthCallbackScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.primary },
+  safe: { flex: 1, backgroundColor: colors.background },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: spacing.lg },
   message: { ...typography.body, color: colors.textMuted, marginTop: spacing.md },
 });

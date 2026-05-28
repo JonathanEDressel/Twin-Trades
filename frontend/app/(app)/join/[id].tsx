@@ -17,9 +17,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Linking from 'expo-linking';
 import { fetchPortfolioDetail, joinPortfolio } from '@/services/portfolio';
 import { fetchSubscriptionStatus } from '@/services/subscription';
-import { fetchBrokerageConnections, fetchAvailableBrokerages, initiateOAuth } from '@/services/brokerage';
+import { fetchBrokerageConnections, fetchAvailableBrokerages, initiateOAuth, handleOAuthCallback } from '@/services/brokerage';
 import { fetchProducts, purchaseProduct, restorePurchases } from '@/services/iap';
-import { setPendingJoin } from '@/services/joinContext';
+import { setPendingJoin, setPendingSlug } from '@/services/joinContext';
 import { useAuthStore } from '@/stores/authStore';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
@@ -33,6 +33,7 @@ const BROKERAGE_LABELS: Record<string, string> = {
   alpaca: 'Alpaca',
   schwab: 'Charles Schwab',
   webull: 'Webull',
+  simulated: 'Simulated (Test)',
 };
 
 const MIN_INVESTMENT = 100;
@@ -162,7 +163,21 @@ export default function JoinFlowScreen() {
     setConnectingSlug(slug);
     try {
       const { auth_url } = await initiateOAuth(slug);
+
+      // Simulated adapter returns a twintrades:// deep link directly —
+      // parse it and complete the OAuth handshake in-app without a browser.
+      if (auth_url.startsWith('twintrades://')) {
+        const parsed = new URL(auth_url);
+        const code = parsed.searchParams.get('code') ?? '';
+        const state = parsed.searchParams.get('state') ?? '';
+        const urlSlug = parsed.searchParams.get('slug') ?? slug;
+        await handleOAuthCallback({ code, state, brokerage_slug: urlSlug });
+        refetchBrokerages();
+        return;
+      }
+
       setPendingJoin(portfolioId);
+      setPendingSlug(slug);
       await Linking.openURL(auth_url);
     } catch {
       setToast({ message: 'Failed to initiate brokerage connection.', variant: 'error' });
@@ -499,7 +514,7 @@ export default function JoinFlowScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.primary },
+  safe: { flex: 1, backgroundColor: colors.background },
   container: { padding: spacing.md, paddingBottom: spacing.xl },
   centeredContent: { alignItems: 'center' },
 

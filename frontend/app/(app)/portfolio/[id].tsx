@@ -148,7 +148,7 @@ export default function PortfolioDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.primary },
+  safe: { flex: 1, backgroundColor: colors.background },
   container: { padding: spacing.md, paddingBottom: spacing.xl },
   backBtn: { marginBottom: spacing.md },
   backText: { ...typography.body, color: colors.accent },

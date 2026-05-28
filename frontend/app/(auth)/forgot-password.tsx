@@ -67,7 +67,7 @@ export default function ForgotPasswordScreen() {
             <TextInput
               style={styles.input}
               placeholder="Email"
-              placeholderTextColor={colors.textMuted}
+              placeholderTextColor={colors.authTextMuted}
               autoCapitalize="none"
               keyboardType="email-address"
               value={email}
@@ -98,15 +98,15 @@ export default function ForgotPasswordScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.primary },
   container: { flexGrow: 1, padding: spacing.lg, justifyContent: 'center' },
-  title: { ...typography.title, color: colors.textPrimary, marginBottom: spacing.xs },
-  subtitle: { ...typography.body, color: colors.textMuted, marginBottom: spacing.xl },
-  body: { ...typography.body, color: colors.textMuted, marginBottom: spacing.lg },
+  title: { ...typography.title, color: colors.authTextPrimary, marginBottom: spacing.xs },
+  subtitle: { ...typography.body, color: colors.authTextMuted, marginBottom: spacing.xl },
+  body: { ...typography.body, color: colors.authTextMuted, marginBottom: spacing.lg },
   input: {
-    backgroundColor: colors.surface,
-    color: colors.textPrimary,
+    backgroundColor: colors.authSurface,
+    color: colors.authTextPrimary,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.authBorder,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 4,
     marginBottom: spacing.sm,

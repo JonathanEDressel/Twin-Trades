@@ -85,7 +85,7 @@ export default function VerifyOtpScreen() {
         <TextInput
           style={styles.input}
           placeholder="6-digit code"
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={colors.authTextMuted}
           keyboardType="number-pad"
           maxLength={6}
           value={otp}
@@ -123,14 +123,14 @@ export default function VerifyOtpScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.primary },
   container: { flexGrow: 1, padding: spacing.lg, justifyContent: 'center' },
-  title: { ...typography.title, color: colors.textPrimary, marginBottom: spacing.xs },
-  subtitle: { ...typography.body, color: colors.textMuted, marginBottom: spacing.xl },
+  title: { ...typography.title, color: colors.authTextPrimary, marginBottom: spacing.xs },
+  subtitle: { ...typography.body, color: colors.authTextMuted, marginBottom: spacing.xl },
   input: {
-    backgroundColor: colors.surface,
-    color: colors.textPrimary,
+    backgroundColor: colors.authSurface,
+    color: colors.authTextPrimary,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.authBorder,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 4,
     marginBottom: spacing.sm,

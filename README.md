@@ -134,6 +134,8 @@ Twin-Trades/
 ```bash
 cd backend
 poetry run pytest
+or
+poetry run uvicorn app.Server:app --reload --host 0.0.0.0 --port 8000
 ```
 
 ### Background Jobs

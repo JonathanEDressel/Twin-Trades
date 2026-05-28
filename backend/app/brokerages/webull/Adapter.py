@@ -32,3 +32,7 @@ class WebullAdapter(IBrokerageAdapter):
     async def get_positions(self, access_token_enc: str) -> list[dict]:
         plaintext = Security.decrypt_brokerage_token(access_token_enc)
         return await self.client.get_positions(plaintext)
+
+    async def get_quote(self, ticker: str) -> Decimal:
+        # TODO: implement real market data call via Webull OpenAPI
+        return Decimal("100.00")

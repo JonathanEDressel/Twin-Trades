@@ -65,7 +65,7 @@ const returnStyles = StyleSheet.create({
     alignItems: 'center' as const,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.xs,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.card,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
@@ -590,7 +590,7 @@ export default function AdminPortfolioDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.primary },
+  safe: { flex: 1, backgroundColor: colors.background },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -638,7 +638,7 @@ const styles = StyleSheet.create({
   statsGrid: { flexDirection: 'row', gap: spacing.sm },
   statCell: {
     flex: 1,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.card,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
@@ -757,7 +757,7 @@ const styles = StyleSheet.create({
   },
   tickerInput: {
     flex: 2,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.card,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
@@ -771,7 +771,7 @@ const styles = StyleSheet.create({
     flex: 1.5,
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.card,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
@@ -800,7 +800,7 @@ const styles = StyleSheet.create({
   addHoldingText: { ...typography.body, color: colors.accent },
   label: { ...typography.caption, color: colors.textMuted, marginBottom: spacing.xs },
   input: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.card,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,

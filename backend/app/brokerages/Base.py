@@ -5,8 +5,9 @@ from decimal import Decimal
 class IBrokerageAdapter(ABC):
     """Abstract base class that every brokerage integration must implement."""
 
-    SLUG: str           # e.g. "webull"
-    IS_AVAILABLE: bool  # False for stubs not yet implemented
+    SLUG: str            # e.g. "webull"
+    IS_AVAILABLE: bool   # False for stubs not yet implemented
+    IS_ADMIN_ONLY: bool = False  # True hides the adapter from non-admin users
 
     @abstractmethod
     def get_auth_url(self, state: str) -> str:
@@ -49,4 +50,9 @@ class IBrokerageAdapter(ABC):
 
         Each item: {"ticker": str, "quantity": Decimal, "market_value": Decimal}.
         """
+        ...
+
+    @abstractmethod
+    async def get_quote(self, ticker: str) -> Decimal:
+        """Return the current market price for a ticker as a Decimal."""
         ...

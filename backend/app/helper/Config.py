@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     JWT_SECRET: str
     JWT_REFRESH_SECRET: str
 
+    # API base URL (used by SimulatedAdapter to construct the auto-callback URL)
+    API_BASE_URL: str = "http://localhost:8000"
+
     # Brokerage encryption
     BROKERAGE_ENCRYPTION_KEY: str
 

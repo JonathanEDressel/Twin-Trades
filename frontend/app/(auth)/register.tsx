@@ -86,7 +86,7 @@ export default function RegisterScreen() {
         <TextInput
           style={styles.input}
           placeholder="Email"
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={colors.authTextMuted}
           autoCapitalize="none"
           keyboardType="email-address"
           value={email}
@@ -95,7 +95,7 @@ export default function RegisterScreen() {
         <TextInput
           style={styles.input}
           placeholder="Username"
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={colors.authTextMuted}
           autoCapitalize="none"
           value={username}
           onChangeText={setUsername}
@@ -103,14 +103,14 @@ export default function RegisterScreen() {
         <TextInput
           style={styles.input}
           placeholder="Display name (optional)"
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={colors.authTextMuted}
           value={displayName}
           onChangeText={setDisplayName}
         />
         <TextInput
           style={styles.input}
           placeholder="Password"
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={colors.authTextMuted}
           secureTextEntry
           value={password}
           onChangeText={setPassword}
@@ -153,14 +153,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   logo: { width: 120, height: 120, alignSelf: 'center', marginBottom: spacing.lg },
-  title: { ...typography.title, color: colors.textPrimary, marginBottom: spacing.xs },
-  subtitle: { ...typography.body, color: colors.textMuted, marginBottom: spacing.xl },
+  title: { ...typography.title, color: colors.authTextPrimary, marginBottom: spacing.xs },
+  subtitle: { ...typography.body, color: colors.authTextMuted, marginBottom: spacing.xl },
   input: {
-    backgroundColor: colors.surface,
-    color: colors.textPrimary,
+    backgroundColor: colors.authSurface,
+    color: colors.authTextPrimary,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.authBorder,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 4,
     marginBottom: spacing.sm,
@@ -168,6 +168,6 @@ const styles = StyleSheet.create({
   },
   btn: { marginTop: spacing.sm },
   loginLink: { marginTop: spacing.lg, alignItems: 'center' },
-  mutedText: { ...typography.body, color: colors.textMuted },
+  mutedText: { ...typography.body, color: colors.authTextMuted },
   link: { color: colors.accent },
 });
