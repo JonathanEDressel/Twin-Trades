@@ -19,9 +19,13 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.execute("ALTER TYPE userrole ADD VALUE IF NOT EXISTS 'ultimate_admin'")
+    # MySQL: modify the ENUM column to include the new value
+    op.execute(
+        "ALTER TABLE users MODIFY COLUMN role ENUM('admin','user','ultimate_admin') NOT NULL"
+    )
 
 
 def downgrade() -> None:
-    # PostgreSQL does not support removing enum values without recreating the type.
-    pass
+    op.execute(
+        "ALTER TABLE users MODIFY COLUMN role ENUM('admin','user') NOT NULL"
+    )

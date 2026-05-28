@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy import (
     Column, Integer, String, DateTime, Enum as SAEnum,
-    ForeignKey, Numeric, Text
+    ForeignKey, Numeric, Text, UniqueConstraint
 )
 from app.models.Base import Base
 
@@ -56,6 +56,26 @@ class RebalanceEventHolding(Base):
     event_id = Column(Integer, ForeignKey("rebalance_events.id", ondelete="CASCADE"), nullable=False)
     ticker = Column(String(10), nullable=False)
     target_pct = Column(Numeric(18, 2), nullable=False)
+    previous_target_pct = Column(Numeric(18, 2), nullable=True)
+
+
+class UserRebalanceDecision(Base):
+    """Per-user decision on a rebalance event (confirmed or ignored).
+
+    Each enrolled portfolio member decides independently — confirming or ignoring
+    a rebalance does not affect other users' pending state.
+    """
+    __tablename__ = "user_rebalance_decisions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    event_id = Column(Integer, ForeignKey("rebalance_events.id", ondelete="CASCADE"), nullable=False)
+    decision = Column(String(20), nullable=False)  # "confirmed" | "ignored"
+    decided_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "event_id", name="uq_user_rebalance_decision"),
+    )
 
 
 class Trade(Base):

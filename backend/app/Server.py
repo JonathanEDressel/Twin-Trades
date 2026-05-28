@@ -67,9 +67,14 @@ def create_app() -> FastAPI:
     app.add_exception_handler(Exception, unexpected_error_handler)
     app.add_middleware(SlowAPIMiddleware)
 
+    allowed_origins = (
+        [settings.FRONTEND_URL]
+        if settings.FRONTEND_URL
+        else ["http://localhost:8081", "http://localhost:19006", "http://localhost:3000"]
+    )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[settings.FRONTEND_URL] if settings.FRONTEND_URL else ["*"],
+        allow_origins=allowed_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

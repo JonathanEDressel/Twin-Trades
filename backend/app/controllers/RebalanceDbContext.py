@@ -1,7 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 from datetime import datetime, timezone
-from app.models.TradeModel import RebalanceEvent, RebalanceEventHolding, RebalanceEventStatus
+from app.models.TradeModel import RebalanceEvent, RebalanceEventHolding, RebalanceEventStatus, UserRebalanceDecision
 from app.models.PortfolioModel import UserPortfolio
 
 
@@ -11,6 +11,15 @@ class RebalanceDbContext:
         self.session = session
 
     async def find_pending_for_user(self, user_id: int) -> list[RebalanceEvent]:
+        already_decided = (
+            select(UserRebalanceDecision.id)
+            .where(
+                UserRebalanceDecision.user_id == user_id,
+                UserRebalanceDecision.event_id == RebalanceEvent.id,
+            )
+            .correlate(RebalanceEvent)
+            .exists()
+        )
         result = await self.session.execute(
             select(RebalanceEvent)
             .join(UserPortfolio, UserPortfolio.portfolio_id == RebalanceEvent.portfolio_id)
@@ -19,6 +28,7 @@ class RebalanceDbContext:
                 UserPortfolio.left_at.is_(None),
                 RebalanceEvent.status == RebalanceEventStatus.pending_confirmation,
                 RebalanceEvent.expires_at > datetime.now(timezone.utc),
+                ~already_decided,
             )
         )
         return list(result.scalars().all())
@@ -75,5 +85,30 @@ class RebalanceDbContext:
                 event_id=event_id,
                 ticker=h["ticker"],
                 target_pct=h["target_pct"],
+                previous_target_pct=h.get("previous_target_pct"),
+            ))
+        await self.session.flush()
+
+    async def find_user_decision(self, user_id: int, event_id: int) -> UserRebalanceDecision | None:
+        result = await self.session.execute(
+            select(UserRebalanceDecision).where(
+                UserRebalanceDecision.user_id == user_id,
+                UserRebalanceDecision.event_id == event_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def insert_user_decision(self, user_id: int, event_id: int, decision: str) -> None:
+        """Upsert a per-user decision. Safe to call multiple times (e.g. snooze then confirm)."""
+        existing = await self.find_user_decision(user_id, event_id)
+        if existing is not None:
+            existing.decision = decision
+            existing.decided_at = datetime.now(timezone.utc)
+        else:
+            self.session.add(UserRebalanceDecision(
+                user_id=user_id,
+                event_id=event_id,
+                decision=decision,
+                decided_at=datetime.now(timezone.utc),
             ))
         await self.session.flush()

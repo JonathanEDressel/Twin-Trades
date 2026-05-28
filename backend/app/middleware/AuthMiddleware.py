@@ -5,13 +5,15 @@ from app.helper.Database import get_session
 from app.helper.Security import Security
 from app.helper.ErrorHandler import UnauthorizedError, ForbiddenError
 
-bearer_scheme = HTTPBearer()
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     session: AsyncSession = Depends(get_session),
 ):
+    if credentials is None:
+        raise UnauthorizedError("Authentication required")
     claims = Security.verify_jwt(credentials.credentials)
 
     if claims.get("scope") == "change_password_only":
@@ -27,10 +29,12 @@ async def get_current_user(
 
 
 async def get_current_user_any_scope(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     session: AsyncSession = Depends(get_session),
 ):
     """Like get_current_user but also accepts change_password_only scoped tokens."""
+    if credentials is None:
+        raise UnauthorizedError("Authentication required")
     claims = Security.verify_jwt(credentials.credentials)
     user_id = int(claims["sub"])
     from app.controllers.UserDbContext import UserDbContext

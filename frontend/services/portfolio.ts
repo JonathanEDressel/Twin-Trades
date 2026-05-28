@@ -45,6 +45,6 @@ export async function confirmRebalance(eventId: number): Promise<ConfirmRebalanc
   return data;
 }
 
-export async function rejectRebalance(eventId: number): Promise<void> {
+export async function ignoreRebalance(eventId: number): Promise<void> {
   await apiClient.post(endpoints.rejectRebalance(eventId));
 }

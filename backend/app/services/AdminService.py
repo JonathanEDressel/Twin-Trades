@@ -189,6 +189,8 @@ class AdminService:
         if portfolio is None:
             raise NotFoundError("Portfolio not found")
         old_holdings = await self.portfolio_db.find_holdings(portfolio_id)
+        # Capture the map before the session commit to avoid ORM detachment issues
+        old_holdings_map = {h.ticker: h.target_pct for h in old_holdings}
         await self.portfolio_db.record_holding_history(portfolio_id, old_holdings, holdings, actor_id)
         await self.portfolio_db.replace_holdings(portfolio_id, holdings)
         await self.changelog.record(actor_id=actor_id, entity_type="portfolio", entity_id=portfolio_id, action="update_holdings")
@@ -196,7 +198,7 @@ class AdminService:
 
         from app.services.RebalanceService import RebalanceService
         try:
-            await RebalanceService(self.session).trigger_rebalance(portfolio_id, actor_id)
+            await RebalanceService(self.session).trigger_rebalance(portfolio_id, actor_id, old_holdings_map=old_holdings_map)
         except Exception:
             logger.exception(
                 "Failed to trigger rebalance after holdings update for portfolio %s", portfolio_id

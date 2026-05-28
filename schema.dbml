@@ -1,0 +1,194 @@
+// Twin Trades — Database Schema (DBML)
+// Paste this at https://dbdiagram.io directly (no import needed — just replace the editor contents)
+
+Table users {
+  id                     int           [pk, increment]
+  email                  varchar(255)  [not null, unique]
+  username               varchar(100)  [not null, unique]
+  password_hash          varchar(255)  [not null]
+  role                   varchar(20)   [not null, default: "user", note: "ultimate_admin | admin | user"]
+  display_name           varchar(100)
+  avatar_url             varchar(500)
+  is_active              boolean       [not null, default: true]
+  must_change_password   boolean       [not null, default: false]
+  subscription_exempt    boolean       [not null, default: false]
+  rebalance_confirmation varchar(10)   [not null, default: "push", note: "push | email | sms"]
+  apns_device_token      varchar(255)
+  phone_number           varchar(30)
+  created_at             timestamp
+  updated_at             timestamp
+  deleted_at             timestamp
+}
+
+Table otp_tokens {
+  id         int          [pk, increment]
+  user_id    int          [not null, ref: > users.id]
+  otp_hash   varchar(255) [not null]
+  purpose    varchar(50)  [not null, note: "login_2fa | password_reset"]
+  expires_at timestamp    [not null]
+  used_at    timestamp
+  created_at timestamp
+}
+
+Table refresh_tokens {
+  id         int         [pk, increment]
+  user_id    int         [not null, ref: > users.id]
+  token_hash varchar(64) [not null, unique]
+  expires_at timestamp   [not null]
+  revoked_at timestamp
+  created_at timestamp
+}
+
+Table login_audits {
+  id         int         [pk, increment]
+  user_id    int         [ref: > users.id]
+  ip_address varchar(45)
+  user_agent text
+  success    boolean     [not null]
+  created_at timestamp
+}
+
+Table subscriptions {
+  id                            int           [pk, increment]
+  user_id                       int           [not null, ref: > users.id]
+  plan                          varchar(20)   [not null, note: "monthly | annual | lifetime"]
+  status                        varchar(20)   [not null, default: "active", note: "active | expired | cancelled | grace_period"]
+  apple_transaction_id          varchar(255)  [not null, unique]
+  apple_original_transaction_id varchar(255)
+  amount_paid                   decimal(18,2) [not null]
+  currency                      varchar(3)    [not null, default: "USD"]
+  expires_at                    timestamp     [note: "NULL for lifetime plans"]
+  cancelled_at                  timestamp
+  created_at                    timestamp
+  updated_at                    timestamp
+}
+
+Table subscription_billing_events {
+  id                   int           [pk, increment]
+  user_id              int           [not null, ref: > users.id]
+  subscription_id      int           [ref: > subscriptions.id]
+  event_type           varchar(30)   [not null, note: "payment_success | payment_failed | renewal | refund | cancellation"]
+  amount               decimal(18,2) [not null]
+  currency             varchar(3)    [not null, default: "USD"]
+  apple_transaction_id varchar(255)
+  occurred_at          timestamp
+}
+
+Table brokerage_connections {
+  id                int         [pk, increment]
+  user_id           int         [not null, ref: > users.id]
+  brokerage_slug    varchar(50) [not null, note: "alpaca | schwab | webull"]
+  access_token_enc  text        [not null, note: "AES-256-GCM encrypted"]
+  refresh_token_enc text        [note: "AES-256-GCM encrypted"]
+  token_expires_at  timestamp
+  account_id        varchar(255)
+  is_active         boolean     [not null, default: true]
+  created_at        timestamp
+  updated_at        timestamp
+}
+
+Table portfolios {
+  id               int           [pk, increment]
+  name             varchar(200)  [not null]
+  description      text
+  icon_url         varchar(500)
+  is_active        boolean       [not null, default: true]
+  total_return_pct decimal(18,2)
+  return_1w        decimal(18,2)
+  return_1m        decimal(18,2)
+  return_3m        decimal(18,2)
+  return_6m        decimal(18,2)
+  return_1y        decimal(18,2)
+  return_3y        decimal(18,2)
+  created_by_id    int           [ref: > users.id]
+  created_at       timestamp
+  updated_at       timestamp
+}
+
+Table portfolio_holdings {
+  id           int           [pk, increment]
+  portfolio_id int           [not null, ref: > portfolios.id]
+  ticker       varchar(10)   [not null]
+  target_pct   decimal(18,2) [not null, note: "all rows per portfolio must sum to 100"]
+  created_at   timestamp
+}
+
+Table user_portfolios {
+  id           int       [pk, increment]
+  user_id      int       [not null, ref: > users.id]
+  portfolio_id int       [not null, ref: > portfolios.id]
+  joined_at    timestamp
+  left_at      timestamp [note: "NULL = currently active member"]
+}
+
+Table portfolio_snapshots {
+  id            int           [pk, increment]
+  portfolio_id  int           [not null, ref: > portfolios.id]
+  snapshot_date timestamp
+  total_value   decimal(18,2) [not null]
+}
+
+Table portfolio_holding_history {
+  id             int           [pk, increment]
+  portfolio_id   int           [not null, ref: > portfolios.id]
+  ticker         varchar(10)   [not null]
+  change_type    varchar(20)   [not null, note: "added | removed | changed"]
+  target_pct     decimal(18,2) [not null, note: "new allocation"]
+  old_target_pct decimal(18,2) [note: "previous allocation, for changed rows"]
+  changed_at     timestamp
+  changed_by_id  int           [ref: > users.id]
+}
+
+Table rebalance_events {
+  id              int          [pk, increment]
+  portfolio_id    int          [not null, ref: > portfolios.id]
+  triggered_by_id int          [ref: > users.id]
+  status          varchar(30)  [not null, default: "pending_confirmation", note: "pending_confirmation | confirmed | rejected | expired | executing | completed | failed"]
+  deep_link       varchar(500) [note: "twintrades://rebalance/{event_id}"]
+  expires_at      timestamp    [not null]
+  confirmed_at    timestamp
+  created_at      timestamp
+}
+
+Table rebalance_event_holdings {
+  id         int           [pk, increment]
+  event_id   int           [not null, ref: > rebalance_events.id]
+  ticker     varchar(10)   [not null]
+  target_pct decimal(18,2) [not null]
+}
+
+Table trades {
+  id                      int           [pk, increment]
+  user_id                 int           [not null, ref: > users.id]
+  rebalance_event_id      int           [ref: > rebalance_events.id]
+  brokerage_connection_id int           [ref: > brokerage_connections.id]
+  ticker                  varchar(10)   [not null]
+  action                  varchar(10)   [not null, note: "buy | sell"]
+  quantity                decimal(18,2) [not null]
+  price                   decimal(18,2)
+  status                  varchar(20)   [not null, default: "pending", note: "pending | filled | cancelled | failed"]
+  broker_order_id         varchar(255)
+  error_message           text
+  executed_at             timestamp
+  created_at              timestamp
+}
+
+Table change_log {
+  id          int         [pk, increment]
+  actor_id    int         [ref: > users.id]
+  entity_type varchar(50) [not null]
+  entity_id   int
+  action      varchar(50) [not null]
+  detail      text
+  created_at  timestamp
+}
+
+Table error_logs {
+  id          int         [pk, increment]
+  path        varchar(500)
+  method      varchar(10)
+  status_code int
+  message     text        [not null]
+  traceback   text
+  created_at  timestamp
+}

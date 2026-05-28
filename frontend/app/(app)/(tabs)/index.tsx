@@ -15,7 +15,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchPendingRebalances,
   confirmRebalance,
-  rejectRebalance,
+  ignoreRebalance,
   fetchMyPortfolios,
 } from '@/services/portfolio';
 import { PendingRebalance } from '@/models/RebalanceEvent';
@@ -88,6 +88,7 @@ export default function DashboardScreen() {
   const qc = useQueryClient();
   const { user } = useAuthStore();
   const [activeRebalance, setActiveRebalance] = useState<PendingRebalance | null>(null);
+  const [snoozedIds, setSnoozedIds] = useState<number[]>([]);
   const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
 
   const {
@@ -112,17 +113,21 @@ export default function DashboardScreen() {
     onError: () => setToast({ message: 'Failed to confirm rebalance.', variant: 'error' }),
   });
 
-  const rejectMutation = useMutation({
-    mutationFn: (id: number) => rejectRebalance(id),
-    onSuccess: () => {
+  const ignoreMutation = useMutation({
+    mutationFn: (id: number) => ignoreRebalance(id),
+    onSuccess: (_, id) => {
       setActiveRebalance(null);
+      setSnoozedIds((prev) => prev.filter((sId) => sId !== id));
       qc.invalidateQueries({ queryKey: ['pending-rebalances'] });
     },
-    onError: () => setToast({ message: 'Failed to reject rebalance.', variant: 'error' }),
+    onError: () => setToast({ message: 'Failed to ignore rebalance.', variant: 'error' }),
   });
 
   const isLoading = loadingRebalances || loadingPortfolios;
   const firstName = (user?.display_name ?? user?.username ?? '').split(' ')[0];
+
+  const activeRebalances = rebalances.filter((r) => !snoozedIds.includes(r.id));
+  const snoozedRebalances = rebalances.filter((r) => snoozedIds.includes(r.id));
 
   const activePortfolio = activeRebalance
     ? (portfolios.find((p) => p.id === activeRebalance.portfolio_id) ?? null)
@@ -146,11 +151,11 @@ export default function DashboardScreen() {
           <View style={styles.header}>
             <Text style={styles.greeting}>{getGreeting()}{firstName ? `, ${firstName}` : ''}</Text>
 
-            {rebalances.length > 0 && (
+            {activeRebalances.length > 0 && (
               <View style={styles.rebalanceBanner}>
                 <Ionicons name="alert-circle-outline" size={16} color={colors.warning} />
                 <View style={{ flex: 1, marginLeft: spacing.xs }}>
-                  {rebalances.map((r) => {
+                  {activeRebalances.map((r) => {
                     const p = portfolios.find((x) => x.id === r.portfolio_id);
                     const label = p ? p.name : `Portfolio #${r.portfolio_id}`;
                     return (
@@ -163,6 +168,29 @@ export default function DashboardScreen() {
                     );
                   })}
                 </View>
+              </View>
+            )}
+
+            {snoozedRebalances.length > 0 && (
+              <View style={styles.pendingActionsSection}>
+                <Text style={styles.pendingActionsTitle}>Pending Actions</Text>
+                {snoozedRebalances.map((r) => {
+                  const p = portfolios.find((x) => x.id === r.portfolio_id);
+                  const label = p ? p.name : `Portfolio #${r.portfolio_id}`;
+                  return (
+                    <View key={r.id} style={styles.pendingActionRow}>
+                      <Text style={styles.pendingActionLabel} numberOfLines={1}>{label}</Text>
+                      <View style={styles.pendingActionBtns}>
+                        <TouchableOpacity onPress={() => setActiveRebalance(r)}>
+                          <Text style={styles.pendingActionReview}>Review</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity onPress={() => ignoreMutation.mutate(r.id)}>
+                          <Text style={styles.pendingActionIgnore}>Ignore</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })}
               </View>
             )}
 
@@ -196,9 +224,12 @@ export default function DashboardScreen() {
         rebalance={activeRebalance}
         visible={activeRebalance !== null}
         portfolioName={activePortfolio?.name}
-        previousHoldings={activePortfolio?.holdings}
         onConfirm={async (id) => { await confirmMutation.mutateAsync(id); }}
-        onReject={(id) => rejectMutation.mutateAsync(id)}
+        onIgnore={async (id) => { await ignoreMutation.mutateAsync(id); }}
+        onSnooze={(id) => {
+          setSnoozedIds((prev) => [...prev, id]);
+          setActiveRebalance(null);
+        }}
         onDismiss={() => setActiveRebalance(null)}
       />
 
@@ -236,6 +267,47 @@ const styles = StyleSheet.create({
   },
   rebalanceText: { ...typography.caption, color: colors.textPrimary, paddingVertical: 2 },
   reviewLink: { color: colors.accent, fontWeight: '600' },
+  pendingActionsSection: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    padding: spacing.sm + 2,
+    marginBottom: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  pendingActionsTitle: {
+    ...typography.caption,
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: spacing.xs,
+  },
+  pendingActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: spacing.xs,
+  },
+  pendingActionLabel: {
+    ...typography.body,
+    color: colors.textPrimary,
+    flex: 1,
+    marginRight: spacing.sm,
+  },
+  pendingActionBtns: {
+    flexDirection: 'row',
+    gap: spacing.md,
+  },
+  pendingActionReview: {
+    ...typography.caption,
+    color: colors.accent,
+    fontWeight: '600',
+  },
+  pendingActionIgnore: {
+    ...typography.caption,
+    color: colors.danger,
+    fontWeight: '500',
+  },
   sectionLabel: {
     ...typography.headline,
     color: colors.textMuted,

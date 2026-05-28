@@ -3,11 +3,15 @@ from datetime import datetime
 from decimal import Decimal
 
 
-class RebalanceHoldingSnapshot(BaseModel):
-    model_config = {"from_attributes": True}
+class RebalanceHoldingDiff(BaseModel):
+    """Allocation diff for a single ticker shown to users before they approve a rebalance.
 
+    ``new_target_pct``      - target allocation after the rebalance; None means the ticker was removed.
+    ``previous_target_pct`` - target allocation before the rebalance; None means the ticker is newly added.
+    """
     ticker: str
-    target_pct: Decimal
+    new_target_pct: Decimal | None
+    previous_target_pct: Decimal | None
 
 
 class PendingRebalanceResponse(BaseModel):
@@ -17,7 +21,7 @@ class PendingRebalanceResponse(BaseModel):
     portfolio_id: int
     deep_link: str | None
     expires_at: datetime
-    holdings: list[RebalanceHoldingSnapshot] = []
+    holdings: list[RebalanceHoldingDiff] = []
     created_at: datetime
 
 

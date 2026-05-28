@@ -1,9 +1,10 @@
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.controllers.RebalanceDbContext import RebalanceDbContext
 from app.controllers.PortfolioDbContext import PortfolioDbContext
 from app.models.TradeModel import RebalanceEvent, RebalanceEventStatus
-from app.schemas.Rebalance import PendingRebalanceResponse, RebalanceHoldingSnapshot, ConfirmRebalanceResponse
+from app.schemas.Rebalance import PendingRebalanceResponse, RebalanceHoldingDiff, ConfirmRebalanceResponse
 from app.helper.ErrorHandler import NotFoundError, ForbiddenError
 import logging
 
@@ -17,7 +18,12 @@ class RebalanceService:
         self.rebalance_db = RebalanceDbContext(session)
         self.portfolio_db = PortfolioDbContext(session)
 
-    async def trigger_rebalance(self, portfolio_id: int, triggered_by_id: int) -> RebalanceEvent | None:
+    async def trigger_rebalance(
+        self,
+        portfolio_id: int,
+        triggered_by_id: int,
+        old_holdings_map: dict | None = None,
+    ) -> RebalanceEvent | None:
         from app.integrations.ApnsClient import send_push
 
         holdings = await self.portfolio_db.find_holdings(portfolio_id)
@@ -28,16 +34,34 @@ class RebalanceService:
         if not members:
             return None
 
+        # Build per-holding diff so users can review allocation changes before approving.
+        old_map: dict[str, Decimal] = (
+            {k.upper(): Decimal(str(v)) for k, v in old_holdings_map.items()}
+            if old_holdings_map else {}
+        )
+        new_ticker_set = {h.ticker.upper() for h in holdings}
+        event_holdings: list[dict] = []
+        for h in holdings:
+            ticker = h.ticker.upper()
+            old_pct = old_map.get(ticker)
+            if old_pct is not None and abs(old_pct - Decimal(str(h.target_pct))) <= Decimal("0.001"):
+                # Allocation unchanged — store previous = current so the UI can flag it as unchanged
+                prev_pct = h.target_pct
+            else:
+                prev_pct = old_pct  # None if ticker is new; old value if allocation changed
+            event_holdings.append({"ticker": h.ticker, "target_pct": h.target_pct, "previous_target_pct": prev_pct})
+        # Record tickers that existed before but were removed from the portfolio
+        for ticker, old_pct in old_map.items():
+            if ticker not in new_ticker_set:
+                event_holdings.append({"ticker": ticker, "target_pct": Decimal("0"), "previous_target_pct": old_pct})
+
         expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
         event = await self.rebalance_db.insert_pending_rebalance(
             portfolio_id=portfolio_id,
             triggered_by_id=triggered_by_id,
             expires_at=expires_at,
         )
-        await self.rebalance_db.insert_event_holdings(
-            event.id,
-            [{"ticker": h.ticker, "target_pct": h.target_pct} for h in holdings],
-        )
+        await self.rebalance_db.insert_event_holdings(event.id, event_holdings)
         await self.session.commit()
 
         for member in members:
@@ -66,7 +90,14 @@ class RebalanceService:
                 portfolio_id=event.portfolio_id,
                 deep_link=event.deep_link,
                 expires_at=event.expires_at,
-                holdings=[RebalanceHoldingSnapshot.model_validate(h) for h in holdings],
+                holdings=[
+                    RebalanceHoldingDiff(
+                        ticker=h.ticker,
+                        new_target_pct=h.target_pct if h.target_pct else None,
+                        previous_target_pct=h.previous_target_pct,
+                    )
+                    for h in holdings
+                ],
                 created_at=event.created_at,
             ))
         return result
@@ -78,15 +109,10 @@ class RebalanceService:
         membership = await self.portfolio_db.find_user_portfolio(user_id, event.portfolio_id)
         if membership is None:
             raise ForbiddenError("You are not a member of this portfolio")
-        await self.rebalance_db.set_status(
-            event_id,
-            RebalanceEventStatus.confirmed,
-            confirmed_at=datetime.now(timezone.utc),
-        )
+        await self.rebalance_db.insert_user_decision(user_id, event_id, "confirmed")
         await self.session.commit()
 
-        # Execute trades asynchronously on the confirmed rebalance.
-        # Failures are tracked on the RebalanceEvent status and individual Trade rows.
+        # Execute trades for this user only — each user's confirm/reject is independent.
         from app.services.TradeService import TradeService
         try:
             await TradeService(self.session).execute_rebalance(event_id, user_id)
@@ -106,12 +132,12 @@ class RebalanceService:
         membership = await self.portfolio_db.find_user_portfolio(user_id, event.portfolio_id)
         if membership is None:
             raise ForbiddenError("You are not a member of this portfolio")
-        await self.rebalance_db.set_status(event_id, RebalanceEventStatus.rejected)
+        await self.rebalance_db.insert_user_decision(user_id, event_id, "ignored")
         await self.session.commit()
         return ConfirmRebalanceResponse(
             event_id=event_id,
-            status="rejected",
-            message="Rebalance rejected.",
+            status="ignored",
+            message="Rebalance ignored.",
         )
 
     async def expire_pending(self) -> int:

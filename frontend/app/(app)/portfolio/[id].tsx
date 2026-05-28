@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -11,9 +11,18 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchPortfolioDetail, fetchMyPortfolios, leavePortfolio } from '@/services/portfolio';
-import { PortfolioHolding } from '@/models/Portfolio';
+import {
+  fetchPortfolioDetail,
+  fetchMyPortfolios,
+  leavePortfolio,
+  fetchPendingRebalances,
+  confirmRebalance,
+  ignoreRebalance,
+} from '@/services/portfolio';
+import { PendingRebalance } from '@/models/RebalanceEvent';
+import { RebalanceConfirmSheet } from '@/components/portfolio/RebalanceConfirmSheet';
 import { Toast } from '@/components/ui/Toast';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { colors, radius, spacing, typography, shadow } from '@/helpers/designTokens';
@@ -51,6 +60,49 @@ export default function PortfolioDetailScreen() {
     onError: () => setToast({ message: 'Failed to leave portfolio.', variant: 'error' }),
   });
 
+  const { data: pendingRebalances = [] } = useQuery({
+    queryKey: ['pending-rebalances'],
+    queryFn: fetchPendingRebalances,
+  });
+
+  const [showRebalanceSheet, setShowRebalanceSheet] = useState(false);
+
+  const confirmFromDetailMutation = useMutation({
+    mutationFn: (id: number) => confirmRebalance(id),
+    onSuccess: () => {
+      setShowRebalanceSheet(false);
+      qc.invalidateQueries({ queryKey: ['pending-rebalances'] });
+      qc.invalidateQueries({ queryKey: ['portfolio', portfolioId] });
+      setToast({ message: 'Rebalance approved. Trades queued.', variant: 'success' });
+    },
+    onError: () => setToast({ message: 'Failed to confirm rebalance.', variant: 'error' }),
+  });
+
+  const ignoreFromDetailMutation = useMutation({
+    mutationFn: (id: number) => ignoreRebalance(id),
+    onSuccess: () => {
+      setShowRebalanceSheet(false);
+      qc.invalidateQueries({ queryKey: ['pending-rebalances'] });
+      setToast({ message: 'Rebalance ignored.', variant: 'success' });
+    },
+    onError: () => setToast({ message: 'Failed to ignore rebalance.', variant: 'error' }),
+  });
+
+  const pendingRebalance = pendingRebalances.find((r) => r.portfolio_id === portfolioId) ?? null;
+
+  const displayHoldings = useMemo(() => {
+    if (!pendingRebalance || !portfolio) return portfolio?.holdings ?? [];
+    const changedTickers = new Set(pendingRebalance.holdings.map((h) => h.ticker));
+    return [
+      // Tickers that existed before the rebalance
+      ...pendingRebalance.holdings
+        .filter((h) => h.previous_target_pct !== null)
+        .map((h) => ({ id: 0, ticker: h.ticker, target_pct: h.previous_target_pct as string })),
+      // Unchanged tickers (not in the rebalance event) — live value equals old value
+      ...portfolio.holdings.filter((h) => !changedTickers.has(h.ticker)),
+    ].sort((a, b) => a.ticker.localeCompare(b.ticker));
+  }, [pendingRebalance, portfolio]);
+
   if (isLoading || !portfolio) {
     return (
       <SafeAreaView style={styles.safe}>
@@ -69,6 +121,20 @@ export default function PortfolioDetailScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
           <Text style={styles.backText}>← Back</Text>
         </TouchableOpacity>
+
+        {/* Pending rebalance banner */}
+        {pendingRebalance && (
+          <TouchableOpacity
+            style={styles.rebalanceBanner}
+            onPress={() => setShowRebalanceSheet(true)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="alert-circle-outline" size={16} color={colors.warning} />
+            <Text style={styles.rebalanceBannerText}>
+              A rebalance is pending — you&apos;re viewing pre-rebalance allocations. Tap to review.
+            </Text>
+          </TouchableOpacity>
+        )}
 
         {/* Portfolio Image */}
         {portfolio.icon_url ? (
@@ -100,7 +166,7 @@ export default function PortfolioDetailScreen() {
           </View>
           <View style={styles.statBox}>
             <Text style={styles.statLabel}>Holdings</Text>
-            <Text style={styles.statValue}>{portfolio.holdings.length}</Text>
+            <Text style={styles.statValue}>{displayHoldings.length}</Text>
           </View>
           <View style={styles.statBox}>
             <Text style={styles.statLabel}>Created</Text>
@@ -110,8 +176,8 @@ export default function PortfolioDetailScreen() {
 
         {/* Holdings */}
         <Text style={styles.sectionTitle}>Holdings</Text>
-        {portfolio.holdings.map((h: PortfolioHolding) => (
-          <View key={h.id} style={styles.holdingRow}>
+        {displayHoldings.map((h) => (
+          <View key={h.ticker} style={styles.holdingRow}>
             <Text style={styles.holdingTicker}>{h.ticker}</Text>
             <Text style={styles.holdingPct}>{parseFloat(h.target_pct).toFixed(1)}%</Text>
           </View>
@@ -134,6 +200,18 @@ export default function PortfolioDetailScreen() {
           />
         )}
       </ScrollView>
+
+      {pendingRebalance && (
+        <RebalanceConfirmSheet
+          rebalance={pendingRebalance}
+          visible={showRebalanceSheet}
+          portfolioName={portfolio.name}
+          onConfirm={async (id) => { await confirmFromDetailMutation.mutateAsync(id); }}
+          onIgnore={async (id) => { await ignoreFromDetailMutation.mutateAsync(id); }}
+          onSnooze={() => { setShowRebalanceSheet(false); }}
+          onDismiss={() => setShowRebalanceSheet(false)}
+        />
+      )}
 
       {toast && (
         <Toast
@@ -192,5 +270,21 @@ const styles = StyleSheet.create({
     height: 200,
     borderRadius: radius.md,
     marginBottom: spacing.md,
+  },
+  rebalanceBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: '#FFF8E7',
+    borderRadius: radius.md,
+    padding: spacing.sm + 2,
+    marginBottom: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    gap: spacing.xs,
+  },
+  rebalanceBannerText: {
+    ...typography.caption,
+    color: colors.textPrimary,
+    flex: 1,
   },
 });

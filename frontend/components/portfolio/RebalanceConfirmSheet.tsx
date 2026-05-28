@@ -23,35 +23,7 @@ interface HoldingDiff {
   newPct?: number;
   oldPct?: number;
   type: DiffType;
-}
-
-function computeDiff(
-  prev: { ticker: string; target_pct: string }[],
-  next: { ticker: string; target_pct: string }[],
-): HoldingDiff[] {
-  const prevMap = new Map(prev.map((h) => [h.ticker, parseFloat(h.target_pct)]));
-  const nextMap = new Map(next.map((h) => [h.ticker, parseFloat(h.target_pct)]));
-  const result: HoldingDiff[] = [];
-
-  for (const [ticker, newPct] of nextMap) {
-    const oldPct = prevMap.get(ticker);
-    if (oldPct === undefined) {
-      result.push({ ticker, newPct, type: 'added' });
-    } else if (Math.abs(oldPct - newPct) > 0.01) {
-      result.push({ ticker, newPct, oldPct, type: 'changed' });
-    } else {
-      result.push({ ticker, newPct, oldPct, type: 'unchanged' });
-    }
-  }
-  for (const [ticker, oldPct] of prevMap) {
-    if (!nextMap.has(ticker)) {
-      result.push({ ticker, oldPct, type: 'removed' });
-    }
-  }
-
-  const order: Record<DiffType, number> = { changed: 0, added: 1, removed: 2, unchanged: 3 };
-  result.sort((a, b) => order[a.type] - order[b.type] || a.ticker.localeCompare(b.ticker));
-  return result;
+  trade: 'BUY' | 'SELL' | null;
 }
 
 // â”€â”€ Swipe-to-confirm slider â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -138,9 +110,9 @@ interface RebalanceConfirmSheetProps {
   rebalance: PendingRebalance | null;
   visible: boolean;
   portfolioName?: string;
-  previousHoldings?: { ticker: string; target_pct: string }[];
   onConfirm: (id: number) => Promise<void>;
-  onReject: (id: number) => Promise<void>;
+  onIgnore: (id: number) => Promise<void>;
+  onSnooze: (id: number) => void;
   onDismiss: () => void;
 }
 
@@ -148,26 +120,35 @@ export function RebalanceConfirmSheet({
   rebalance,
   visible,
   portfolioName,
-  previousHoldings,
   onConfirm,
-  onReject,
+  onIgnore,
+  onSnooze,
   onDismiss,
 }: RebalanceConfirmSheetProps) {
-  const [loading, setLoading] = useState<'confirm' | 'reject' | null>(null);
+  const [loading, setLoading] = useState<'confirm' | 'ignore' | null>(null);
 
   if (!rebalance) return null;
 
   const expiresIn = formatRelativeDate(rebalance.expires_at);
   const title = portfolioName ? `${portfolioName} Rebalance` : 'Portfolio Rebalance';
 
-  const diffRows: HoldingDiff[] =
-    previousHoldings && previousHoldings.length > 0
-      ? computeDiff(previousHoldings, rebalance.holdings)
-      : rebalance.holdings.map((h) => ({
-          ticker: h.ticker,
-          newPct: parseFloat(h.target_pct),
-          type: 'unchanged' as DiffType,
-        }));
+  const diffOrder: Record<DiffType, number> = { changed: 0, added: 1, removed: 2, unchanged: 3 };
+  const diffRows: HoldingDiff[] = rebalance.holdings
+    .map((h): HoldingDiff => {
+      const newPct = h.new_target_pct !== null ? parseFloat(h.new_target_pct) : null;
+      const oldPct = h.previous_target_pct !== null ? parseFloat(h.previous_target_pct) : null;
+      if (newPct === null || newPct === 0) {
+        return { ticker: h.ticker, oldPct: oldPct ?? 0, type: 'removed', trade: 'SELL' };
+      }
+      if (oldPct === null) {
+        return { ticker: h.ticker, newPct, type: 'added', trade: 'BUY' };
+      }
+      if (Math.abs(oldPct - newPct) > 0.01) {
+        return { ticker: h.ticker, newPct, oldPct, type: 'changed', trade: newPct > oldPct ? 'BUY' : 'SELL' };
+      }
+      return { ticker: h.ticker, newPct, oldPct, type: 'unchanged', trade: null };
+    })
+    .sort((a, b) => diffOrder[a.type] - diffOrder[b.type] || a.ticker.localeCompare(b.ticker));
 
   async function handleSwipeComplete() {
     if (loading !== null) return;
@@ -179,14 +160,19 @@ export function RebalanceConfirmSheet({
     }
   }
 
-  async function handleReject() {
+  async function handleIgnore() {
     if (loading !== null) return;
-    setLoading('reject');
+    setLoading('ignore');
     try {
-      await onReject(rebalance!.id);
+      await onIgnore(rebalance!.id);
     } finally {
       setLoading(null);
     }
+  }
+
+  function handleSnooze() {
+    if (loading !== null) return;
+    onSnooze(rebalance!.id);
   }
 
   return (
@@ -219,12 +205,23 @@ export function RebalanceConfirmSheet({
 
           <TouchableOpacity
             style={styles.rejectBtn}
-            onPress={handleReject}
+            onPress={handleIgnore}
             disabled={loading !== null}
             activeOpacity={0.6}
           >
             <Text style={[styles.rejectText, loading !== null && styles.rejectDisabled]}>
-              {loading === 'reject' ? 'Rejectingâ€¦' : 'Reject changes'}
+              {loading === 'ignore' ? 'Ignoring…' : 'Ignore'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.snoozeBtn}
+            onPress={handleSnooze}
+            disabled={loading !== null}
+            activeOpacity={0.6}
+          >
+            <Text style={[styles.snoozeText, loading !== null && styles.rejectDisabled]}>
+              Remind Me Later
             </Text>
           </TouchableOpacity>
         </View>
@@ -247,7 +244,12 @@ function HoldingDiffRow({ row }: { row: HoldingDiff }) {
             {row.ticker}
           </Text>
         </View>
-        <Text style={[styles.pct, { color: colors.danger }]}>{row.oldPct!.toFixed(1)}%</Text>
+        <View style={styles.holdingRight}>
+          <Text style={[styles.pct, { color: colors.danger }]}>{row.oldPct!.toFixed(1)}%</Text>
+          <View style={[styles.tradeBadge, { backgroundColor: colors.danger }]}>
+            <Text style={styles.tradeBadgeText}>SELL</Text>
+          </View>
+        </View>
       </View>
     );
   }
@@ -261,7 +263,12 @@ function HoldingDiffRow({ row }: { row: HoldingDiff }) {
           </View>
           <Text style={[styles.ticker, { color: colors.success }]}>{row.ticker}</Text>
         </View>
-        <Text style={[styles.pct, { color: colors.success }]}>{row.newPct!.toFixed(1)}%</Text>
+        <View style={styles.holdingRight}>
+          <Text style={[styles.pct, { color: colors.success }]}>{row.newPct!.toFixed(1)}%</Text>
+          <View style={[styles.tradeBadge, { backgroundColor: colors.success }]}>
+            <Text style={styles.tradeBadgeText}>BUY</Text>
+          </View>
+        </View>
       </View>
     );
   }
@@ -280,9 +287,14 @@ function HoldingDiffRow({ row }: { row: HoldingDiff }) {
           />
           <Text style={styles.ticker}>{row.ticker}</Text>
         </View>
-        <Text style={[styles.changeSummary, { color: arrowColor }]}>
-          {row.oldPct!.toFixed(1)}{'%'}{' → '}{row.newPct!.toFixed(1)}{'%'}
-        </Text>
+        <View style={styles.holdingRight}>
+          <Text style={[styles.changeSummary, { color: arrowColor }]}>
+            {row.oldPct!.toFixed(1)}{'%'}{' → '}{row.newPct!.toFixed(1)}{'%'}
+          </Text>
+          <View style={[styles.tradeBadge, { backgroundColor: arrowColor }]}>
+            <Text style={styles.tradeBadgeText}>{row.trade}</Text>
+          </View>
+        </View>
       </View>
     );
   }
@@ -404,6 +416,31 @@ const styles = StyleSheet.create({
   },
   rejectDisabled: {
     opacity: 0.35,
+  },
+  snoozeBtn: {
+    alignItems: 'center',
+    paddingTop: spacing.sm,
+  },
+  snoozeText: {
+    ...typography.caption,
+    color: colors.textMuted,
+    fontWeight: '500',
+  },
+  holdingRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  tradeBadge: {
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 3,
+  },
+  tradeBadgeText: {
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    color: '#fff',
   },
 });
 

@@ -1,6 +1,9 @@
-export interface RebalanceHoldingSnapshot {
+export interface RebalanceHoldingDiff {
   ticker: string;
-  target_pct: string;
+  /** Target allocation after the rebalance. Null means the ticker was removed. */
+  new_target_pct: string | null;
+  /** Target allocation before the rebalance. Null means the ticker is newly added. */
+  previous_target_pct: string | null;
 }
 
 export interface PendingRebalance {
@@ -8,7 +11,7 @@ export interface PendingRebalance {
   portfolio_id: number;
   deep_link: string | null;
   expires_at: string;
-  holdings: RebalanceHoldingSnapshot[];
+  holdings: RebalanceHoldingDiff[];
   created_at: string;
 }
 
