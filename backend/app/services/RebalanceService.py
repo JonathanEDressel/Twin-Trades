@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.controllers.RebalanceDbContext import RebalanceDbContext
 from app.controllers.PortfolioDbContext import PortfolioDbContext
@@ -17,11 +17,44 @@ class RebalanceService:
         self.rebalance_db = RebalanceDbContext(session)
         self.portfolio_db = PortfolioDbContext(session)
 
-    async def trigger_rebalance(self, portfolio_id: int, triggered_by_id: int) -> RebalanceEvent:
-        # Fetch current holdings and snapshot them into rebalance_event_holdings.
-        # Create a pending RebalanceEvent with a 30-minute TTL and generate the deep link URL.
-        # Fan out push notifications via PushService to all enrolled users awaiting confirmation.
-        pass
+    async def trigger_rebalance(self, portfolio_id: int, triggered_by_id: int) -> RebalanceEvent | None:
+        from app.integrations.ApnsClient import send_push
+
+        holdings = await self.portfolio_db.find_holdings(portfolio_id)
+        if not holdings:
+            return None
+
+        members = await self.portfolio_db.find_active_members(portfolio_id)
+        if not members:
+            return None
+
+        expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
+        event = await self.rebalance_db.insert_pending_rebalance(
+            portfolio_id=portfolio_id,
+            triggered_by_id=triggered_by_id,
+            expires_at=expires_at,
+        )
+        await self.rebalance_db.insert_event_holdings(
+            event.id,
+            [{"ticker": h.ticker, "target_pct": h.target_pct} for h in holdings],
+        )
+        await self.session.commit()
+
+        for member in members:
+            try:
+                if member.rebalance_confirmation.value == "push" and member.apns_device_token:
+                    await send_push(
+                        device_token=member.apns_device_token,
+                        title="Portfolio rebalance pending",
+                        body="New holdings require your confirmation.",
+                        data={"deep_link": event.deep_link},
+                    )
+            except Exception:
+                logger.exception(
+                    "Failed to notify user %s for rebalance event %s", member.id, event.id
+                )
+
+        return event
 
     async def list_pending(self, user_id: int) -> list[PendingRebalanceResponse]:
         events = await self.rebalance_db.find_pending_for_user(user_id)

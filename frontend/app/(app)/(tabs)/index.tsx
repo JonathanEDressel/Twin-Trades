@@ -124,6 +124,10 @@ export default function DashboardScreen() {
   const isLoading = loadingRebalances || loadingPortfolios;
   const firstName = (user?.display_name ?? user?.username ?? '').split(' ')[0];
 
+  const activePortfolio = activeRebalance
+    ? (portfolios.find((p) => p.id === activeRebalance.portfolio_id) ?? null)
+    : null;
+
   return (
     <SafeAreaView style={styles.safe}>
       {isLoading && <LoadingOverlay />}
@@ -146,14 +150,18 @@ export default function DashboardScreen() {
               <View style={styles.rebalanceBanner}>
                 <Ionicons name="alert-circle-outline" size={16} color={colors.warning} />
                 <View style={{ flex: 1, marginLeft: spacing.xs }}>
-                  {rebalances.map((r) => (
-                    <TouchableOpacity key={r.id} onPress={() => setActiveRebalance(r)}>
-                      <Text style={styles.rebalanceText}>
-                        Portfolio #{r.portfolio_id} needs review{' '}
-                        <Text style={styles.reviewLink}>→ Review</Text>
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                  {rebalances.map((r) => {
+                    const p = portfolios.find((x) => x.id === r.portfolio_id);
+                    const label = p ? p.name : `Portfolio #${r.portfolio_id}`;
+                    return (
+                      <TouchableOpacity key={r.id} onPress={() => setActiveRebalance(r)}>
+                        <Text style={styles.rebalanceText}>
+                          {label} needs review{' '}
+                          <Text style={styles.reviewLink}>→ Review</Text>
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               </View>
             )}
@@ -187,6 +195,8 @@ export default function DashboardScreen() {
       <RebalanceConfirmSheet
         rebalance={activeRebalance}
         visible={activeRebalance !== null}
+        portfolioName={activePortfolio?.name}
+        previousHoldings={activePortfolio?.holdings}
         onConfirm={async (id) => { await confirmMutation.mutateAsync(id); }}
         onReject={(id) => rejectMutation.mutateAsync(id)}
         onDismiss={() => setActiveRebalance(null)}

@@ -19,7 +19,6 @@ class SimulatedAdapter(IBrokerageAdapter):
     price of $100 per share. get_positions() always returns an empty list
     (the simulated adapter does not track state between calls).
     """
-    """
 
     SLUG = "simulated"
     IS_AVAILABLE = True

@@ -35,10 +35,19 @@ class RebalanceDbContext:
         )
         return list(result.scalars().all())
 
-    async def insert_pending_rebalance(self, portfolio_id: int, triggered_by_id: int, expires_at: datetime, deep_link: str) -> RebalanceEvent:
-        # Insert a new RebalanceEvent row with status = "pending_confirmation".
-        # Flush and return the new object so the caller can get the auto-generated id for the deep link.
-        pass
+    async def insert_pending_rebalance(
+        self, portfolio_id: int, triggered_by_id: int, expires_at: datetime
+    ) -> RebalanceEvent:
+        event = RebalanceEvent(
+            portfolio_id=portfolio_id,
+            triggered_by_id=triggered_by_id,
+            status=RebalanceEventStatus.pending_confirmation,
+            expires_at=expires_at,
+        )
+        self.session.add(event)
+        await self.session.flush()  # populate auto-generated id
+        event.deep_link = f"twintrades://rebalance/{event.id}"
+        return event
 
     async def set_status(self, event_id: int, status: RebalanceEventStatus, confirmed_at: datetime | None = None) -> None:
         values: dict = {"status": status}
@@ -61,6 +70,10 @@ class RebalanceDbContext:
         pass
 
     async def insert_event_holdings(self, event_id: int, holdings: list[dict]) -> None:
-        # Bulk-insert RebalanceEventHolding rows capturing the allocation snapshot at trigger time.
-        # Each dict has keys: ticker (str), target_pct (Decimal).
-        pass
+        for h in holdings:
+            self.session.add(RebalanceEventHolding(
+                event_id=event_id,
+                ticker=h["ticker"],
+                target_pct=h["target_pct"],
+            ))
+        await self.session.flush()

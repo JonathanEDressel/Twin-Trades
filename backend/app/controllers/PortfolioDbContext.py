@@ -166,3 +166,15 @@ class PortfolioDbContext:
             .group_by(UserPortfolio.portfolio_id)
         )
         return {row.portfolio_id: row.cnt for row in result}
+
+    async def find_active_members(self, portfolio_id: int) -> list:
+        from app.models.UserModel import User
+        result = await self.session.execute(
+            select(User)
+            .join(UserPortfolio, UserPortfolio.user_id == User.id)
+            .where(
+                UserPortfolio.portfolio_id == portfolio_id,
+                UserPortfolio.left_at.is_(None),
+            )
+        )
+        return list(result.scalars().all())

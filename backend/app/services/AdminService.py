@@ -1,5 +1,6 @@
 ﻿from decimal import Decimal
 from datetime import datetime, timezone
+import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.controllers.AdminDbContext import AdminDbContext
@@ -8,6 +9,8 @@ from app.controllers.AuthDbContext import AuthDbContext
 from app.controllers.PortfolioDbContext import PortfolioDbContext
 from app.models.PortfolioModel import Portfolio, PortfolioHolding
 from app.services.ChangeLogService import ChangeLogService
+
+logger = logging.getLogger(__name__)
 from app.schemas.User import AdminUserUpdatePayload, PaginatedUsersResponse
 from app.schemas.Portfolio import (
     PortfolioResponse, PortfolioHoldingResponse, PortfolioHoldingHistoryResponse,
@@ -190,6 +193,15 @@ class AdminService:
         await self.portfolio_db.replace_holdings(portfolio_id, holdings)
         await self.changelog.record(actor_id=actor_id, entity_type="portfolio", entity_id=portfolio_id, action="update_holdings")
         await self.session.commit()
+
+        from app.services.RebalanceService import RebalanceService
+        try:
+            await RebalanceService(self.session).trigger_rebalance(portfolio_id, actor_id)
+        except Exception:
+            logger.exception(
+                "Failed to trigger rebalance after holdings update for portfolio %s", portfolio_id
+            )
+
         return await self._portfolio_response(portfolio)
 
     async def toggle_portfolio_active(self, actor_id: int, portfolio_id: int) -> AdminPortfolioResponse:

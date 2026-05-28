@@ -1,13 +1,144 @@
-import React, { useState } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+﻿import React, { useRef, useState } from 'react';
+import {
+  Animated,
+  Modal,
+  PanResponder,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { PendingRebalance } from '@/models/RebalanceEvent';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
-import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { formatRelativeDate } from '@/helpers/formatters';
+
+// â”€â”€ Diff helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+type DiffType = 'added' | 'removed' | 'changed' | 'unchanged';
+
+interface HoldingDiff {
+  ticker: string;
+  newPct?: number;
+  oldPct?: number;
+  type: DiffType;
+}
+
+function computeDiff(
+  prev: { ticker: string; target_pct: string }[],
+  next: { ticker: string; target_pct: string }[],
+): HoldingDiff[] {
+  const prevMap = new Map(prev.map((h) => [h.ticker, parseFloat(h.target_pct)]));
+  const nextMap = new Map(next.map((h) => [h.ticker, parseFloat(h.target_pct)]));
+  const result: HoldingDiff[] = [];
+
+  for (const [ticker, newPct] of nextMap) {
+    const oldPct = prevMap.get(ticker);
+    if (oldPct === undefined) {
+      result.push({ ticker, newPct, type: 'added' });
+    } else if (Math.abs(oldPct - newPct) > 0.01) {
+      result.push({ ticker, newPct, oldPct, type: 'changed' });
+    } else {
+      result.push({ ticker, newPct, oldPct, type: 'unchanged' });
+    }
+  }
+  for (const [ticker, oldPct] of prevMap) {
+    if (!nextMap.has(ticker)) {
+      result.push({ ticker, oldPct, type: 'removed' });
+    }
+  }
+
+  const order: Record<DiffType, number> = { changed: 0, added: 1, removed: 2, unchanged: 3 };
+  result.sort((a, b) => order[a.type] - order[b.type] || a.ticker.localeCompare(b.ticker));
+  return result;
+}
+
+// â”€â”€ Swipe-to-confirm slider â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+const THUMB_SIZE = 52;
+const PADDING = 4;
+const SWIPE_THRESHOLD = 0.82;
+
+interface SwipeToConfirmProps {
+  onComplete: () => void;
+  disabled: boolean;
+}
+
+function SwipeToConfirm({ onComplete, disabled }: SwipeToConfirmProps) {
+  // useNativeDriver: false because we interpolate this value for opacity on a
+  // sibling component â€” mixing native + JS drivers on the same Animated.Value
+  // silently breaks the gesture.
+  const translateX = useRef(new Animated.Value(0)).current;
+  const trackWidthRef = useRef(0);
+
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+
+  const panResponder = useRef(
+    PanResponder.create({
+      // Claim the gesture immediately on touch-down, not just on move.
+      onStartShouldSetPanResponder: () => !disabledRef.current,
+      onMoveShouldSetPanResponder: () => !disabledRef.current,
+      onPanResponderGrant: () => {
+        // Nothing to do â€” translateX is always 0 at the start of each gesture.
+      },
+      onPanResponderMove: (_, gs) => {
+        const max = trackWidthRef.current - THUMB_SIZE - PADDING * 2;
+        if (max <= 0) return;
+        translateX.setValue(Math.max(0, Math.min(gs.dx, max)));
+      },
+      onPanResponderRelease: (_, gs) => {
+        const max = trackWidthRef.current - THUMB_SIZE - PADDING * 2;
+        if (max <= 0) return;
+        if (gs.dx >= max * SWIPE_THRESHOLD) {
+          Animated.spring(translateX, { toValue: max, useNativeDriver: false }).start();
+          onCompleteRef.current();
+        } else {
+          Animated.spring(translateX, { toValue: 0, useNativeDriver: false }).start();
+        }
+      },
+      onPanResponderTerminate: (_, gs) => {
+        Animated.spring(translateX, { toValue: 0, useNativeDriver: false }).start();
+      },
+    }),
+  ).current;
+
+  const textOpacity = translateX.interpolate({
+    inputRange: [0, 72],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+
+  return (
+    <View
+      style={swipeStyles.track}
+      onLayout={(e) => {
+        trackWidthRef.current = e.nativeEvent.layout.width;
+      }}
+    >
+      <Animated.Text style={[swipeStyles.trackLabel, { opacity: textOpacity }]}>
+        Slide to approve
+      </Animated.Text>
+      <Animated.View
+        style={[swipeStyles.thumb, { transform: [{ translateX }] }]}
+        {...panResponder.panHandlers}
+      >
+        <Ionicons name="chevron-forward" size={24} color="#fff" />
+      </Animated.View>
+    </View>
+  );
+}
+
+// â”€â”€ Sheet â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface RebalanceConfirmSheetProps {
   rebalance: PendingRebalance | null;
   visible: boolean;
+  portfolioName?: string;
+  previousHoldings?: { ticker: string; target_pct: string }[];
   onConfirm: (id: number) => Promise<void>;
   onReject: (id: number) => Promise<void>;
   onDismiss: () => void;
@@ -16,6 +147,8 @@ interface RebalanceConfirmSheetProps {
 export function RebalanceConfirmSheet({
   rebalance,
   visible,
+  portfolioName,
+  previousHoldings,
   onConfirm,
   onReject,
   onDismiss,
@@ -25,8 +158,19 @@ export function RebalanceConfirmSheet({
   if (!rebalance) return null;
 
   const expiresIn = formatRelativeDate(rebalance.expires_at);
+  const title = portfolioName ? `${portfolioName} Rebalance` : 'Portfolio Rebalance';
 
-  async function handleConfirm() {
+  const diffRows: HoldingDiff[] =
+    previousHoldings && previousHoldings.length > 0
+      ? computeDiff(previousHoldings, rebalance.holdings)
+      : rebalance.holdings.map((h) => ({
+          ticker: h.ticker,
+          newPct: parseFloat(h.target_pct),
+          type: 'unchanged' as DiffType,
+        }));
+
+  async function handleSwipeComplete() {
+    if (loading !== null) return;
     setLoading('confirm');
     try {
       await onConfirm(rebalance!.id);
@@ -36,6 +180,7 @@ export function RebalanceConfirmSheet({
   }
 
   async function handleReject() {
+    if (loading !== null) return;
     setLoading('reject');
     try {
       await onReject(rebalance!.id);
@@ -48,45 +193,116 @@ export function RebalanceConfirmSheet({
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onDismiss}>
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
-          <Text style={styles.title}>Rebalance Pending</Text>
+          <View style={styles.handle} />
+
+          <Text style={styles.title}>{title}</Text>
           <Text style={styles.expiry}>Expires {expiresIn}</Text>
 
           <ScrollView style={styles.holdings} showsVerticalScrollIndicator={false}>
-            {rebalance.holdings.map((h) => (
-              <View key={h.ticker} style={styles.holdingRow}>
-                <Text style={styles.ticker}>{h.ticker}</Text>
-                <Text style={styles.pct}>{parseFloat(h.target_pct).toFixed(1)}%</Text>
-              </View>
+            <Text style={styles.holdingsHeader}>Allocation Changes</Text>
+            {diffRows.map((row) => (
+              <HoldingDiffRow key={row.ticker} row={row} />
             ))}
           </ScrollView>
 
-          <View style={styles.actions}>
-            <PrimaryButton
-              title="Approve"
-              style={styles.confirmBtn}
-              loading={loading === 'confirm'}
-              disabled={loading !== null}
-              onPress={handleConfirm}
-            />
-            <PrimaryButton
-              title="Reject"
-              variant="danger"
-              style={styles.rejectBtn}
-              loading={loading === 'reject'}
-              disabled={loading !== null}
-              onPress={handleReject}
-            />
-          </View>
+          <Text style={styles.prompt}>
+            Approving will execute trades on your connected brokerage account.
+          </Text>
+
+          {loading === 'confirm' ? (
+            <View style={[swipeStyles.track, swipeStyles.trackLoading]}>
+              <Text style={swipeStyles.trackLabelConfirmed}>Approvingâ€¦</Text>
+            </View>
+          ) : (
+            <SwipeToConfirm onComplete={handleSwipeComplete} disabled={loading !== null} />
+          )}
+
+          <TouchableOpacity
+            style={styles.rejectBtn}
+            onPress={handleReject}
+            disabled={loading !== null}
+            activeOpacity={0.6}
+          >
+            <Text style={[styles.rejectText, loading !== null && styles.rejectDisabled]}>
+              {loading === 'reject' ? 'Rejectingâ€¦' : 'Reject changes'}
+            </Text>
+          </TouchableOpacity>
         </View>
       </View>
     </Modal>
   );
 }
 
+// â”€â”€ Holding diff row â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+function HoldingDiffRow({ row }: { row: HoldingDiff }) {
+  if (row.type === 'removed') {
+    return (
+      <View style={styles.holdingRow}>
+        <View style={styles.holdingLeft}>
+          <View style={[styles.badge, { backgroundColor: colors.danger + '22' }]}>
+            <Text style={[styles.badgeText, { color: colors.danger }]}>âˆ’</Text>
+          </View>
+          <Text style={[styles.ticker, { color: colors.textMuted, textDecorationLine: 'line-through' }]}>
+            {row.ticker}
+          </Text>
+        </View>
+        <Text style={[styles.pct, { color: colors.danger }]}>{row.oldPct!.toFixed(1)}%</Text>
+      </View>
+    );
+  }
+
+  if (row.type === 'added') {
+    return (
+      <View style={styles.holdingRow}>
+        <View style={styles.holdingLeft}>
+          <View style={[styles.badge, { backgroundColor: colors.success + '22' }]}>
+            <Text style={[styles.badgeText, { color: colors.success }]}>+</Text>
+          </View>
+          <Text style={[styles.ticker, { color: colors.success }]}>{row.ticker}</Text>
+        </View>
+        <Text style={[styles.pct, { color: colors.success }]}>{row.newPct!.toFixed(1)}%</Text>
+      </View>
+    );
+  }
+
+  if (row.type === 'changed') {
+    const up = row.newPct! > row.oldPct!;
+    const arrowColor = up ? colors.success : colors.danger;
+    return (
+      <View style={styles.holdingRow}>
+        <View style={styles.holdingLeft}>
+          <Ionicons
+            name={up ? 'arrow-up' : 'arrow-down'}
+            size={14}
+            color={arrowColor}
+            style={styles.arrowIcon}
+          />
+          <Text style={styles.ticker}>{row.ticker}</Text>
+        </View>
+        <Text style={[styles.changeSummary, { color: arrowColor }]}>
+          {row.oldPct!.toFixed(1)}{'%'}{' → '}{row.newPct!.toFixed(1)}{'%'}
+        </Text>
+      </View>
+    );
+  }
+
+  // unchanged
+  return (
+    <View style={styles.holdingRow}>
+      <View style={styles.holdingLeft}>
+        <View style={styles.badgePlaceholder} />
+        <Text style={styles.ticker}>{row.ticker}</Text>
+      </View>
+      <Text style={styles.pct}>{row.newPct!.toFixed(1)}%</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    backgroundColor: 'rgba(0,0,0,0.55)',
     justifyContent: 'flex-end',
   },
   sheet: {
@@ -95,6 +311,14 @@ const styles = StyleSheet.create({
     borderTopRightRadius: radius.lg,
     padding: spacing.lg,
     paddingBottom: spacing.xl,
+  },
+  handle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.border,
+    alignSelf: 'center',
+    marginBottom: spacing.md,
   },
   title: {
     ...typography.title,
@@ -106,16 +330,52 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     marginBottom: spacing.md,
   },
+  holdingsHeader: {
+    ...typography.caption,
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: spacing.xs,
+  },
   holdings: {
-    maxHeight: 240,
+    maxHeight: 220,
     marginBottom: spacing.md,
   },
   holdingRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
+  },
+  holdingLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  changeSummary: {
+    ...typography.body,
+    fontWeight: '600',
+  },
+  badge: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgePlaceholder: {
+    width: 18,
+  },
+  badgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 14,
+  },
+  arrowIcon: {
+    width: 18,
+    textAlign: 'center',
   },
   ticker: {
     ...typography.body,
@@ -126,11 +386,66 @@ const styles = StyleSheet.create({
     ...typography.body,
     color: colors.accent,
   },
-  actions: {
-    gap: spacing.sm,
+
+  prompt: {
+    ...typography.caption,
+    color: colors.textMuted,
+    textAlign: 'center',
+    marginBottom: spacing.md,
   },
-  confirmBtn: {
-    marginBottom: spacing.xs,
+  rejectBtn: {
+    alignItems: 'center',
+    paddingTop: spacing.md,
   },
-  rejectBtn: {},
+  rejectText: {
+    ...typography.body,
+    color: colors.danger,
+    fontWeight: '500',
+  },
+  rejectDisabled: {
+    opacity: 0.35,
+  },
 });
+
+const swipeStyles = StyleSheet.create({
+  track: {
+    height: THUMB_SIZE + PADDING * 2,
+    backgroundColor: colors.success + '22',
+    borderRadius: (THUMB_SIZE + PADDING * 2) / 2,
+    borderWidth: 1.5,
+    borderColor: colors.success + '55',
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  trackLoading: {
+    backgroundColor: colors.success + '33',
+  },
+  trackLabel: {
+    ...typography.body,
+    color: colors.success,
+    fontWeight: '600',
+    position: 'absolute',
+  },
+  trackLabelConfirmed: {
+    ...typography.body,
+    color: colors.success,
+    fontWeight: '600',
+  },
+  thumb: {
+    position: 'absolute',
+    left: PADDING,
+    width: THUMB_SIZE,
+    height: THUMB_SIZE,
+    borderRadius: THUMB_SIZE / 2,
+    backgroundColor: colors.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.18,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+});
+
