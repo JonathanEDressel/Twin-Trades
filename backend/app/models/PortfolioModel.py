@@ -43,12 +43,19 @@ class PortfolioHolding(Base):
 
 
 class UserPortfolio(Base):
-    """Join table tracking which users follow which portfolios."""
+    """Join table tracking which users mirror which portfolios.
+
+    Scoped by brokerage_connection_id so a user can mirror the same portfolio on
+    multiple connected brokerage accounts (one membership row per brokerage).
+    """
     __tablename__ = "user_portfolios"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     portfolio_id = Column(Integer, ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False)
+    brokerage_connection_id = Column(
+        Integer, ForeignKey("brokerage_connections.id", ondelete="SET NULL"), nullable=True
+    )
     joined_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     left_at = Column(DateTime(timezone=True), nullable=True)
 

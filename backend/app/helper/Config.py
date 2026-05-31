@@ -58,6 +58,16 @@ class Settings(BaseSettings):
     WEBULL_USE_UAT: bool = True
     WEBULL_PAPER_TRADING: bool = True  # Set to False to use live trading endpoint
 
+    # SnapTrade (universal brokerage API — replaces Webull, see Feature #8)
+    # Credentials from the SnapTrade dashboard (dashboard.snaptrade.com)
+    SNAPTRADE_CLIENT_ID: str = ""
+    SNAPTRADE_CONSUMER_KEY: str = ""
+    # Deep link the hosted Connection Portal returns to after the user connects
+    SNAPTRADE_REDIRECT_URI: str = "twintrades://oauth/callback?slug=snaptrade"
+    # Safety gate: when False, order placement raises instead of sending live
+    # orders to a real brokerage (SnapTrade has no universal paper-trading mode).
+    SNAPTRADE_TRADING_ENABLED: bool = False
+
     # Alpaca (stub)
     ALPACA_CLIENT_ID: str = ""
     ALPACA_CLIENT_SECRET: str = ""

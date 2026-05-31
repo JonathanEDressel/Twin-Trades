@@ -1,7 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update, desc
-from datetime import datetime
-from app.models.BrokerageModel import BrokerageConnection
+from sqlalchemy import select, update, desc, delete
+from datetime import datetime, timezone
+from app.models.BrokerageModel import BrokerageConnection, BrokeragePositionCache
 
 
 class BrokerageDbContext:
@@ -67,3 +67,65 @@ class BrokerageDbContext:
             .where(BrokerageConnection.id == connection_id)
             .values(is_active=False)
         )
+
+    # ── SnapTrade ────────────────────────────────────────────────────────────
+
+    async def find_by_account(self, user_id: int, account_id: str, brokerage_slug: str) -> BrokerageConnection | None:
+        result = await self.session.execute(
+            select(BrokerageConnection).where(
+                BrokerageConnection.user_id == user_id,
+                BrokerageConnection.account_id == account_id,
+                BrokerageConnection.brokerage_slug == brokerage_slug,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def upsert_snaptrade_account(
+        self,
+        user_id: int,
+        account_id: str,
+        brokerage_name: str | None,
+        account_name: str | None,
+        account_number_masked: str | None,
+    ) -> BrokerageConnection:
+        """Insert or refresh a SnapTrade-connected brokerage account for a user."""
+        existing = await self.find_by_account(user_id, account_id, "snaptrade")
+        if existing is not None:
+            existing.brokerage_name = brokerage_name
+            existing.account_name = account_name
+            existing.account_number_masked = account_number_masked
+            existing.is_active = True
+            await self.session.flush()
+            return existing
+        conn = BrokerageConnection(
+            user_id=user_id,
+            brokerage_slug="snaptrade",
+            account_id=account_id,
+            brokerage_name=brokerage_name,
+            account_name=account_name,
+            account_number_masked=account_number_masked,
+        )
+        self.session.add(conn)
+        await self.session.flush()
+        return conn
+
+    async def replace_position_cache(
+        self, user_id: int, connection_id: int, account_id: str | None, positions: list[dict]
+    ) -> None:
+        await self.session.execute(
+            delete(BrokeragePositionCache).where(
+                BrokeragePositionCache.brokerage_connection_id == connection_id
+            )
+        )
+        now = datetime.now(timezone.utc)
+        for pos in positions:
+            self.session.add(BrokeragePositionCache(
+                user_id=user_id,
+                brokerage_connection_id=connection_id,
+                snaptrade_account_id=account_id,
+                ticker=str(pos["ticker"]),
+                quantity=pos.get("quantity") or 0,
+                market_value=pos.get("market_value") or 0,
+                last_synced_at=now,
+            ))
+        await self.session.flush()

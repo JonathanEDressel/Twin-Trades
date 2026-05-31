@@ -89,6 +89,8 @@ class Trade(Base):
                                                          ondelete="SET NULL"), nullable=True)
     ticker = Column(String(10), nullable=False)
     action = Column(SAEnum(TradeAction), nullable=False)
+    # For buys, quantity holds the notional USD amount (e.g. 200.00 for $200);
+    # for sells it holds share units. Matches the existing trade convention.
     quantity = Column(Numeric(18, 2), nullable=False)
     price = Column(Numeric(18, 2), nullable=True)
     status = Column(SAEnum(TradeStatus), nullable=False, default=TradeStatus.pending)

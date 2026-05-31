@@ -11,7 +11,7 @@ import {
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
-import { fetchBrokerageConnections, initiateOAuth, handleOAuthCallback, disconnectBrokerage, fetchAvailableBrokerages } from '@/services/brokerage';
+import { fetchBrokerageConnections, initiateOAuth, handleOAuthCallback, disconnectBrokerage, fetchAvailableBrokerages, openSnapTradePortal } from '@/services/brokerage';
 import { BrokerageConnection } from '@/models/Brokerage';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
@@ -49,6 +49,14 @@ export default function BrokeragesScreen() {
   async function handleConnect(slug: string) {
     setLoading(true);
     try {
+      // SnapTrade: open the hosted connection portal (supports linking many accounts).
+      if (slug === 'snaptrade') {
+        const { portal_url } = await openSnapTradePortal();
+        setPendingSlug('snaptrade');
+        await Linking.openURL(portal_url);
+        return;
+      }
+
       const { auth_url } = await initiateOAuth(slug);
 
       // Simulated adapter returns a twintrades:// deep link directly —
@@ -92,7 +100,10 @@ export default function BrokeragesScreen() {
   }
 
   const connectedSlugs = new Set(brokerages.map((b) => b.brokerage_slug));
-  const unconnectedSlugs = availableSlugs.filter((slug) => !connectedSlugs.has(slug));
+  // SnapTrade stays available so users can link additional brokerage accounts.
+  const unconnectedSlugs = availableSlugs.filter(
+    (slug) => slug === 'snaptrade' || !connectedSlugs.has(slug)
+  );
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -107,9 +118,11 @@ export default function BrokeragesScreen() {
                 <View style={styles.brokerageRow}>
                   <Ionicons name="checkmark-circle" size={20} color={colors.success} />
                   <Text style={styles.brokerageSlug}>
-                    {b.brokerage_slug === 'simulated'
-                      ? 'Simulated (Test)'
-                      : b.brokerage_slug.charAt(0).toUpperCase() + b.brokerage_slug.slice(1)}
+                    {b.brokerage_name
+                      ? `${b.brokerage_name}${b.account_number_masked ? ` ••${b.account_number_masked}` : ''}`
+                      : b.brokerage_slug === 'simulated'
+                        ? 'Simulated (Test)'
+                        : b.brokerage_slug.charAt(0).toUpperCase() + b.brokerage_slug.slice(1)}
                   </Text>
                   <TouchableOpacity onPress={() => handleDisconnect(b)}>
                     <Text style={styles.disconnectText}>Disconnect</Text>
@@ -124,15 +137,23 @@ export default function BrokeragesScreen() {
         {unconnectedSlugs.length > 0 && (
           <View style={styles.connectSection}>
             <Text style={styles.sectionLabel}>Connect a Brokerage</Text>
-            {unconnectedSlugs.map((slug) => (
-              <PrimaryButton
-                key={slug}
-                title={`Connect ${slug.charAt(0).toUpperCase() + slug.slice(1)}`}
-                variant="ghost"
-                onPress={() => handleConnect(slug)}
-                style={styles.btn}
-              />
-            ))}
+            {unconnectedSlugs.map((slug) => {
+              const title =
+                slug === 'snaptrade'
+                  ? brokerages.length > 0
+                    ? 'Connect Another Account'
+                    : 'Connect a Brokerage Account'
+                  : `Connect ${slug.charAt(0).toUpperCase() + slug.slice(1)}`;
+              return (
+                <PrimaryButton
+                  key={slug}
+                  title={title}
+                  variant="ghost"
+                  onPress={() => handleConnect(slug)}
+                  style={styles.btn}
+                />
+              );
+            })}
           </View>
         )}
 

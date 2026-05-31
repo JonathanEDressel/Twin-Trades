@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 from datetime import datetime
+from decimal import Decimal
 
 
 class BrokerageConnectionResponse(BaseModel):
@@ -8,6 +9,9 @@ class BrokerageConnectionResponse(BaseModel):
     id: int
     brokerage_slug: str
     account_id: str | None
+    brokerage_name: str | None = None
+    account_name: str | None = None
+    account_number_masked: str | None = None
     is_active: bool
     token_expires_at: datetime | None
     created_at: datetime
@@ -26,3 +30,21 @@ class OAuthCallbackPayload(BaseModel):
 
 class OAuthInitiatePayload(BaseModel):
     brokerage_slug: str
+
+
+# ── SnapTrade ────────────────────────────────────────────────────────────────
+
+class SnapTradePortalResponse(BaseModel):
+    portal_url: str
+
+
+class AccountBalanceResponse(BaseModel):
+    connection_id: int
+    available_cash: Decimal
+
+
+class PositionResponse(BaseModel):
+    ticker: str
+    quantity: Decimal
+    market_value: Decimal
+    price: Decimal | None = None

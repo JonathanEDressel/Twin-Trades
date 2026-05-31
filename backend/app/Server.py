@@ -20,6 +20,7 @@ from app.jobs.RefreshBrokerageTokens import refresh_expiring_tokens
 from app.jobs.MonthlyReports import send_monthly_reports
 
 from app.brokerages.Factory import BrokerageFactory
+from app.brokerages.snaptrade.Adapter import SnapTradeAdapter
 from app.brokerages.webull.Adapter import WebullAdapter
 from app.brokerages.alpaca.Adapter import AlpacaAdapter
 from app.brokerages.schwab.Adapter import SchwabAdapter
@@ -32,7 +33,9 @@ scheduler = AsyncIOScheduler()
 async def lifespan(app: FastAPI):
     configure_logging()
 
-    # Register brokerage adapters
+    # Register brokerage adapters. SnapTrade is the live integration; Webull is
+    # kept registered (IS_AVAILABLE=False) so any legacy connections still resolve.
+    BrokerageFactory.register(SnapTradeAdapter())
     BrokerageFactory.register(WebullAdapter())
     BrokerageFactory.register(AlpacaAdapter())
     BrokerageFactory.register(SchwabAdapter())

@@ -1,0 +1,199 @@
+from decimal import Decimal, InvalidOperation
+
+from app.helper.Config import settings
+from app.helper.ErrorHandler import BadRequestError
+
+
+def _to_decimal(value, default: Decimal | None = None) -> Decimal | None:
+    if value is None or value == "":
+        return default
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return default
+
+
+def _body(response):
+    """Return the parsed payload from a SnapTrade SDK response object."""
+    body = getattr(response, "body", response)
+    return body
+
+
+def _get(obj, *keys, default=None):
+    """Read ``keys`` from a dict-or-attribute object, returning the first present."""
+    for key in keys:
+        if obj is None:
+            return default
+        if isinstance(obj, dict):
+            if key in obj and obj[key] is not None:
+                return obj[key]
+        else:
+            val = getattr(obj, key, None)
+            if val is not None:
+                return val
+    return default
+
+
+class SnapTradeClient:
+    """Thin async wrapper over the official ``snaptrade-python-sdk``.
+
+    The SDK is imported lazily so the app/tests can boot without it installed; a
+    missing package only fails when a real SnapTrade call is attempted. All
+    monetary values are returned as ``Decimal``.
+
+    Field extraction is defensive against minor SDK response-shape differences —
+    verify against the live API when wiring sandbox credentials.
+    """
+
+    def __init__(self) -> None:
+        self._sdk = None
+
+    def _client(self):
+        if self._sdk is None:
+            try:
+                from snaptrade_client import SnapTrade
+            except ImportError as exc:  # pragma: no cover - only when dep missing
+                raise BadRequestError(
+                    "SnapTrade SDK is not installed (pip install snaptrade-python-sdk)"
+                ) from exc
+            if not settings.SNAPTRADE_CLIENT_ID or not settings.SNAPTRADE_CONSUMER_KEY:
+                raise BadRequestError("SnapTrade credentials are not configured")
+            self._sdk = SnapTrade(
+                client_id=settings.SNAPTRADE_CLIENT_ID,
+                consumer_key=settings.SNAPTRADE_CONSUMER_KEY,
+            )
+        return self._sdk
+
+    # ── Registration & connection ───────────────────────────────────────────
+
+    async def register_user(self, user_id: str) -> dict:
+        sdk = self._client()
+        resp = await sdk.authentication.aregister_snap_trade_user(body={"user_id": user_id})
+        data = _body(resp)
+        secret = _get(data, "user_secret", "userSecret")
+        returned_id = _get(data, "user_id", "userId", default=user_id)
+        if not secret:
+            raise BadRequestError("SnapTrade did not return a user secret")
+        return {"user_id": str(returned_id), "user_secret": str(secret)}
+
+    async def login_portal_url(self, user_id: str, user_secret: str, redirect_uri: str | None = None) -> str:
+        sdk = self._client()
+        body: dict = {}
+        if redirect_uri:
+            body["custom_redirect"] = redirect_uri
+        resp = await sdk.authentication.alogin_snap_trade_user(
+            query_params={"user_id": user_id, "user_secret": user_secret},
+            body=body,
+        )
+        data = _body(resp)
+        url = _get(data, "redirect_uri", "redirectURI", "redirectUri")
+        if not url:
+            raise BadRequestError("SnapTrade did not return a connection portal URL")
+        return str(url)
+
+    async def list_accounts(self, user_id: str, user_secret: str) -> list[dict]:
+        sdk = self._client()
+        resp = await sdk.account_information.alist_user_accounts(
+            user_id=user_id, user_secret=user_secret
+        )
+        accounts = _body(resp) or []
+        out: list[dict] = []
+        for acct in accounts:
+            out.append({
+                "snaptrade_account_id": str(_get(acct, "id", default="")),
+                "brokerage_name": _get(acct, "institution_name", "brokerage_name"),
+                "account_name": _get(acct, "name"),
+                "account_number_masked": _get(acct, "number", "account_number"),
+            })
+        return out
+
+    async def remove_account(self, user_id: str, user_secret: str, authorization_id: str) -> None:
+        sdk = self._client()
+        await sdk.connections.aremove_brokerage_authorization(
+            authorization_id=authorization_id, user_id=user_id, user_secret=user_secret
+        )
+
+    # ── Balances & positions ────────────────────────────────────────────────
+
+    async def get_balance(self, user_id: str, user_secret: str, account_id: str) -> Decimal:
+        sdk = self._client()
+        resp = await sdk.account_information.aget_user_account_balance(
+            user_id=user_id, user_secret=user_secret, account_id=account_id
+        )
+        balances = _body(resp) or []
+        total = Decimal("0")
+        for bal in balances:
+            cash = _to_decimal(_get(bal, "cash", "buying_power"), Decimal("0"))
+            if cash is not None:
+                total += cash
+        return total
+
+    async def get_positions(self, user_id: str, user_secret: str, account_id: str) -> list[dict]:
+        sdk = self._client()
+        resp = await sdk.account_information.aget_all_account_positions(
+            user_id=user_id, user_secret=user_secret, account_id=account_id
+        )
+        positions = _body(resp) or []
+        out: list[dict] = []
+        for pos in positions:
+            symbol = _get(pos, "symbol")
+            # SnapTrade nests the ticker: position.symbol.symbol.symbol
+            ticker = None
+            inner = _get(symbol, "symbol") if symbol is not None else None
+            if inner is not None:
+                ticker = _get(inner, "symbol", "raw_symbol")
+            if ticker is None:
+                ticker = _get(symbol, "symbol", "raw_symbol") if symbol is not None else None
+            if not ticker:
+                continue
+            units = _to_decimal(_get(pos, "units", "quantity"), Decimal("0"))
+            price = _to_decimal(_get(pos, "price"))
+            market_value = _to_decimal(_get(pos, "market_value"))
+            if market_value is None and price is not None:
+                market_value = (units * price).quantize(Decimal("0.01"))
+            out.append({
+                "ticker": str(ticker),
+                "quantity": units,
+                "market_value": market_value or Decimal("0"),
+                "price": price,
+            })
+        return out
+
+    # ── Trading ─────────────────────────────────────────────────────────────
+
+    async def place_order(
+        self,
+        user_id: str,
+        user_secret: str,
+        account_id: str,
+        ticker: str,
+        action: str,
+        *,
+        notional: Decimal | None = None,
+        units: Decimal | None = None,
+    ) -> dict:
+        if not settings.SNAPTRADE_TRADING_ENABLED:
+            raise BadRequestError("SnapTrade trading is disabled (SNAPTRADE_TRADING_ENABLED=false)")
+        sdk = self._client()
+        body: dict = {
+            "account_id": account_id,
+            "action": action.upper(),
+            "order_type": "Market",
+            "time_in_force": "Day",
+            "symbol": ticker,
+        }
+        if notional is not None:
+            body["notional_value"] = float(notional)
+        if units is not None:
+            body["units"] = float(units)
+        resp = await sdk.trading.aplace_force_order(
+            query_params={"user_id": user_id, "user_secret": user_secret},
+            body=body,
+        )
+        data = _body(resp)
+        return {
+            "broker_order_id": str(_get(data, "brokerage_order_id", "id", default="") or ""),
+            "status": str(_get(data, "status", default="pending") or "pending"),
+            "filled_price": _to_decimal(_get(data, "execution_price", "price")),
+            "filled_units": _to_decimal(_get(data, "filled_quantity", "units")),
+        }

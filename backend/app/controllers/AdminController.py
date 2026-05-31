@@ -96,12 +96,7 @@ async def delete_portfolio(
 
 
 @router.put("/portfolios/{portfolio_id}/holdings", response_model=AdminPortfolioResponse)
-async def update_holdings(
-    portfolio_id: int,
-    body: UpdateHoldingsPayload,
-    current_user=Depends(require_role("admin", "ultimate_admin")),
-    session: AsyncSession = Depends(get_session)
-):
+async def update_holdings(portfolio_id: int, body: UpdateHoldingsPayload, current_user=Depends(require_role("admin", "ultimate_admin")), session: AsyncSession = Depends(get_session)):
     return await AdminService(session).update_holdings(current_user.id, portfolio_id, body.holdings)
 
 

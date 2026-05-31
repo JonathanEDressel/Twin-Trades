@@ -1,13 +1,16 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.helper.Database import get_session
 from app.middleware.AuthMiddleware import get_current_user
-from app.middleware.RateLimiters import brokerage_auth_limiter, api_limiter
-from app.schemas.Brokerage import BrokerageConnectionResponse, OAuthInitiateResponse, OAuthCallbackPayload, OAuthInitiatePayload
+from app.middleware.RateLimiters import brokerage_auth_limiter
+from app.schemas.Brokerage import (
+    BrokerageConnectionResponse, OAuthInitiateResponse, OAuthCallbackPayload,
+    OAuthInitiatePayload, SnapTradePortalResponse, AccountBalanceResponse, PositionResponse,
+)
 from app.controllers.BrokerageDbContext import BrokerageDbContext
 from app.services.BrokerageService import BrokerageService
+from app.services.SnapTradeService import SnapTradeService
 from app.brokerages.Factory import BrokerageFactory
-from app.helper.ErrorHandler import NotFoundError, ForbiddenError
 
 router = APIRouter(prefix="/brokerages", tags=["brokerages"])
 
@@ -21,6 +24,8 @@ async def list_available(current_user=Depends(get_current_user)):
 async def list_connections(current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
     return await BrokerageDbContext(session).find_by_user(current_user.id)
 
+
+# ── Generic OAuth flow (used by OAuth brokerages — SnapTrade uses the portal) ──
 
 @router.post("/oauth/initiate", response_model=OAuthInitiateResponse)
 async def initiate_oauth(body: OAuthInitiatePayload, current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
@@ -39,3 +44,28 @@ async def oauth_callback(body: OAuthCallbackPayload, current_user=Depends(get_cu
 async def disconnect(connection_id: int, current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
     await BrokerageService(session).disconnect(current_user.id, connection_id)
     return {"message": "Brokerage disconnected"}
+
+
+# ── SnapTrade hosted connection portal flow ───────────────────────────────────
+
+@router.post("/snaptrade/portal", response_model=SnapTradePortalResponse)
+@brokerage_auth_limiter
+async def snaptrade_portal(request: Request, current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+    return await SnapTradeService(session).get_connection_portal(current_user)
+
+
+@router.post("/snaptrade/accounts/sync", response_model=list[BrokerageConnectionResponse])
+async def snaptrade_sync_accounts(current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+    return await SnapTradeService(session).sync_accounts(current_user)
+
+
+@router.get("/connections/{connection_id}/balance", response_model=AccountBalanceResponse)
+async def get_balance(connection_id: int, current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+    cash = await SnapTradeService(session).get_balance(current_user, connection_id)
+    return AccountBalanceResponse(connection_id=connection_id, available_cash=cash)
+
+
+@router.get("/connections/{connection_id}/positions", response_model=list[PositionResponse])
+async def get_positions(connection_id: int, current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+    positions = await SnapTradeService(session).get_positions(current_user, connection_id)
+    return [PositionResponse(**p) for p in positions]

@@ -182,6 +182,7 @@ class AdminService:
 
     async def update_holdings(self, actor_id: int, portfolio_id: int, holdings: list[dict]) -> AdminPortfolioResponse:
         total = sum(Decimal(str(h["target_pct"])) for h in holdings)
+        print("TOTAL: ", total)
         if abs(total - Decimal("100")) > Decimal("0.01"):
             raise BadRequestError(f"Holdings must sum to 100.00, got {total}")
         result = await self.session.execute(select(Portfolio).where(Portfolio.id == portfolio_id))
@@ -191,11 +192,12 @@ class AdminService:
         old_holdings = await self.portfolio_db.find_holdings(portfolio_id)
         # Capture the map before the session commit to avoid ORM detachment issues
         old_holdings_map = {h.ticker: h.target_pct for h in old_holdings}
+        print("OLD HOLDINGS - ")
         await self.portfolio_db.record_holding_history(portfolio_id, old_holdings, holdings, actor_id)
         await self.portfolio_db.replace_holdings(portfolio_id, holdings)
         await self.changelog.record(actor_id=actor_id, entity_type="portfolio", entity_id=portfolio_id, action="update_holdings")
         await self.session.commit()
-
+        print("HERE")
         from app.services.RebalanceService import RebalanceService
         try:
             await RebalanceService(self.session).trigger_rebalance(portfolio_id, actor_id, old_holdings_map=old_holdings_map)

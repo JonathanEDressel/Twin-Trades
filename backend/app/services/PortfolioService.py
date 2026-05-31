@@ -4,6 +4,7 @@ from app.controllers.PortfolioDbContext import PortfolioDbContext
 from app.controllers.SubscriptionDbContext import SubscriptionDbContext
 from app.controllers.TradeDbContext import TradeDbContext
 from app.controllers.BrokerageDbContext import BrokerageDbContext
+from app.services.TradeService import TradeService
 from app.models.PortfolioModel import Portfolio, UserPortfolio
 from app.schemas.Portfolio import PortfolioResponse, PortfolioHoldingResponse, MarketplaceResponse
 from app.helper.ErrorHandler import NotFoundError, ForbiddenError, ConflictError
@@ -82,34 +83,37 @@ class PortfolioService:
         if portfolio is None:
             raise NotFoundError("Portfolio not found")
 
-        existing = await self.portfolio_db.find_user_portfolio(user.id, portfolio_id)
-        if existing is not None:
-            raise ConflictError("Already a member of this portfolio")
-
         await self._assert_subscription(user)
 
-        # Validate brokerage connection ownership if trade execution is requested.
-        if investment_amount is not None and brokerage_connection_id is not None:
+        # Validate brokerage connection ownership if one was supplied.
+        if brokerage_connection_id is not None:
             conn = await self.brokerage_db.find_by_id_for_user(brokerage_connection_id, user.id)
             if conn is None:
                 raise ForbiddenError("Brokerage connection not found or does not belong to you")
 
-        await self.portfolio_db.insert_user_portfolio(user.id, portfolio_id)
+        # Duplicate guard. The same portfolio may be mirrored on different
+        # brokerages, but not twice on the same one (Feature #7 duplicate guard).
+        if brokerage_connection_id is not None:
+            dup = await self.portfolio_db.find_membership_on_brokerage(
+                user.id, portfolio_id, brokerage_connection_id
+            )
+            if dup is not None:
+                raise ConflictError("You are already mirroring this portfolio on this brokerage")
+        else:
+            existing = await self.portfolio_db.find_user_portfolio(user.id, portfolio_id)
+            if existing is not None:
+                raise ConflictError("Already a member of this portfolio")
+
+        await self.portfolio_db.insert_user_portfolio(user.id, portfolio_id, brokerage_connection_id)
 
         trades_queued = 0
         if investment_amount is not None and brokerage_connection_id is not None:
-            holdings = await self.portfolio_db.find_holdings(portfolio_id)
-            for holding in holdings:
-                notional = (investment_amount * holding.target_pct / Decimal("100")).quantize(Decimal("0.01"))
-                await self.trade_db.insert_trade(
-                    user_id=user.id,
-                    rebalance_event_id=None,
-                    brokerage_connection_id=brokerage_connection_id,
-                    ticker=holding.ticker,
-                    action="buy",
-                    quantity=notional,
-                )
-            trades_queued = len(holdings)
+            trades_queued = await TradeService(self.session).execute_initial_buy(
+                user_id=user.id,
+                portfolio_id=portfolio_id,
+                amount=investment_amount,
+                brokerage_connection_id=brokerage_connection_id,
+            )
 
         await self.session.commit()
         return {"trades_queued": trades_queued}

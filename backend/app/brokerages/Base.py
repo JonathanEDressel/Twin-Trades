@@ -1,13 +1,32 @@
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from decimal import Decimal
+
+
+@dataclass
+class BrokerageCreds:
+    """Resolved credentials a brokerage adapter needs to act on an account.
+
+    Built by the service layer from a BrokerageConnection plus its owning user
+    (see app/brokerages/Credentials.py). OAuth brokerages (e.g. Webull) use
+    ``access_token_enc``; SnapTrade uses the per-user secret + account id.
+    """
+
+    access_token_enc: str | None = None          # OAuth brokerages
+    account_id: str | None = None                # brokerage account identifier
+    snaptrade_user_id: str | None = None         # SnapTrade
+    snaptrade_user_secret_enc: str | None = None  # SnapTrade (encrypted)
 
 
 class IBrokerageAdapter(ABC):
     """Abstract base class that every brokerage integration must implement."""
 
-    SLUG: str            # e.g. "webull"
-    IS_AVAILABLE: bool   # False for stubs not yet implemented
+    SLUG: str            # e.g. "snaptrade"
+    IS_AVAILABLE: bool   # False for stubs / disabled adapters
     IS_ADMIN_ONLY: bool = False  # True hides the adapter from non-admin users
+
+    # ── OAuth connection flow (used by OAuth brokerages; SnapTrade uses its own
+    #    hosted portal flow via SnapTradeService and leaves these unimplemented) ──
 
     @abstractmethod
     def get_auth_url(self, state: str) -> str:
@@ -31,24 +50,38 @@ class IBrokerageAdapter(ABC):
         ...
 
     @abstractmethod
-    async def revoke_token(self, access_token_enc: str) -> None:
-        """Revoke the access token at the brokerage. May be a no-op for some brokers."""
+    async def revoke(self, creds: BrokerageCreds) -> None:
+        """Revoke access at the brokerage. May be a no-op for some brokers."""
         ...
 
+    # ── Trading & data ──────────────────────────────────────────────────────
+
     @abstractmethod
-    async def place_order(self, access_token_enc: str, ticker: str, action: str, quantity: Decimal) -> dict:
+    async def place_order(
+        self,
+        creds: BrokerageCreds,
+        ticker: str,
+        action: str,
+        *,
+        quantity: Decimal | None = None,
+        notional: Decimal | None = None,
+    ) -> dict:
         """Submit a market order.
 
-        Returns a dict with keys: broker_order_id, status, filled_price (Decimal | None).
-        All monetary values must use Decimal — never float.
+        Provide exactly one of ``quantity`` (share units, used for sells) or
+        ``notional`` (dollar amount, used for fractional buys).
+
+        Returns a dict with keys: broker_order_id, status, filled_price
+        (Decimal | None), filled_units (Decimal | None). Money is always Decimal.
         """
         ...
 
     @abstractmethod
-    async def get_positions(self, access_token_enc: str) -> list[dict]:
+    async def get_positions(self, creds: BrokerageCreds) -> list[dict]:
         """Return current account positions.
 
-        Each item: {"ticker": str, "quantity": Decimal, "market_value": Decimal}.
+        Each item: {"ticker": str, "quantity": Decimal, "market_value": Decimal,
+        "price": Decimal | None}.
         """
         ...
 

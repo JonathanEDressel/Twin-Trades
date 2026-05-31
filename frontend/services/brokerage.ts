@@ -4,6 +4,9 @@ import {
   BrokerageConnection,
   OAuthInitiateResponse,
   OAuthCallbackPayload,
+  SnapTradePortalResponse,
+  AccountBalance,
+  Position,
 } from '@/models/Brokerage';
 
 export async function fetchAvailableBrokerages(): Promise<string[]> {
@@ -32,4 +35,29 @@ export async function handleOAuthCallback(
 
 export async function disconnectBrokerage(id: number): Promise<void> {
   await apiClient.delete(endpoints.disconnectBrokerage(id));
+}
+
+// ── SnapTrade ────────────────────────────────────────────────────────────────
+
+/** Generate a fresh hosted Connection Portal URL to link a brokerage account. */
+export async function openSnapTradePortal(): Promise<SnapTradePortalResponse> {
+  const { data } = await apiClient.post<SnapTradePortalResponse>(endpoints.snapTradePortal());
+  return data;
+}
+
+/** Pull and persist all SnapTrade-connected brokerage accounts for the user. */
+export async function syncSnapTradeAccounts(): Promise<BrokerageConnection[]> {
+  const { data } = await apiClient.post<BrokerageConnection[]>(endpoints.syncSnapTradeAccounts());
+  return data;
+}
+
+/** Live available cash for a connected account (never cached). */
+export async function fetchBrokerageBalance(connectionId: number): Promise<AccountBalance> {
+  const { data } = await apiClient.get<AccountBalance>(endpoints.brokerageBalance(connectionId));
+  return data;
+}
+
+export async function fetchBrokeragePositions(connectionId: number): Promise<Position[]> {
+  const { data } = await apiClient.get<Position[]>(endpoints.brokeragePositions(connectionId));
+  return data;
 }

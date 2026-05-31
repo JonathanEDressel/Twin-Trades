@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { handleOAuthCallback } from '@/services/brokerage';
+import { handleOAuthCallback, syncSnapTradeAccounts } from '@/services/brokerage';
 import { getPendingJoin, setPendingJoin, getPendingSlug, setPendingSlug } from '@/services/joinContext';
 import { Toast } from '@/components/ui/Toast';
 import { colors, spacing, typography } from '@/helpers/designTokens';
@@ -21,12 +21,20 @@ export default function OAuthCallbackScreen() {
     const slug = params.slug ?? getPendingSlug() ?? '';
     setPendingSlug(null);
 
-    if (!code || !state || !slug) {
+    // SnapTrade's hosted portal returns with no code/state — instead we pull the
+    // newly connected account(s) from SnapTrade and persist them.
+    const isSnapTrade = slug === 'snaptrade';
+
+    if (!isSnapTrade && (!code || !state || !slug)) {
       setError('Invalid callback parameters.');
       return;
     }
     try {
-      await handleOAuthCallback({ code, state, brokerage_slug: slug });
+      if (isSnapTrade) {
+        await syncSnapTradeAccounts();
+      } else {
+        await handleOAuthCallback({ code, state, brokerage_slug: slug });
+      }
 
       // If the user was mid-way through a portfolio join flow, return them there.
       const pendingPortfolioId = getPendingJoin();

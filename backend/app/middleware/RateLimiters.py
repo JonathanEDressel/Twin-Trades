@@ -18,5 +18,8 @@ api_limiter = limiter.limit("100/minute")
 # 200 requests per minute per IP — all /admin/* endpoints
 admin_limiter = limiter.limit("200/minute")
 
-# 10 requests per hour per IP — brokerage OAuth initiation
+# 10 requests per hour per IP — brokerage OAuth initiation / SnapTrade portal
 brokerage_auth_limiter = limiter.limit("10/hour")
+
+# 20 requests per hour per IP — endpoints that trigger brokerage trade orders
+trade_limiter = limiter.limit("20/hour")

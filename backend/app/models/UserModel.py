@@ -42,6 +42,11 @@ class User(Base):
     )
     apns_device_token = Column(String(255), nullable=True)
     phone_number = Column(String(30), nullable=True)
+    # SnapTrade integration (Feature #8): one registration per user. The secret
+    # authenticates every SnapTrade API call and is encrypted at rest (AES-256-GCM
+    # via Security.encrypt_brokerage_token); it must never be sent to the client.
+    snaptrade_user_id = Column(String(255), unique=True, nullable=True, index=True)
+    snaptrade_user_secret_enc = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
     deleted_at = Column(DateTime(timezone=True), nullable=True)

@@ -107,6 +107,30 @@ class PortfolioDbContext:
                 UserPortfolio.left_at.is_(None),
             )
         )
+        return result.scalars().first()
+
+    async def find_active_memberships(self, user_id: int, portfolio_id: int) -> list[UserPortfolio]:
+        """All active memberships for a (user, portfolio) — one per brokerage."""
+        result = await self.session.execute(
+            select(UserPortfolio).where(
+                UserPortfolio.user_id == user_id,
+                UserPortfolio.portfolio_id == portfolio_id,
+                UserPortfolio.left_at.is_(None),
+            )
+        )
+        return list(result.scalars().all())
+
+    async def find_membership_on_brokerage(
+        self, user_id: int, portfolio_id: int, brokerage_connection_id: int
+    ) -> UserPortfolio | None:
+        result = await self.session.execute(
+            select(UserPortfolio).where(
+                UserPortfolio.user_id == user_id,
+                UserPortfolio.portfolio_id == portfolio_id,
+                UserPortfolio.brokerage_connection_id == brokerage_connection_id,
+                UserPortfolio.left_at.is_(None),
+            )
+        )
         return result.scalar_one_or_none()
 
     async def find_user_portfolios(self, user_id: int) -> list[Portfolio]:
@@ -129,8 +153,14 @@ class PortfolioDbContext:
         )
         return list(result.scalars().all())
 
-    async def insert_user_portfolio(self, user_id: int, portfolio_id: int) -> UserPortfolio:
-        up = UserPortfolio(user_id=user_id, portfolio_id=portfolio_id)
+    async def insert_user_portfolio(
+        self, user_id: int, portfolio_id: int, brokerage_connection_id: int | None = None
+    ) -> UserPortfolio:
+        up = UserPortfolio(
+            user_id=user_id,
+            portfolio_id=portfolio_id,
+            brokerage_connection_id=brokerage_connection_id,
+        )
         self.session.add(up)
         await self.session.flush()
         return up

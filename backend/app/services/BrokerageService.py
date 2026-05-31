@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.controllers.BrokerageDbContext import BrokerageDbContext
 from app.brokerages.Factory import BrokerageFactory
+from app.brokerages.Credentials import build_creds
 from app.helper.Security import Security
 from app.helper.ErrorHandler import NotFoundError, ForbiddenError, BadRequestError, UnauthorizedError
 from app.helper.Logger import logger
@@ -76,7 +77,8 @@ class BrokerageService:
             raise ForbiddenError("You do not own this connection")
         try:
             adapter = BrokerageFactory.get(connection.brokerage_slug)
-            await adapter.revoke_token(connection.access_token_enc)
+            creds = await build_creds(self.session, connection)
+            await adapter.revoke(creds)
         except Exception as e:
             logger.warning(f"Token revocation failed for connection {connection_id}: {e}")
         await self.brokerage_db.deactivate(connection_id)

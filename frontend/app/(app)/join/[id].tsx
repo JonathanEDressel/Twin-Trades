@@ -17,7 +17,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Linking from 'expo-linking';
 import { fetchPortfolioDetail, joinPortfolio } from '@/services/portfolio';
 import { fetchSubscriptionStatus } from '@/services/subscription';
-import { fetchBrokerageConnections, fetchAvailableBrokerages, initiateOAuth, handleOAuthCallback } from '@/services/brokerage';
+import { fetchBrokerageConnections, fetchAvailableBrokerages, initiateOAuth, handleOAuthCallback, openSnapTradePortal, fetchBrokerageBalance } from '@/services/brokerage';
 import { fetchProducts, purchaseProduct, restorePurchases } from '@/services/iap';
 import { setPendingJoin, setPendingSlug } from '@/services/joinContext';
 import { useAuthStore } from '@/stores/authStore';
@@ -30,6 +30,7 @@ import { PortfolioHolding } from '@/models/Portfolio';
 type Step = 'subscription' | 'brokerage' | 'invest' | 'loading' | 'success' | 'failure';
 
 const BROKERAGE_LABELS: Record<string, string> = {
+  snaptrade: 'Brokerage Account',
   alpaca: 'Alpaca',
   schwab: 'Charles Schwab',
   webull: 'Webull',
@@ -80,6 +81,21 @@ export default function JoinFlowScreen() {
     queryFn: fetchProducts,
     enabled: Platform.OS === 'ios',
   });
+
+  // Live available cash for the selected brokerage — fetched on the invest step
+  // and used to cap the contribution. Never cached server-side (Feature #8).
+  const {
+    data: balance,
+    isLoading: loadingBalance,
+    isError: balanceError,
+    refetch: refetchBalance,
+  } = useQuery({
+    queryKey: ['brokerage-balance', selectedConnectionId],
+    queryFn: () => fetchBrokerageBalance(selectedConnectionId as number),
+    enabled: selectedConnectionId != null && step === 'invest',
+  });
+
+  const availableCash = balance ? parseFloat(balance.available_cash) : null;
 
   // Auto-advance past subscription step if already subscribed or exempt.
   useEffect(() => {
@@ -162,6 +178,16 @@ export default function JoinFlowScreen() {
   async function handleConnectBrokerage(slug: string) {
     setConnectingSlug(slug);
     try {
+      // SnapTrade: open the hosted connection portal. On return, the OAuth
+      // callback syncs the newly linked account(s) — a user can link several.
+      if (slug === 'snaptrade') {
+        const { portal_url } = await openSnapTradePortal();
+        setPendingJoin(portfolioId);
+        setPendingSlug('snaptrade');
+        await Linking.openURL(portal_url);
+        return;
+      }
+
       const { auth_url } = await initiateOAuth(slug);
 
       // Simulated adapter returns a twintrades:// deep link directly —
@@ -188,8 +214,18 @@ export default function JoinFlowScreen() {
 
   // ── Invest step ────────────────────────────────────────────────────────────
 
+  const selectedConn = brokerages.find((c: BrokerageConnection) => c.id === selectedConnectionId);
+  const isSnapTrade = selectedConn?.brokerage_slug === 'snaptrade';
+
   const parsedAmount = parseFloat(investAmount) || 0;
-  const amountValid = parsedAmount >= MIN_INVESTMENT;
+  const exceedsBalance = isSnapTrade && availableCash != null && parsedAmount > availableCash;
+  // For SnapTrade we must have a live balance > 0 before allowing a contribution.
+  const balanceReady = !isSnapTrade || (availableCash != null && availableCash > 0);
+  const amountValid =
+    parsedAmount >= MIN_INVESTMENT &&
+    !exceedsBalance &&
+    balanceReady &&
+    !(isSnapTrade && balanceError);
 
   function getAllocation(holding: PortfolioHolding): string {
     const pct = parseFloat(holding.target_pct);
@@ -303,10 +339,13 @@ export default function JoinFlowScreen() {
                   >
                     <View>
                       <Text style={styles.connSlug}>
-                        {BROKERAGE_LABELS[conn.brokerage_slug] ?? conn.brokerage_slug}
+                        {conn.brokerage_name ?? BROKERAGE_LABELS[conn.brokerage_slug] ?? conn.brokerage_slug}
                       </Text>
-                      {conn.account_id && (
-                        <Text style={styles.connAccount}>Account: {conn.account_id}</Text>
+                      {(conn.account_name || conn.account_number_masked) && (
+                        <Text style={styles.connAccount}>
+                          {conn.account_name ?? 'Account'}
+                          {conn.account_number_masked ? ` ••${conn.account_number_masked}` : ''}
+                        </Text>
                       )}
                     </View>
                     {isSelected && <Text style={styles.checkmark}>✓</Text>}
@@ -319,21 +358,27 @@ export default function JoinFlowScreen() {
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>Connect New Brokerage</Text>
             {availableSlugs
-              .filter((slug) => !brokerages.some((c: BrokerageConnection) => c.brokerage_slug === slug))
-              .map((slug) => (
-                <PrimaryButton
-                  key={slug}
-                  title={
-                    connectingSlug === slug
-                      ? `Connecting to ${BROKERAGE_LABELS[slug] ?? slug}…`
-                      : `Connect ${BROKERAGE_LABELS[slug] ?? slug}`
-                  }
-                  variant="ghost"
-                  loading={connectingSlug === slug}
-                  onPress={() => handleConnectBrokerage(slug)}
-                  style={styles.brokerageBtn}
-                />
-              ))}
+              // SnapTrade always stays available so users can link additional
+              // accounts (and mirror the same portfolio on different brokerages).
+              .filter((slug) => slug === 'snaptrade' || !brokerages.some((c: BrokerageConnection) => c.brokerage_slug === slug))
+              .map((slug) => {
+                const connectLabel =
+                  slug === 'snaptrade'
+                    ? brokerages.length > 0
+                      ? 'Connect Another Account'
+                      : 'Connect a Brokerage Account'
+                    : `Connect ${BROKERAGE_LABELS[slug] ?? slug}`;
+                return (
+                  <PrimaryButton
+                    key={slug}
+                    title={connectingSlug === slug ? 'Connecting…' : connectLabel}
+                    variant="ghost"
+                    loading={connectingSlug === slug}
+                    onPress={() => handleConnectBrokerage(slug)}
+                    style={styles.brokerageBtn}
+                  />
+                );
+              })}
           </View>
 
           <PrimaryButton
@@ -371,6 +416,29 @@ export default function JoinFlowScreen() {
               allocations.
             </Text>
 
+            {isSnapTrade && (
+              <View style={styles.balanceBox}>
+                {loadingBalance ? (
+                  <Text style={styles.balanceText}>Checking available cash…</Text>
+                ) : balanceError ? (
+                  <View>
+                    <Text style={styles.balanceError}>Couldn't retrieve your balance.</Text>
+                    <TouchableOpacity onPress={() => refetchBalance()}>
+                      <Text style={styles.retryText}>Retry</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : availableCash === 0 ? (
+                  <Text style={styles.balanceError}>
+                    No available cash in this account. Add funds at your brokerage before investing.
+                  </Text>
+                ) : (
+                  <Text style={styles.balanceText}>
+                    Available cash: ${availableCash?.toFixed(2)}
+                  </Text>
+                )}
+              </View>
+            )}
+
             <View style={styles.inputRow}>
               <Text style={styles.currencySymbol}>$</Text>
               <TextInput
@@ -383,9 +451,14 @@ export default function JoinFlowScreen() {
                 returnKeyType="done"
               />
             </View>
-            {investAmount !== '' && !amountValid && (
+            {investAmount !== '' && parsedAmount < MIN_INVESTMENT && (
               <Text style={styles.validationError}>
                 Minimum investment is ${MIN_INVESTMENT}.
+              </Text>
+            )}
+            {exceedsBalance && (
+              <Text style={styles.validationError}>
+                Amount exceeds your available cash (${availableCash?.toFixed(2)}).
               </Text>
             )}
 
@@ -609,6 +682,18 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
   },
   validationError: { ...typography.caption, color: colors.danger, marginBottom: spacing.md },
+
+  balanceBox: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  balanceText: { ...typography.body, color: colors.textPrimary },
+  balanceError: { ...typography.body, color: colors.danger },
+  retryText: { ...typography.body, color: colors.accent, marginTop: spacing.xs },
 
   allocationTable: {
     backgroundColor: colors.surface,
