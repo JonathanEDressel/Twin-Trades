@@ -3,12 +3,13 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, patch, MagicMock
 
 from app.helper.Security import Security
+from tests.helpers import make_token, auth_headers
 from app.models.SubscriptionModel import Subscription, SubscriptionStatus, SubscriptionPlan
 from app.models.UserModel import User
 
 
-def _make_token(user_id: int, role: str = "user") -> str:
-    return Security.sign_jwt({"sub": str(user_id), "role": role})
+async def _make_token(session, user) -> str:
+    return await make_token(session, user)
 
 
 async def _create_user(session, email: str, username: str) -> User:
@@ -30,7 +31,7 @@ class TestGetStatus:
 
     async def test_no_subscription_returns_null(self, client, session):
         user = await _create_user(session, "status_none@test.com", "statusnone")
-        token = _make_token(user.id)
+        token = await _make_token(session, user)
 
         resp = await client.get("/subscriptions/status", headers={"Authorization": f"Bearer {token}"})
 
@@ -41,7 +42,7 @@ class TestGetStatus:
         user = await _create_user(session, "exempt_user@test.com", "exemptuser")
         user.subscription_exempt = True
         await session.flush()
-        token = _make_token(user.id)
+        token = await _make_token(session, user)
 
         resp = await client.get("/subscriptions/status", headers={"Authorization": f"Bearer {token}"})
 
@@ -62,7 +63,7 @@ class TestVerifyApple:
 
     async def test_unknown_product_returns_400(self, client, session):
         user = await _create_user(session, "va_unknown@test.com", "vaunknown")
-        token = _make_token(user.id)
+        token = await _make_token(session, user)
         fake_tx = {
             "bundleId": "com.twintrades.app",
             "expiresDate": 1900000000000,
@@ -86,7 +87,7 @@ class TestVerifyApple:
 
     async def test_bundle_mismatch_returns_400(self, client, session):
         user = await _create_user(session, "va_mismatch@test.com", "vamismatch")
-        token = _make_token(user.id)
+        token = await _make_token(session, user)
         fake_tx = {"bundleId": "com.different.app", "expiresDate": 1900000000000}
 
         with patch("app.services.SubscriptionService.StorekitService") as MockStorekit:
@@ -101,7 +102,7 @@ class TestVerifyApple:
 
     async def test_success_creates_subscription_and_billing_event(self, client, session):
         user = await _create_user(session, "va_success@test.com", "vasuccess")
-        token = _make_token(user.id)
+        token = await _make_token(session, user)
         fake_tx = {
             "bundleId": "com.twintrades.app",
             "expiresDate": 1900000000000,
@@ -126,7 +127,7 @@ class TestVerifyApple:
 
     async def test_idempotent_on_same_transaction(self, client, session):
         user = await _create_user(session, "va_idem@test.com", "vaidem")
-        token = _make_token(user.id)
+        token = await _make_token(session, user)
         fake_tx = {
             "bundleId": "com.twintrades.app",
             "expiresDate": 1900000000000,
@@ -161,7 +162,7 @@ class TestBillingHistory:
 
     async def test_empty_history_returns_empty_list(self, client, session):
         user = await _create_user(session, "bh_empty@test.com", "bhempty")
-        token = _make_token(user.id)
+        token = await _make_token(session, user)
 
         resp = await client.get(
             "/subscriptions/billing-history", headers={"Authorization": f"Bearer {token}"}
@@ -175,7 +176,7 @@ class TestBillingHistory:
 
     async def test_pagination_params_respected(self, client, session):
         user = await _create_user(session, "bh_page@test.com", "bhpage")
-        token = _make_token(user.id)
+        token = await _make_token(session, user)
 
         resp = await client.get(
             "/subscriptions/billing-history?page=2&page_size=5",

@@ -7,6 +7,7 @@ import { fetchMe } from '@/services/user';
 import { requestPushPermission, registerDeviceToken } from '@/services/push';
 import { colors } from '@/helpers/designTokens';
 import * as Linking from 'expo-linking';
+import { StepUpModal } from '@/components/ui/StepUpModal';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },
@@ -64,6 +65,7 @@ export default function RootLayout() {
         <Stack.Screen name="change-password" />
         <Stack.Screen name="oauth/callback" />
       </Stack>
+      <StepUpModal />
     </QueryClientProvider>
   );
 }

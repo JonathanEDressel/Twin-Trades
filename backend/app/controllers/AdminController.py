@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.helper.Database import get_session
-from app.middleware.RoleMiddleware import require_role
+from app.middleware.RoleMiddleware import require_role, require_role_with_step_up
 from app.middleware.RateLimiters import admin_limiter
 from app.schemas.User import UserResponse, AdminUserUpdatePayload, PaginatedUsersResponse, AdminUserResponse
 from app.schemas.Portfolio import (
@@ -31,7 +31,7 @@ async def list_users(
 async def update_user(
     user_id: int,
     body: AdminUserUpdatePayload,
-    current_user=Depends(require_role("admin", "ultimate_admin")),
+    current_user=Depends(require_role_with_step_up("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
     return await AdminService(session).update_user(current_user.id, current_user.role.value, user_id, body)
@@ -40,7 +40,7 @@ async def update_user(
 @router.delete("/users/{user_id}")
 async def delete_user(
     user_id: int,
-    current_user=Depends(require_role("ultimate_admin")),
+    current_user=Depends(require_role_with_step_up("ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
     await AdminService(session).delete_user(current_user.id, user_id)
@@ -88,7 +88,7 @@ async def update_portfolio(
 @router.delete("/portfolios/{portfolio_id}")
 async def delete_portfolio(
     portfolio_id: int,
-    current_user=Depends(require_role("admin", "ultimate_admin")),
+    current_user=Depends(require_role_with_step_up("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
     await AdminService(session).delete_portfolio(current_user.id, portfolio_id)
@@ -113,7 +113,7 @@ async def toggle_portfolio_active(
 async def remove_user_from_portfolio(
     portfolio_id: int,
     user_id: int,
-    current_user=Depends(require_role("admin", "ultimate_admin")),
+    current_user=Depends(require_role_with_step_up("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
     await AdminService(session).remove_user_from_portfolio(current_user.id, portfolio_id, user_id)

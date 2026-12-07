@@ -1,25 +1,35 @@
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-limiter = Limiter(key_func=get_remote_address)
+from app.helper.Config import settings
 
-# 10 requests per 15 minutes per IP — login, register, /auth/refresh
+# Keyed on the client IP. Behind a proxy, ProxyHeadersMiddleware (Server.py)
+# rewrites the client address from X-Forwarded-For, but only for requests that
+# come from TRUSTED_PROXY_IPS, so the header can't be spoofed to dodge limits.
+# Every route without its own limit gets the default 100/minute.
+limiter = Limiter(
+    key_func=get_remote_address,
+    default_limits=["100/minute"],
+    storage_uri=settings.RATE_LIMIT_STORAGE_URI,
+)
+
+# login, register, /auth/refresh
 auth_limiter = limiter.limit("10/15minutes")
 
-# 5 requests per 10 minutes per IP — 2FA verify and OTP request endpoints
+# OTP request/verify, step-up, change-password
 otp_limiter = limiter.limit("5/10minutes")
 
-# 5 requests per hour per IP — forgot-password and reset-password
+# forgot-password and reset-password
 password_reset_limiter = limiter.limit("5/hour")
 
-# 100 requests per minute per IP — all protected user endpoints
+# all protected user endpoints (same as the default)
 api_limiter = limiter.limit("100/minute")
 
-# 200 requests per minute per IP — all /admin/* endpoints
+# all /admin/* endpoints
 admin_limiter = limiter.limit("200/minute")
 
-# 10 requests per hour per IP — brokerage OAuth initiation / SnapTrade portal
+# brokerage OAuth initiation / SnapTrade portal
 brokerage_auth_limiter = limiter.limit("10/hour")
 
-# 20 requests per hour per IP — endpoints that trigger brokerage trade orders
+# endpoints that trigger brokerage trade orders
 trade_limiter = limiter.limit("20/hour")

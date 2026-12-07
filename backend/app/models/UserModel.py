@@ -35,6 +35,9 @@ class User(Base):
     avatar_url = Column(String(500), nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)
     must_change_password = Column(Boolean, nullable=False, default=False)
+    # Bumped whenever every existing access token must stop working (password
+    # change/reset, logout everywhere, deactivation, role change, admin edits).
+    token_version = Column(Integer, nullable=False, default=0, server_default="0")
     subscription_exempt = Column(Boolean, nullable=False, default=False)
     rebalance_confirmation = Column(
         SAEnum(RebalanceConfirmation), nullable=False,
@@ -58,7 +61,8 @@ class OtpToken(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     otp_hash = Column(String(255), nullable=False)
-    purpose = Column(String(50), nullable=False)   # "login_2fa" | "password_reset"
+    purpose = Column(String(50), nullable=False)   # "login_2fa" | "password_reset" | "step_up"
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
     expires_at = Column(DateTime(timezone=True), nullable=False)
     used_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
@@ -70,6 +74,9 @@ class RefreshToken(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     token_hash = Column(String(64), unique=True, nullable=False)
+    # One family per sign-in session. Rotation keeps the family; presenting a
+    # token that was already rotated revokes the whole family (theft signal).
+    family_id = Column(String(32), nullable=False, index=True)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
@@ -83,4 +90,17 @@ class LoginAudit(Base):
     ip_address = Column(String(45), nullable=True)
     user_agent = Column(Text, nullable=True)
     success = Column(Boolean, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class OAuthState(Base):
+    """Single-use OAuth `state` values, stored hashed and bound to user + brokerage."""
+    __tablename__ = "oauth_states"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    brokerage_slug = Column(String(50), nullable=False)
+    state_hash = Column(String(64), unique=True, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)

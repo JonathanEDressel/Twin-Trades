@@ -63,6 +63,15 @@ class UserDbContext:
         await self.session.flush()
         return user
 
+    async def bump_token_version(self, user_id: int) -> None:
+        """Invalidate every access token issued to the user so far."""
+        await self.session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(token_version=User.token_version + 1)
+            .execution_options(synchronize_session="fetch")
+        )
+
     async def update_device_tokens(self, user_id: int, apns_device_token: str) -> None:
         await self.session.execute(
             update(User)

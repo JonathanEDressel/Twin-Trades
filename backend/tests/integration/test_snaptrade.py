@@ -2,12 +2,13 @@ import pytest
 from unittest.mock import patch, AsyncMock
 
 from app.helper.Security import Security
+from tests.helpers import make_token, auth_headers
 from app.models.UserModel import User
 from app.models.BrokerageModel import BrokerageConnection
 
 
-def _make_token(user_id: int) -> str:
-    return Security.sign_jwt({"sub": str(user_id)})
+async def _make_token(session, user) -> str:
+    return await make_token(session, user)
 
 
 async def _create_user(session, email, username, **kw):
@@ -26,7 +27,7 @@ class TestSnapTradePortal:
 
     async def test_returns_portal_url(self, client, session):
         user = await _create_user(session, "portal@test.com", "portaluser")
-        token = _make_token(user.id)
+        headers = await auth_headers(session, user, step_up=True)
 
         with patch("app.services.SnapTradeService.SnapTradeClient") as MockClient, _patch_security() as MockSec:
             MockSec.encrypt_brokerage_token.side_effect = lambda s: f"enc:{s}"
@@ -37,11 +38,20 @@ class TestSnapTradePortal:
 
             resp = await client.post(
                 "/brokerages/snaptrade/portal",
-                headers={"Authorization": f"Bearer {token}"},
+                headers=headers,
             )
 
         assert resp.status_code == 200
         assert resp.json()["portal_url"].startswith("https://")
+
+    async def test_requires_step_up(self, client, session):
+        user = await _create_user(session, "portal-nostep@test.com", "portalnostep")
+        token = await _make_token(session, user)
+
+        resp = await client.post("/brokerages/snaptrade/portal", headers={"Authorization": f"Bearer {token}"})
+
+        assert resp.status_code == 403
+        assert resp.json()["code"] == "STEP_UP_REQUIRED"
 
     async def test_requires_auth(self, client):
         resp = await client.post("/brokerages/snaptrade/portal")
@@ -55,7 +65,7 @@ class TestSnapTradeSync:
             session, "syncapi@test.com", "syncapi",
             snaptrade_user_id="snap-isync", snaptrade_user_secret_enc="enc",
         )
-        token = _make_token(user.id)
+        token = await _make_token(session, user)
 
         with patch("app.services.SnapTradeService.SnapTradeClient") as MockClient, _patch_security() as MockSec:
             MockSec.decrypt_brokerage_token.side_effect = lambda s: "sek"
@@ -83,7 +93,7 @@ class TestBalanceOwnership:
         session.add(conn)
         await session.commit()
         await session.refresh(conn)
-        token = _make_token(other.id)
+        token = await _make_token(session, other)
 
         resp = await client.get(
             f"/brokerages/connections/{conn.id}/balance",

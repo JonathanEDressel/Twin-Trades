@@ -1,21 +1,27 @@
 import axios, { AxiosInstance, AxiosRequestConfig, InternalAxiosRequestConfig } from 'axios';
+import { router } from 'expo-router';
 import { ApiError } from './errors';
 import { getAccessToken, getRefreshToken, saveTokens, clearTokens } from '@/services/keychain';
 import { AuthToken } from '@/models/AuthToken';
+import { useAuthStore } from '@/stores/authStore';
+import { requestStepUp, useStepUpStore } from '@/stores/stepUpStore';
 
 const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000';
 
-let isRefreshing = false;
-let refreshSubscribers: Array<(token: string) => void> = [];
+// A 401 from these means "wrong credentials", not "session expired", so they
+// must never trigger a token refresh or a forced sign-out.
+const NO_REFRESH_PATHS = [
+  '/auth/login',
+  '/auth/register',
+  '/auth/refresh',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/step-up',
+];
 
-function subscribeTokenRefresh(cb: (token: string) => void) {
-  refreshSubscribers.push(cb);
-}
+type RetriableConfig = AxiosRequestConfig & { _retry?: boolean; _stepUpAttempts?: number };
 
-function onRefreshed(token: string) {
-  refreshSubscribers.forEach((cb) => cb(token));
-  refreshSubscribers = [];
-}
+let refreshInFlight: Promise<string> | null = null;
 
 const apiClient: AxiosInstance = axios.create({
   baseURL: BASE_URL,
@@ -23,7 +29,6 @@ const apiClient: AxiosInstance = axios.create({
   timeout: 15000,
 });
 
-// Attach access token to every request
 apiClient.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   const token = await getAccessToken();
   if (token) {
@@ -32,51 +37,73 @@ apiClient.interceptors.request.use(async (config: InternalAxiosRequestConfig) =>
   return config;
 });
 
-// Handle 401 → refresh → retry
+/** Sign the user out locally and send them to the login screen. */
+export async function endSession(): Promise<void> {
+  await clearTokens();
+  useStepUpStore.getState().clear();
+  useAuthStore.getState().clearAuth();
+  router.replace('/(auth)/login');
+}
+
+/** One refresh at a time; concurrent 401s wait for the same result (or failure). */
+function refreshAccessToken(): Promise<string> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      const refreshToken = await getRefreshToken();
+      if (!refreshToken) {
+        throw new ApiError('TOKEN_MISSING', 'Session expired. Please log in again.');
+      }
+      const { data } = await axios.post<AuthToken>(`${BASE_URL}/auth/refresh`, {
+        refresh_token: refreshToken,
+      });
+      await saveTokens(data.access_token, data.refresh_token);
+      return data.access_token;
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
+function isNoRefreshPath(url: string | undefined): boolean {
+  return !!url && NO_REFRESH_PATHS.some((p) => url.endsWith(p));
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
-    const originalRequest: AxiosRequestConfig & { _retry?: boolean } = error.config;
+    const originalRequest: RetriableConfig = error.config ?? {};
+    const status: number | undefined = error.response?.status;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    // Expired access token: refresh once, then replay the request.
+    if (status === 401 && !originalRequest._retry && !isNoRefreshPath(originalRequest.url)) {
       originalRequest._retry = true;
-
-      if (isRefreshing) {
-        // Queue until refresh completes
-        return new Promise((resolve) => {
-          subscribeTokenRefresh((newToken) => {
-            if (originalRequest.headers) {
-              originalRequest.headers['Authorization'] = `Bearer ${newToken}`;
-            }
-            resolve(apiClient(originalRequest));
-          });
-        });
-      }
-
-      isRefreshing = true;
+      let newToken: string;
       try {
-        const refreshToken = await getRefreshToken();
-        if (!refreshToken) {
-          await clearTokens();
-          throw new ApiError('TOKEN_MISSING', 'Session expired. Please log in again.');
-        }
-
-        const { data } = await axios.post<AuthToken>(`${BASE_URL}/auth/refresh`, {
-          refresh_token: refreshToken,
-        });
-
-        await saveTokens(data.access_token, data.refresh_token);
-        onRefreshed(data.access_token);
-
-        if (originalRequest.headers) {
-          originalRequest.headers['Authorization'] = `Bearer ${data.access_token}`;
-        }
-        return apiClient(originalRequest);
+        newToken = await refreshAccessToken();
       } catch {
-        await clearTokens();
-        throw new ApiError('UNAUTHORIZED', 'Invalid email or password.');
-      } finally {
-        isRefreshing = false;
+        await endSession();
+        throw new ApiError('UNAUTHORIZED', 'Your session has ended. Please log in again.', 401);
+      }
+      originalRequest.headers = { ...originalRequest.headers, Authorization: `Bearer ${newToken}` };
+      return apiClient(originalRequest);
+    }
+
+    // Sensitive action: re-confirm identity, then replay with the step-up token.
+    if (status === 403 && error.response?.data?.code === 'STEP_UP_REQUIRED') {
+      const attempts = originalRequest._stepUpAttempts ?? 0;
+      if (attempts < 2) {
+        if (attempts === 1) {
+          // The remembered token was refused (e.g. new session): forget it and ask again.
+          useStepUpStore.setState({ token: null, expiresAt: 0 });
+        }
+        const stepUpToken = await requestStepUp();
+        if (!stepUpToken) {
+          throw new ApiError('STEP_UP_CANCELLED', 'Action cancelled.', 403);
+        }
+        originalRequest._stepUpAttempts = attempts + 1;
+        originalRequest.headers = { ...originalRequest.headers, 'X-Step-Up-Token': stepUpToken };
+        return apiClient(originalRequest);
       }
     }
 

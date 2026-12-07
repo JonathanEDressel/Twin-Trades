@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.helper.Database import get_session
-from app.middleware.AuthMiddleware import get_current_user
+from app.middleware.AuthMiddleware import get_current_user, require_step_up
 from app.middleware.RateLimiters import api_limiter
 from app.schemas.User import UserResponse, UserUpdatePayload
 from app.services.UserService import UserService
@@ -23,6 +23,6 @@ async def update_me(body: UserUpdatePayload, current_user=Depends(get_current_us
 
 
 @router.delete("/me")
-async def delete_me(current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+async def delete_me(current_user=Depends(require_step_up), session: AsyncSession = Depends(get_session)):
     await UserService(session).delete_self(current_user.id)
     return {"message": "Account deleted successfully"}

@@ -1,6 +1,7 @@
 import apiClient from '@/services/api/client';
 import { endpoints } from '@/services/api/endpoints';
 import { saveTokens, clearTokens, getRefreshToken } from '@/services/keychain';
+import { useStepUpStore } from '@/stores/stepUpStore';
 import {
   AuthToken,
   LoginPayload,
@@ -25,9 +26,33 @@ export async function register(payload: RegisterPayload): Promise<AuthToken> {
 }
 
 export async function logout(): Promise<void> {
-  const refresh_token = await getRefreshToken();
-  await apiClient.post(endpoints.logout(), { refresh_token: refresh_token ?? '' });
-  await clearTokens();
+  // Always forget the tokens on this device, even if the server can't be reached.
+  try {
+    const refresh_token = await getRefreshToken();
+    await apiClient.post(endpoints.logout(), { refresh_token: refresh_token ?? null });
+  } finally {
+    await clearTokens();
+    useStepUpStore.getState().clear();
+  }
+}
+
+export async function logoutEverywhere(): Promise<void> {
+  try {
+    await apiClient.post(endpoints.logoutAll());
+  } finally {
+    await clearTokens();
+    useStepUpStore.getState().clear();
+  }
+}
+
+export interface StepUpResult {
+  step_up_token: string;
+  expires_in: number;
+}
+
+export async function stepUpWithPassword(password: string): Promise<StepUpResult> {
+  const { data } = await apiClient.post<StepUpResult>(endpoints.stepUp(), { password });
+  return data;
 }
 
 export async function changePassword(payload: ChangePasswordPayload): Promise<AuthToken> {

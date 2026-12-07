@@ -8,7 +8,9 @@ export type ApiErrorCode =
   | 'SERVER_ERROR'
   | 'DECODING_ERROR'
   | 'NETWORK_ERROR'
-  | 'TOKEN_MISSING';
+  | 'TOKEN_MISSING'
+  | 'STEP_UP_REQUIRED'
+  | 'STEP_UP_CANCELLED';
 
 export class ApiError extends Error {
   code: ApiErrorCode;
@@ -24,10 +26,18 @@ export class ApiError extends Error {
   }
 
   static fromResponse(status: number, body: unknown): ApiError {
+    // The API returns { error, code? }; FastAPI validation errors use { detail }.
+    const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
     const detail =
-      body && typeof body === 'object' && 'detail' in body
-        ? String((body as { detail: unknown }).detail)
-        : undefined;
+      typeof obj.error === 'string'
+        ? obj.error
+        : typeof obj.detail === 'string'
+          ? obj.detail
+          : undefined;
+
+    if (obj.code === 'STEP_UP_REQUIRED') {
+      return new ApiError('STEP_UP_REQUIRED', detail ?? "Please confirm it's you.", status, detail);
+    }
 
     switch (status) {
       case 401:

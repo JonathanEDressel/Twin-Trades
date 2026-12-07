@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 from app.Server import create_app
 from app.helper.Database import get_session
 from app.models.Base import Base
+from app.middleware.RateLimiters import limiter
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -25,6 +26,14 @@ async def session(engine):
     async with TestSession() as s:
         yield s
         await s.rollback()
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    """Each test starts with empty rate-limit counters (they are per-process)."""
+    limiter.reset()
+    yield
+    limiter.reset()
 
 
 @pytest_asyncio.fixture

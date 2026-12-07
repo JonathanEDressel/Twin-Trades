@@ -4,9 +4,10 @@ from fastapi.responses import JSONResponse
 
 
 class AppError(Exception):
-    def __init__(self, status_code: int, message: str):
+    def __init__(self, status_code: int, message: str, code: str | None = None):
         self.status_code = status_code
         self.message = message
+        self.code = code
         super().__init__(message)
 
 
@@ -25,6 +26,12 @@ class UnauthorizedError(AppError):
         super().__init__(401, msg)
 
 
+class StepUpRequiredError(AppError):
+    """The action needs a fresh password/OTP check (header X-Step-Up-Token)."""
+    def __init__(self, msg: str = "Please confirm it's you to continue"):
+        super().__init__(403, msg, code="STEP_UP_REQUIRED")
+
+
 class BadRequestError(AppError):
     def __init__(self, msg: str = "Bad request"):
         super().__init__(400, msg)
@@ -36,7 +43,10 @@ class ConflictError(AppError):
 
 
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
-    return JSONResponse(status_code=exc.status_code, content={"error": exc.message})
+    content = {"error": exc.message}
+    if exc.code:
+        content["code"] = exc.code
+    return JSONResponse(status_code=exc.status_code, content=content)
 
 
 async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:

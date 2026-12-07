@@ -84,6 +84,13 @@ class Settings(BaseSettings):
     AWS_SECRET_ACCESS_KEY: str = ""
     AWS_REGION: str = "us-east-1"
 
+    # Rate limiting: counts must be shared across workers in production
+    # (e.g. redis://host:6379/0). memory:// is per-process and dev-only.
+    RATE_LIMIT_STORAGE_URI: str = "memory://"
+    # Comma-separated IPs of the reverse proxies / load balancers in front of the
+    # API. X-Forwarded-For is trusted ONLY from these; empty means never.
+    TRUSTED_PROXY_IPS: str = ""
+
     # App runtime
     ENV: str = "development"
     PORT: int = 8000

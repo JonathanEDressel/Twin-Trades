@@ -1,12 +1,37 @@
-import secrets
+import uuid
 from datetime import datetime, timedelta, timezone
+
+import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.controllers.AuthDbContext import AuthDbContext
 from app.controllers.UserDbContext import UserDbContext
-from app.helper.Security import Security, REFRESH_TOKEN_EXPIRE_DAYS
 from app.helper.ErrorHandler import UnauthorizedError, ConflictError, BadRequestError
+from app.helper.Security import Security, REFRESH_TOKEN_EXPIRE_DAYS, STEP_UP_EXPIRE_MINUTES
 from app.integrations.Mailer import send_email
-from app.schemas.Auth import LoginPayload, RegisterPayload, RefreshPayload, TokenResponse, ChangePasswordPayload
+from app.schemas.Auth import (
+    LoginPayload, RegisterPayload, RefreshPayload, TokenResponse, ChangePasswordPayload,
+    StepUpPayload, StepUpResponse,
+)
+
+log = structlog.get_logger(__name__)
+
+OTP_TTL = timedelta(minutes=10)
+OTP_MAX_ATTEMPTS = 5
+# Per-account limits, stored in the database so they hold across workers and
+# can't be dodged by changing IP address.
+LOGIN_FAILURE_WINDOW = timedelta(minutes=15)
+LOGIN_MAX_FAILURES = 10
+OTP_SEND_WINDOW = timedelta(hours=1)
+OTP_MAX_SENDS = 3
+
+_INVALID_LOGIN = "Invalid email or password"
+_INVALID_RESET = "Invalid or expired reset code"
+_INVALID_CODE = "Invalid or expired code"
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class AuthService:
@@ -16,33 +41,51 @@ class AuthService:
         self.auth_db = AuthDbContext(session)
         self.user_db = UserDbContext(session)
 
+    # ── Sessions ─────────────────────────────────────────────────────────────
+
+    async def _issue_tokens(self, user, family_id: str | None = None) -> TokenResponse:
+        """New refresh token (in a new or existing session) plus a matching access token."""
+        family_id = family_id or uuid.uuid4().hex
+        raw_refresh = Security.new_opaque_token()
+        await self.auth_db.insert_refresh_token(
+            user.id,
+            Security.hash_refresh_token(raw_refresh),
+            _utcnow() + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS),
+            family_id,
+        )
+        return TokenResponse(access_token=Security.create_access_token(user, family_id), refresh_token=raw_refresh)
+
+    async def _revoke_everything(self, user_id: int) -> None:
+        """Kill every session and every outstanding access token for the user."""
+        await self.auth_db.revoke_all_refresh_tokens(user_id)
+        await self.user_db.bump_token_version(user_id)
+
+    async def _account_locked(self, user_id: int) -> bool:
+        failures = await self.auth_db.count_failed_logins_since(user_id, _utcnow() - LOGIN_FAILURE_WINDOW)
+        return failures >= LOGIN_MAX_FAILURES
+
     async def login(self, payload: LoginPayload, ip: str | None, user_agent: str | None) -> TokenResponse:
         user = await self.user_db.find_by_email(payload.email)
 
-        if user is None or not user.is_active or not Security.verify_password(payload.password, user.password_hash):
-            await self.auth_db.insert_login_audit(
-                user_id=user.id if user else None,
-                ip=ip,
-                user_agent=user_agent,
-                success=False,
-            )
+        if user is None:
+            Security.burn_password_check(payload.password)
+            await self.auth_db.insert_login_audit(None, ip, user_agent, False)
             await self.session.commit()
-            raise UnauthorizedError("Invalid email or password")
+            raise UnauthorizedError(_INVALID_LOGIN)
 
-        claims: dict = {"sub": str(user.id), "role": user.role.value}
-        if user.must_change_password:
-            claims["scope"] = "change_password_only"
+        locked = await self._account_locked(user.id)
+        password_ok = Security.verify_password(payload.password, user.password_hash)
+        if locked or not password_ok or not user.is_active:
+            await self.auth_db.insert_login_audit(user.id, ip, user_agent, False)
+            await self.session.commit()
+            if locked:
+                log.warning("login_blocked_account_locked", user_id=user.id)
+            raise UnauthorizedError(_INVALID_LOGIN)
 
-        access_token = Security.sign_jwt(claims)
-        raw_refresh = secrets.token_urlsafe(32)
-        token_hash = Security.hash_refresh_token(raw_refresh)
-        expires_at = datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
-
-        await self.auth_db.insert_refresh_token(user.id, token_hash, expires_at)
+        tokens = await self._issue_tokens(user)
         await self.auth_db.insert_login_audit(user.id, ip, user_agent, True)
         await self.session.commit()
-
-        return TokenResponse(access_token=access_token, refresh_token=raw_refresh)
+        return tokens
 
     async def register(self, payload: RegisterPayload) -> TokenResponse:
         if await self.user_db.find_by_email(payload.email):
@@ -50,133 +93,155 @@ class AuthService:
         if await self.user_db.find_by_username(payload.username):
             raise ConflictError("Username already taken")
 
-        password_hash = Security.hash_password(payload.password)
         user = await self.user_db.insert(
             email=payload.email.lower(),
             username=payload.username,
-            password_hash=password_hash,
+            password_hash=Security.hash_password(payload.password),
             display_name=payload.display_name,
         )
-
-        claims = {"sub": str(user.id), "role": user.role.value}
-        access_token = Security.sign_jwt(claims)
-        raw_refresh = secrets.token_urlsafe(32)
-        token_hash = Security.hash_refresh_token(raw_refresh)
-        expires_at = datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
-
-        await self.auth_db.insert_refresh_token(user.id, token_hash, expires_at)
+        tokens = await self._issue_tokens(user)
         await self.session.commit()
-
-        return TokenResponse(access_token=access_token, refresh_token=raw_refresh)
+        return tokens
 
     async def refresh_tokens(self, payload: RefreshPayload) -> TokenResponse:
-        token_hash = Security.hash_refresh_token(payload.refresh_token)
-        token = await self.auth_db.find_refresh_token(token_hash)
+        token = await self.auth_db.find_refresh_token(Security.hash_refresh_token(payload.refresh_token))
         if token is None:
             raise UnauthorizedError("Invalid or expired refresh token")
-        if token.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
+
+        if token.revoked_at is not None:
+            # A rotated token came back: either it was stolen or the client is
+            # replaying it. Either way, end the whole session.
+            revoked = await self.auth_db.revoke_family(token.family_id)
+            await self.session.commit()
+            if revoked:
+                log.warning("refresh_token_reuse_detected", user_id=token.user_id)
+            raise UnauthorizedError("Invalid or expired refresh token")
+
+        if token.expires_at.replace(tzinfo=timezone.utc) < _utcnow():
             raise UnauthorizedError("Refresh token expired")
 
         user = await self.user_db.find_by_id(token.user_id)
-        if user is None:
-            raise UnauthorizedError("User not found")
+        if user is None or not user.is_active:
+            await self.auth_db.revoke_family(token.family_id)
+            await self.session.commit()
+            raise UnauthorizedError("Invalid or expired refresh token")
 
-        await self.auth_db.revoke_all_refresh_tokens(user.id)
+        if not await self.auth_db.claim_refresh_token(token.id):
+            # Lost a race with another refresh of the same token: treat as reuse.
+            await self.auth_db.revoke_family(token.family_id)
+            await self.session.commit()
+            raise UnauthorizedError("Invalid or expired refresh token")
 
-        claims = {"sub": str(user.id), "role": user.role.value}
-        access_token = Security.sign_jwt(claims)
-        raw_refresh = secrets.token_urlsafe(32)
-        new_hash = Security.hash_refresh_token(raw_refresh)
-        expires_at = datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
-        await self.auth_db.insert_refresh_token(user.id, new_hash, expires_at)
+        # _issue_tokens re-applies the change_password_only scope while
+        # must_change_password is set, so refreshing can't skip a forced change.
+        tokens = await self._issue_tokens(user, family_id=token.family_id)
         await self.session.commit()
-        return TokenResponse(access_token=access_token, refresh_token=raw_refresh)
+        return tokens
+
+    async def logout(self, session_id: str, user_id: int) -> None:
+        await self.auth_db.revoke_family(session_id)
+        await self.session.commit()
+
+    async def logout_everywhere(self, user_id: int) -> None:
+        await self._revoke_everything(user_id)
+        await self.session.commit()
 
     async def change_password(self, payload: ChangePasswordPayload, user) -> TokenResponse:
         if not Security.verify_password(payload.current_password, user.password_hash):
             raise BadRequestError("Current password is incorrect")
-        new_hash = Security.hash_password(payload.new_password)
-        await self.user_db.update_by_id(user.id, password_hash=new_hash, must_change_password=False)
-        await self.auth_db.revoke_all_refresh_tokens(user.id)
+        if Security.verify_password(payload.new_password, user.password_hash):
+            raise BadRequestError("New password must be different from the current password")
 
-        claims = {"sub": str(user.id), "role": user.role.value}
-        access_token = Security.sign_jwt(claims)
-        raw_refresh = secrets.token_urlsafe(32)
-        token_hash = Security.hash_refresh_token(raw_refresh)
-        expires_at = datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
-        await self.auth_db.insert_refresh_token(user.id, token_hash, expires_at)
+        await self.user_db.update_by_id(
+            user.id,
+            password_hash=Security.hash_password(payload.new_password),
+            must_change_password=False,
+        )
+        await self._revoke_everything(user.id)
+        await self.session.refresh(user)
+        tokens = await self._issue_tokens(user)
         await self.session.commit()
+        return tokens
 
-        return TokenResponse(access_token=access_token, refresh_token=raw_refresh)
+    # ── Step-up re-authentication ───────────────────────────────────────────
 
-    async def logout(self, payload: RefreshPayload, user_id: int) -> None:
-        await self.auth_db.revoke_all_refresh_tokens(user_id)
+    async def step_up(self, payload: StepUpPayload, user, session_id: str, ip: str | None, user_agent: str | None) -> StepUpResponse:
+        if payload.password is not None:
+            if await self._account_locked(user.id) or not Security.verify_password(payload.password, user.password_hash):
+                await self.auth_db.insert_login_audit(user.id, ip, user_agent, False)
+                await self.session.commit()
+                raise UnauthorizedError("Re-authentication failed")
+        else:
+            await self._check_otp(user.id, payload.otp, "step_up", _INVALID_CODE)
+
         await self.session.commit()
+        return StepUpResponse(
+            step_up_token=Security.create_step_up_token(user, session_id),
+            expires_in=STEP_UP_EXPIRE_MINUTES * 60,
+        )
 
-    async def request_otp(self, user_id: int, purpose: str) -> None:
-        user = await self.user_db.find_by_id(user_id)
-        if user is None:
-            raise UnauthorizedError("User not found")
+    # ── OTP ──────────────────────────────────────────────────────────────────
 
-        await self.auth_db.invalidate_otps(user_id, purpose)
+    async def _send_otp(self, user, purpose: str, subject: str, intro: str) -> None:
+        """Issue a fresh code unless the account has hit its hourly send limit."""
+        sent = await self.auth_db.count_otps_since(user.id, purpose, _utcnow() - OTP_SEND_WINDOW)
+        if sent >= OTP_MAX_SENDS:
+            log.warning("otp_send_limit_reached", user_id=user.id, purpose=purpose)
+            return
 
+        await self.auth_db.invalidate_otps(user.id, purpose)
         raw_otp = Security.generate_otp()
-        otp_hash = Security.hash_otp(raw_otp)
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
-        await self.auth_db.insert_otp_token(user_id, otp_hash, purpose, expires_at)
+        await self.auth_db.insert_otp_token(user.id, Security.hash_otp(raw_otp), purpose, _utcnow() + OTP_TTL)
+        await self.session.commit()
 
         html = (
-            f"<p>Your verification code is: <strong>{raw_otp}</strong></p>"
-            f"<p>This code expires in 10 minutes. Do not share it with anyone.</p>"
+            f"<p>{intro} <strong>{raw_otp}</strong></p>"
+            f"<p>This code expires in 10 minutes. Never share it with anyone, including Twin Trades staff.</p>"
         )
-        await send_email(user.email, "Your verification code", html)
-        await self.session.commit()
+        await send_email(user.email, subject, html)
+
+    async def _check_otp(self, user_id: int, otp: str, purpose: str, error_message: str) -> None:
+        """Verify and consume a code. Wrong guesses count; 5 burn the code."""
+        row = await self.auth_db.find_otp_token(user_id, purpose)
+        if row is None:
+            raise BadRequestError(error_message)
+        if not Security.verify_otp(otp, row.otp_hash):
+            await self.auth_db.record_failed_otp_attempt(row.id, OTP_MAX_ATTEMPTS)
+            await self.session.commit()
+            raise BadRequestError(error_message)
+        if not await self.auth_db.claim_otp(row.id):
+            raise BadRequestError(error_message)
+
+    async def request_otp(self, user, purpose: str) -> None:
+        await self._send_otp(user, purpose, "Your verification code", "Your verification code is:")
 
     async def verify_otp(self, user_id: int, otp: str, purpose: str) -> bool:
-        row = await self.auth_db.find_otp_token(user_id, purpose)
-        if row is None or not Security.verify_otp(otp, row.otp_hash):
-            raise BadRequestError("Invalid or expired code")
-        await self.auth_db.mark_otp_used(row.id)
+        await self._check_otp(user_id, otp, purpose, _INVALID_CODE)
         await self.session.commit()
         return True
 
-    # async def change_password(self, user_id: int, current_password: str, new_password: str) -> None:
-        # Verify current_password against the stored hash to authorize the change.
-        # Hash the new password and save it; then revoke all refresh tokens and clear must_change_password.
-        # Raise UnauthorizedError if current_password is wrong.
-        # pass
+    # ── Password reset ───────────────────────────────────────────────────────
 
     async def forgot_password(self, email: str) -> None:
         user = await self.user_db.find_by_email(email)
-        if user is None:
+        if user is None or not user.is_active:
             return
-
-        await self.auth_db.invalidate_otps(user.id, "password_reset")
-
-        raw_otp = Security.generate_otp()
-        otp_hash = Security.hash_otp(raw_otp)
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
-        await self.auth_db.insert_otp_token(user.id, otp_hash, "password_reset", expires_at)
-
-        html = (
-            f"<p>Your password reset code is: <strong>{raw_otp}</strong></p>"
-            f"<p>This code expires in 10 minutes. If you did not request a reset, ignore this email.</p>"
+        await self._send_otp(
+            user, "password_reset", "Reset your password",
+            "Your password reset code is:",
         )
-        await send_email(user.email, "Reset your password", html)
-        await self.session.commit()
 
     async def reset_password(self, email: str, token: str, new_password: str) -> None:
-        _INVALID = "Invalid or expired reset code"
         user = await self.user_db.find_by_email(email)
-        if user is None:
-            raise BadRequestError(_INVALID)
+        if user is None or not user.is_active:
+            Security.burn_password_check(token)
+            raise BadRequestError(_INVALID_RESET)
 
-        row = await self.auth_db.find_otp_token(user.id, "password_reset")
-        if row is None or not Security.verify_otp(token, row.otp_hash):
-            raise BadRequestError(_INVALID)
-
-        await self.auth_db.mark_otp_used(row.id)
-        new_hash = Security.hash_password(new_password)
-        await self.user_db.update_by_id(user.id, password_hash=new_hash, must_change_password=False)
-        await self.auth_db.revoke_all_refresh_tokens(user.id)
+        await self._check_otp(user.id, token, "password_reset", _INVALID_RESET)
+        await self.user_db.update_by_id(
+            user.id,
+            password_hash=Security.hash_password(new_password),
+            must_change_password=False,
+        )
+        await self._revoke_everything(user.id)
         await self.session.commit()

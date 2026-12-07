@@ -5,7 +5,8 @@ from sqlalchemy import select
 from app.controllers.BrokerageDbContext import BrokerageDbContext
 from app.brokerages.Factory import BrokerageFactory
 from app.brokerages.Credentials import build_creds
-from app.helper.Security import Security
+from app.helper.Security import Security, OAUTH_STATE_EXPIRE_MINUTES
+from app.controllers.AuthDbContext import AuthDbContext
 from app.helper.ErrorHandler import NotFoundError, ForbiddenError, BadRequestError, UnauthorizedError
 from app.helper.Logger import logger
 from app.models.BrokerageModel import BrokerageConnection
@@ -20,28 +21,30 @@ class BrokerageService:
     async def list_connections(self, user_id: int) -> list[BrokerageConnection]:
         return await self.brokerage_db.find_by_user(user_id)
 
-    async def initiate_oauth(self, user_id: int, brokerage_slug: str) -> dict:
+    async def initiate_oauth(self, user, brokerage_slug: str) -> dict:
         adapter = BrokerageFactory.get(brokerage_slug)
-        if not adapter.IS_AVAILABLE:
+        if brokerage_slug not in BrokerageFactory.list_available(role=user.role.value):
             raise BadRequestError(f"Brokerage '{brokerage_slug}' is not available for connection")
-        # Encode user_id + slug in a short-lived signed JWT used as the OAuth state for CSRF protection
-        state = Security.sign_jwt(
-            {"sub": str(user_id), "slug": brokerage_slug},
-            expires_in=timedelta(minutes=30),
+        # A random, single-use state bound to this user and brokerage (CSRF
+        # protection for the OAuth redirect). Only its hash is stored.
+        state = Security.new_opaque_token()
+        await AuthDbContext(self.session).insert_oauth_state(
+            user.id,
+            brokerage_slug,
+            Security.hash_opaque_token(state),
+            datetime.now(timezone.utc) + timedelta(minutes=OAUTH_STATE_EXPIRE_MINUTES),
         )
+        await self.session.commit()
         auth_url = adapter.get_auth_url(state)
         return {"auth_url": auth_url, "state": state}
 
     async def handle_oauth_callback(self, user_id: int, brokerage_slug: str, code: str, state: str) -> BrokerageConnection:
-        # Validate the state JWT
-        try:
-            claims = Security.verify_jwt(state)
-        except Exception:
+        consumed = await AuthDbContext(self.session).consume_oauth_state(
+            user_id, brokerage_slug, Security.hash_opaque_token(state),
+        )
+        if not consumed:
             raise BadRequestError("Invalid or expired OAuth state")
-        if str(claims.get("sub")) != str(user_id):
-            raise BadRequestError("OAuth state user mismatch")
-        if claims.get("slug") != brokerage_slug:
-            raise BadRequestError("OAuth state brokerage mismatch")
+        await self.session.commit()
 
         adapter = BrokerageFactory.get(brokerage_slug)
         token_data = await adapter.exchange_code(code)

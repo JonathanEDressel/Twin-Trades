@@ -5,6 +5,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.helper.Config import settings
 from app.helper.Logger import configure_logging
@@ -82,6 +83,12 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Added last so it runs first: fixes request.client before rate limiting and
+    # login auditing see it. X-Forwarded-For is honoured only from these hosts.
+    trusted_proxies = [ip.strip() for ip in settings.TRUSTED_PROXY_IPS.split(",") if ip.strip()]
+    if trusted_proxies:
+        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=trusted_proxies)
 
     register_routes(app)
     return app

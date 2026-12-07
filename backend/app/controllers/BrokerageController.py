@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.helper.Database import get_session
-from app.middleware.AuthMiddleware import get_current_user
+from app.middleware.AuthMiddleware import get_current_user, require_step_up
 from app.middleware.RateLimiters import brokerage_auth_limiter
 from app.schemas.Brokerage import (
     BrokerageConnectionResponse, OAuthInitiateResponse, OAuthCallbackPayload,
@@ -28,9 +28,10 @@ async def list_connections(current_user=Depends(get_current_user), session: Asyn
 # ── Generic OAuth flow (used by OAuth brokerages — SnapTrade uses the portal) ──
 
 @router.post("/oauth/initiate", response_model=OAuthInitiateResponse)
-async def initiate_oauth(body: OAuthInitiatePayload, current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+@brokerage_auth_limiter
+async def initiate_oauth(request: Request, body: OAuthInitiatePayload, current_user=Depends(require_step_up), session: AsyncSession = Depends(get_session)):
     svc = BrokerageService(session)
-    return await svc.initiate_oauth(current_user.id, body.brokerage_slug)
+    return await svc.initiate_oauth(current_user, body.brokerage_slug)
 
 
 @router.post("/oauth/callback", response_model=BrokerageConnectionResponse)
@@ -41,7 +42,7 @@ async def oauth_callback(body: OAuthCallbackPayload, current_user=Depends(get_cu
 
 
 @router.delete("/connections/{connection_id}")
-async def disconnect(connection_id: int, current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+async def disconnect(connection_id: int, current_user=Depends(require_step_up), session: AsyncSession = Depends(get_session)):
     await BrokerageService(session).disconnect(current_user.id, connection_id)
     return {"message": "Brokerage disconnected"}
 
@@ -50,7 +51,7 @@ async def disconnect(connection_id: int, current_user=Depends(get_current_user),
 
 @router.post("/snaptrade/portal", response_model=SnapTradePortalResponse)
 @brokerage_auth_limiter
-async def snaptrade_portal(request: Request, current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+async def snaptrade_portal(request: Request, current_user=Depends(require_step_up), session: AsyncSession = Depends(get_session)):
     return await SnapTradeService(session).get_connection_portal(current_user)
 
 
