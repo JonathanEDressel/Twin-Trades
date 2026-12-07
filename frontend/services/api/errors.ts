@@ -12,6 +12,14 @@ export type ApiErrorCode =
   | 'STEP_UP_REQUIRED'
   | 'STEP_UP_CANCELLED';
 
+/** FastAPI 422s carry a list of {msg}; show the first one in plain words. */
+function firstValidationMessage(detail: unknown): string | undefined {
+  if (!Array.isArray(detail) || detail.length === 0) return undefined;
+  const first = detail[0] as { msg?: unknown };
+  if (typeof first?.msg !== 'string') return undefined;
+  return first.msg.replace(/^Value error, /, '');
+}
+
 export class ApiError extends Error {
   code: ApiErrorCode;
   statusCode?: number;
@@ -33,7 +41,7 @@ export class ApiError extends Error {
         ? obj.error
         : typeof obj.detail === 'string'
           ? obj.detail
-          : undefined;
+          : firstValidationMessage(obj.detail);
 
     if (obj.code === 'STEP_UP_REQUIRED') {
       return new ApiError('STEP_UP_REQUIRED', detail ?? "Please confirm it's you.", status, detail);

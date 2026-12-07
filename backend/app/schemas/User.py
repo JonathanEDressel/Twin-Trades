@@ -1,6 +1,7 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from datetime import datetime
 from app.models.UserModel import UserRole, RebalanceConfirmation
+from app.schemas.Auth import StrongPassword
 
 
 class UserResponse(BaseModel):
@@ -27,13 +28,16 @@ class UserUpdatePayload(BaseModel):
 
 
 class AdminUserUpdatePayload(BaseModel):
+    # Unknown fields are refused, so a typo or a crafted body can't reach the model.
+    model_config = ConfigDict(extra="forbid")
+
     role: UserRole | None = None
     is_active: bool | None = None
     subscription_exempt: bool | None = None
-    username: str | None = None
-    email: str | None = None
-    display_name: str | None = None
-    password: str | None = None
+    username: str | None = Field(default=None, min_length=3, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
+    email: EmailStr | None = None
+    display_name: str | None = Field(default=None, max_length=100)
+    password: StrongPassword | None = None
 
 
 class AdminUserResponse(BaseModel):

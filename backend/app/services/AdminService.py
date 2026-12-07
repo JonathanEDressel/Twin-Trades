@@ -10,13 +10,37 @@ from app.controllers.PortfolioDbContext import PortfolioDbContext
 from app.models.PortfolioModel import Portfolio, PortfolioHolding
 from app.services.ChangeLogService import ChangeLogService
 
-logger = logging.getLogger(__name__)
 from app.schemas.User import AdminUserUpdatePayload, PaginatedUsersResponse
 from app.schemas.Portfolio import (
     PortfolioResponse, PortfolioHoldingResponse, PortfolioHoldingHistoryResponse,
     AdminPortfolioResponse, PaginatedAdminPortfoliosResponse, PaginatedPortfoliosResponse,
 )
 from app.helper.ErrorHandler import NotFoundError, BadRequestError, ForbiddenError
+
+logger = logging.getLogger(__name__)
+
+ADMIN_ROLES = {"admin", "ultimate_admin"}
+# Fields a regular admin may not change on another admin's account.
+ADMIN_PROTECTED_FIELDS = {"email", "password", "role", "is_active"}
+# Fields nobody may change on their own account through the admin screens.
+SELF_LOCKED_FIELDS = {"password", "role", "is_active"}
+# Changing any of these signs the user out everywhere.
+SESSION_ENDING_FIELDS = {"email", "password", "role", "is_active"}
+# Values that are safe to keep in the audit log (no personal data).
+_LOGGED_VALUE_FIELDS = {"role", "is_active", "subscription_exempt"}
+
+
+def _describe_user_changes(changes: dict, previous_role: str) -> str:
+    """Audit-log text for a user edit: field names, never emails or passwords."""
+    parts = []
+    for field in sorted(changes):
+        if field == "role":
+            parts.append(f"role: {previous_role} -> {changes['role']}")
+        elif field in _LOGGED_VALUE_FIELDS:
+            parts.append(f"{field}={changes[field]}")
+        else:
+            parts.append(f"{field} changed")
+    return "; ".join(parts)
 
 
 class AdminService:
@@ -52,58 +76,129 @@ class AdminService:
         ]
         return PaginatedUsersResponse(users=users, total=total, page=page, page_size=page_size)
 
+    async def _count_other_site_admins(self, excluding_user_id: int) -> int:
+        """Active site admins other than this user, with their rows locked.
+
+        The lock (SELECT ... FOR UPDATE) makes two site admins demoting or
+        deleting each other at the same moment queue up, so the second one
+        sees the first one's change and the last site admin can't be removed.
+        """
+        from app.models.UserModel import User, UserRole
+        rows = await self.session.execute(
+            select(User.id)
+            .where(
+                User.role == UserRole.ultimate_admin,
+                User.is_active.is_(True),
+                User.deleted_at.is_(None),
+                User.id != excluding_user_id,
+            )
+            .with_for_update()
+        )
+        return len(rows.all())
+
     async def update_user(self, actor_id: int, actor_role: str, user_id: int, payload: AdminUserUpdatePayload) -> object:
         from app.helper.Security import Security
         user = await self.user_db.find_by_id(user_id)
         if user is None:
             raise NotFoundError("User not found")
-        if actor_role != "ultimate_admin" and user.role.value == "ultimate_admin":
-            raise ForbiddenError("Admins cannot edit site admin accounts")
-        if actor_role != "ultimate_admin" and payload.role is not None and payload.role.value == "ultimate_admin":
-            raise ForbiddenError("Admins cannot assign the site admin role")
-        updates = payload.model_dump(exclude_none=True)
-        # Handle username uniqueness
-        if "username" in updates:
-            existing = await self.user_db.find_by_username(updates["username"])
+
+        actor_is_site_admin = actor_role == "ultimate_admin"
+        target_role = user.role.value
+        target_is_admin = target_role in ADMIN_ROLES
+        is_self = actor_id == user_id
+
+        # Only fields whose value actually changes count, so re-sending the
+        # current role (for example) never trips a rule below.
+        requested = payload.model_dump(exclude_unset=True, exclude_none=True)
+        if "email" in requested:
+            requested["email"] = requested["email"].lower()
+        changes: dict = {}
+        for field, value in requested.items():
+            if field == "password":
+                changes["password"] = value
+                continue
+            current = getattr(user, field)
+            if field == "role":
+                current = current.value
+                value = value.value
+            if value != current:
+                changes[field] = value
+        if not changes:
+            return user
+
+        if not actor_is_site_admin:
+            if target_role == "ultimate_admin":
+                raise ForbiddenError("Admins cannot edit site admin accounts")
+            if changes.get("role") == "ultimate_admin":
+                raise ForbiddenError("Admins cannot assign the site admin role")
+            if target_is_admin and not is_self and changes.keys() & ADMIN_PROTECTED_FIELDS:
+                raise ForbiddenError(
+                    "Only a site admin can change another admin's email, password, role or active status"
+                )
+        if is_self and changes.keys() & SELF_LOCKED_FIELDS:
+            raise ForbiddenError(
+                "You can't change your own password, role or active status here. "
+                "Change your password in Settings; another site admin must change your role or status."
+            )
+
+        # Never leave the app without an active site admin.
+        loses_site_admin = target_role == "ultimate_admin" and (
+            ("role" in changes and changes["role"] != "ultimate_admin")
+            or changes.get("is_active") is False
+        )
+        if loses_site_admin and await self._count_other_site_admins(user_id) == 0:
+            raise BadRequestError("Cannot demote or deactivate the last site admin account")
+
+        if "username" in changes:
+            existing = await self.user_db.find_by_username(changes["username"])
             if existing and existing.id != user_id:
                 raise BadRequestError("Username is already taken")
-        # Handle email uniqueness (lowercase)
-        if "email" in updates:
-            updates["email"] = updates["email"].lower()
-            existing = await self.user_db.find_by_email(updates["email"])
+        if "email" in changes:
+            existing = await self.user_db.find_by_email(changes["email"])
             if existing and existing.id != user_id:
                 raise BadRequestError("Email is already in use")
-        # Handle password — hash it and store as password_hash
-        if "password" in updates:
-            updates["password_hash"] = Security.hash_password(updates.pop("password"))
+
+        updates = {k: v for k, v in changes.items() if k != "password"}
+        if "role" in updates:
+            from app.models.UserModel import UserRole
+            updates["role"] = UserRole(updates["role"])
+        if "password" in changes:
+            # A password someone else chose is only good for one sign-in:
+            # the user must replace it before doing anything else.
+            updates["password_hash"] = Security.hash_password(changes["password"])
+            updates["must_change_password"] = True
+
         updated = await self.user_db.update_by_id(user_id, **updates)
+
+        # Any change to how the account signs in, or what it may do, ends
+        # every existing session so old tokens can't keep the old access.
+        if changes.keys() & SESSION_ENDING_FIELDS:
+            await self.user_db.bump_token_version(user_id)
+            await self.auth_db.revoke_all_refresh_tokens(user_id)
+
         await self.changelog.record(
             actor_id=actor_id,
             entity_type="user",
             entity_id=user_id,
             action="update",
-            detail=str({k: v for k, v in updates.items() if k != "password_hash"}),
+            detail=_describe_user_changes(changes, previous_role=target_role),
         )
         await self.session.commit()
+        await self.session.refresh(updated)
         return updated
 
     async def delete_user(self, actor_id: int, user_id: int) -> None:
         user = await self.user_db.find_by_id(user_id)
         if user is None:
             raise NotFoundError("User not found")
-        if user.role.value == "ultimate_admin":
-            all_rows, _ = await self.admin_db.find_all_users(1, 10000)
-            ua_count = sum(
-                1 for row in all_rows
-                if row["user"].role.value == "ultimate_admin" and row["user"].deleted_at is None
-            )
-            if ua_count <= 1:
-                raise BadRequestError("Cannot delete the last site admin account")
+        if user.role.value == "ultimate_admin" and await self._count_other_site_admins(user_id) == 0:
+            raise BadRequestError("Cannot delete the last site admin account")
         await self.user_db.update_by_id(
             user_id,
             deleted_at=datetime.now(timezone.utc),
             is_active=False,
         )
+        await self.user_db.bump_token_version(user_id)
         await self.auth_db.revoke_all_refresh_tokens(user_id)
         await self.changelog.record(actor_id=actor_id, entity_type="user", entity_id=user_id, action="delete")
         await self.session.commit()
@@ -182,7 +277,6 @@ class AdminService:
 
     async def update_holdings(self, actor_id: int, portfolio_id: int, holdings: list[dict]) -> AdminPortfolioResponse:
         total = sum(Decimal(str(h["target_pct"])) for h in holdings)
-        print("TOTAL: ", total)
         if abs(total - Decimal("100")) > Decimal("0.01"):
             raise BadRequestError(f"Holdings must sum to 100.00, got {total}")
         result = await self.session.execute(select(Portfolio).where(Portfolio.id == portfolio_id))
@@ -192,12 +286,10 @@ class AdminService:
         old_holdings = await self.portfolio_db.find_holdings(portfolio_id)
         # Capture the map before the session commit to avoid ORM detachment issues
         old_holdings_map = {h.ticker: h.target_pct for h in old_holdings}
-        print("OLD HOLDINGS - ")
         await self.portfolio_db.record_holding_history(portfolio_id, old_holdings, holdings, actor_id)
         await self.portfolio_db.replace_holdings(portfolio_id, holdings)
         await self.changelog.record(actor_id=actor_id, entity_type="portfolio", entity_id=portfolio_id, action="update_holdings")
         await self.session.commit()
-        print("HERE")
         from app.services.RebalanceService import RebalanceService
         try:
             await RebalanceService(self.session).trigger_rebalance(portfolio_id, actor_id, old_holdings_map=old_holdings_map)

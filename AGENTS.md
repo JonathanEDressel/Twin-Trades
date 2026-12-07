@@ -70,13 +70,18 @@ Inherits all `user` permissions, plus:
 - Can view revenue statistics (MRR, total revenue, active subscriptions)
 - **Cannot** promote another user to `ultimate_admin`
 - **Cannot** edit or delete an `ultimate_admin` account
+- **Cannot** change another admin's email, password, role or active status (only `ultimate_admin` can)
+- Nobody can change their own password, role or active status through `/admin/users/{id}`
+- A password set by an admin forces `must_change_password`; changing a user's email, password, role or active status signs them out everywhere (`token_version` bump plus refresh-token revocation)
+- Change-log `detail` records which fields changed (and role/flag values), never emails or passwords
+- Editing or deleting users, deleting portfolios and removing users from portfolios require a step-up token (`X-Step-Up-Token`)
 
 ### `ultimate_admin` — Site Admin
 Inherits all `admin` permissions, plus:
 - Can permanently delete user accounts (soft-delete with `deleted_at` timestamp)
 - Can promote any user to any role including `ultimate_admin`
 - Can edit `ultimate_admin` accounts
-- The last remaining `ultimate_admin` account **cannot** be deleted (guard enforced in `AdminService.delete_user`)
+- The last remaining active `ultimate_admin` account **cannot** be deleted, demoted or deactivated (guard in `AdminService._count_other_site_admins`, which locks the rows)
 
 ### `subscription_exempt` flag
 A boolean on `User`. When `true`, the user bypasses all subscription checks and is treated as if they have an active `lifetime` plan. The `/subscriptions/status` endpoint returns a synthetic `lifetime` subscription record for exempt users. Typically granted to admins.

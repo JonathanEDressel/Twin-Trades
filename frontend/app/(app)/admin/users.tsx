@@ -24,9 +24,19 @@ import { AdminUser, AdminUserUpdate } from '@/models/Admin';
 import { useAuthStore } from '@/stores/authStore';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
 import { Toast } from '@/components/ui/Toast';
+import { ApiError } from '@/services/api/errors';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 
 const PAGE_SIZE = 20;
+
+/** The server's reason, or the fallback. Returns null when the user cancelled the password prompt. */
+function errorMessage(e: unknown, fallback: string): string | null {
+  if (e instanceof ApiError) {
+    if (e.code === 'STEP_UP_CANCELLED') return null;
+    return e.userMessage || fallback;
+  }
+  return fallback;
+}
 
 const ROLE_LABELS: Record<string, string> = {
   user: 'User',
@@ -158,7 +168,10 @@ export default function AdminUsersScreen() {
       setEditing(null);
       qc.invalidateQueries({ queryKey: ['admin-users'] });
     },
-    onError: () => setToast({ message: 'Update failed.', variant: 'error' }),
+    onError: (e) => {
+      const message = errorMessage(e, 'Update failed.');
+      if (message) setToast({ message, variant: 'error' });
+    },
   });
 
   const deleteMutation = useMutation({
@@ -168,7 +181,10 @@ export default function AdminUsersScreen() {
       setEditing(null);
       qc.invalidateQueries({ queryKey: ['admin-users'] });
     },
-    onError: () => setToast({ message: 'Delete failed.', variant: 'error' }),
+    onError: (e) => {
+      const message = errorMessage(e, 'Delete failed.');
+      if (message) setToast({ message, variant: 'error' });
+    },
   });
 
   function openEdit(user: AdminUser) {
@@ -359,6 +375,11 @@ export default function AdminUsersScreen() {
                 autoCapitalize="none"
                 autoCorrect={false}
               />
+              {draftPassword.length > 0 && (
+                <Text style={styles.fieldHint}>
+                  They'll be signed out everywhere and must choose a new password when they next sign in.
+                </Text>
+              )}
 
               <Text style={styles.fieldLabel}>Role</Text>
               <View style={styles.segmented}>
@@ -516,6 +537,7 @@ const styles = StyleSheet.create({
   },
   sheetTitle: { ...typography.headline, color: colors.textPrimary, marginBottom: spacing.md },
   fieldLabel: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm, marginBottom: spacing.xs },
+  fieldHint: { ...typography.caption, color: colors.textMuted, marginTop: spacing.xs },
   textInput: {
     ...typography.body,
     color: colors.textPrimary,
