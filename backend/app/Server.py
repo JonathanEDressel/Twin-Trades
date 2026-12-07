@@ -11,6 +11,7 @@ from app.helper.Config import settings
 from app.helper.Logger import configure_logging
 from app.helper.ErrorHandler import AppError, app_error_handler, unexpected_error_handler
 from app.middleware.RateLimiters import limiter
+from app.middleware.RequestId import RequestIdMiddleware
 from app.Routes import register_routes
 
 from app.jobs.PendingRebalances import expire_pending_rebalances
@@ -33,6 +34,10 @@ scheduler = AsyncIOScheduler()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
+    from app.helper.Config import production_warnings
+    from app.helper.Logger import logger
+    for warning in production_warnings(settings):
+        logger.warning("insecure_configuration", detail=warning)
 
     # Register brokerage adapters. SnapTrade is the live integration; Webull is
     # kept registered (IS_AVAILABLE=False) so any legacy connections still resolve.
@@ -57,14 +62,19 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    # Refuse to start with a missing or malformed encryption key.
+    # Refuse to start with weak secrets or a missing/malformed encryption key.
+    from app.helper.Config import validate_settings
     from app.helper.Crypto import validate_configuration
+    validate_settings(settings)
     validate_configuration()
 
+    # Interactive API docs only on a developer machine, never anywhere else.
+    docs_enabled = settings.ENV == "development"
     app = FastAPI(
         title="TwinTrades API",
         version="1.0.0",
-        docs_url="/docs" if settings.ENV != "production" else None,
+        docs_url="/docs" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
         redoc_url=None,
         lifespan=lifespan,
     )
@@ -75,18 +85,23 @@ def create_app() -> FastAPI:
     app.add_exception_handler(Exception, unexpected_error_handler)
     app.add_middleware(SlowAPIMiddleware)
 
-    allowed_origins = (
-        [settings.FRONTEND_URL]
-        if settings.FRONTEND_URL
-        else ["http://localhost:8081", "http://localhost:19006", "http://localhost:3000"]
-    )
+    # Browsers only: the native app isn't subject to CORS. Outside development
+    # only FRONTEND_URL is allowed (none if it isn't set).
+    if settings.FRONTEND_URL:
+        allowed_origins = [settings.FRONTEND_URL]
+    elif settings.ENV == "development":
+        allowed_origins = ["http://localhost:8081", "http://localhost:19006", "http://localhost:3000"]
+    else:
+        allowed_origins = []
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Request-ID"],
     )
+    app.add_middleware(RequestIdMiddleware)
 
     # Added last so it runs first: fixes request.client before rate limiting and
     # login auditing see it. X-Forwarded-For is honoured only from these hosts.

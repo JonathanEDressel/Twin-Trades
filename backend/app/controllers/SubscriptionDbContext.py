@@ -24,6 +24,14 @@ class SubscriptionDbContext:
         )
         return result.scalar_one_or_none()
 
+    async def find_owner_of_original_transaction(self, original_transaction_id: str) -> int | None:
+        result = await self.session.execute(
+            select(Subscription.user_id)
+            .where(Subscription.apple_original_transaction_id == original_transaction_id)
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
     async def upsert_by_transaction_id(self, user_id: int, transaction_id: str, **kwargs) -> Subscription:
         """Idempotent — insert or update the subscription row for this Apple transaction ID."""
         result = await self.session.execute(

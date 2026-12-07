@@ -313,7 +313,7 @@ All jobs are scheduled via APScheduler and run server-side.
 ## Authentication & Security
 
 ### Token Flow
-- **Access token**: JWT (HS256), 60-minute TTL. Claims: `{ sub: user_id, role, scope? }`.
+- **Access token**: JWT (HS256, PyJWT), 15-minute TTL. Claims: `{ sub, role, ver, sid, iss, aud, typ, jti, scope? }`. Rejected once `ver` no longer matches `users.token_version` or the session (`sid`, a refresh-token family) is revoked.
 - **Refresh token**: 32-byte URL-safe random string, SHA-256 hashed before storage, 30-day TTL.
 - Rotation: on every `/auth/refresh` call the old refresh token is revoked and a new pair is issued.
 - Logout revokes all refresh tokens for the user.
@@ -332,6 +332,21 @@ When `must_change_password = true` the access token is issued with `scope: "chan
 - `DataKeyService.seal` / `unseal` (app/services/DataKeyService.py) are the only entry points. Never call AES directly.
 - Account numbers: only the last 4 characters are stored (`Security.mask_account_number`).
 - Master-key rotation: `python -m scripts.rotate_keys` (see its docstring).
+
+### Logging
+- structlog everywhere (`app/helper/Logger.py`). Log events as `logger.warning("snake_case_event", key=value)`, never f-strings with exception text or user data.
+- A redaction step drops values of keys that look sensitive (token, secret, password, otp, authorization, account, cookie, phone, email...) and masks bearer tokens, JWTs, sealed ciphertext and emails inside messages.
+- Every request gets an `X-Request-ID` (`middleware/RequestId.py`), bound to every log line. A 500 returns only a generic message plus the request ID; `error_logs` stores the exception type and stack frames, never the exception message.
+- SQL echo is off unless `DB_ECHO=1`.
+
+### Startup checks
+- `Config.validate_settings` refuses to start on a short/weak `JWT_SECRET`, an unknown `ENV`, or in production a weak `DB_PASSWORD`, `DB_ECHO` on, or a non-https `API_BASE_URL`. Missing KMS, in-memory rate limits or no trusted proxies are logged as warnings in production.
+- API docs (`/docs`, `/openapi.json`) exist only when `ENV=development`.
+- `seed_admin.py --email ...` creates the first site admin with a random one-time password (must be changed at first sign-in).
+
+### Apple purchases
+- `StorekitService.verify_transaction` verifies Apple's signature on the transaction (root certs in `APPLE_ROOT_CERTS_DIR`; fails closed without them) and rejects revoked or mismatched transactions.
+- The plan comes from the signed `productId`; the `product_id` the app sends is ignored. An original transaction can belong to one account only.
 
 ### Login Auditing
 Every login attempt (success or failure) is written to `login_audits` with IP address and user agent.

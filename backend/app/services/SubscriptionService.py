@@ -7,6 +7,7 @@ from app.models.SubscriptionBillingEventModel import BillingEventType
 from app.services.StorekitService import StorekitService
 from app.helper.Config import settings
 from app.helper.ErrorHandler import BadRequestError
+from app.helper.Logger import logger
 
 
 class SubscriptionService:
@@ -30,15 +31,31 @@ class SubscriptionService:
         return True
 
     async def verify_apple_transaction(
-        self, user_id: int, transaction_id: str, product_id: str
+        self, user_id: int, transaction_id: str, product_id: str | None = None
     ) -> Subscription:
+        """Record a purchase after Apple confirms it.
+
+        ``product_id`` from the app is never trusted: the plan comes from the
+        productId inside Apple's signed transaction, so a cheap purchase can't
+        be presented as an expensive one.
+        """
         storekit = StorekitService()
         tx = await storekit.verify_transaction(transaction_id)
 
         if tx.get("bundleId") != settings.APPLE_BUNDLE_ID:
             raise BadRequestError("Transaction does not belong to this application")
 
-        plan, amount_paid = storekit.map_product_to_plan(product_id)
+        signed_product = tx.get("productId")
+        if product_id is not None and product_id != signed_product:
+            logger.warning("apple_product_id_mismatch", user_id=user_id)
+        plan, amount_paid = storekit.map_product_to_plan(signed_product)
+
+        # One Apple purchase (and its renewals) belongs to one account only.
+        original_id = tx.get("originalTransactionId")
+        if original_id:
+            owner = await self.subscription_db.find_owner_of_original_transaction(original_id)
+            if owner is not None and owner != user_id:
+                raise BadRequestError("Transaction belongs to a different account")
 
         expires_at: datetime | None = None
         expires_date_ms = tx.get("expiresDate")

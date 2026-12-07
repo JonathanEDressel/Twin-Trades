@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
 from decimal import Decimal
 from app.models.SubscriptionModel import SubscriptionPlan, SubscriptionStatus
@@ -19,8 +19,10 @@ class SubscriptionResponse(BaseModel):
 
 
 class VerifyApplePayload(BaseModel):
-    transaction_id: str
-    product_id: str   # com.twintrades.app.monthly | annual | lifetime
+    transaction_id: str = Field(min_length=1, max_length=64, pattern=r"^[0-9A-Za-z_-]+$")
+    # Ignored: the product always comes from Apple's signed transaction.
+    # Still accepted so older app builds keep working.
+    product_id: str | None = Field(default=None, max_length=200)
 
 
 class AppleWebhookPayload(BaseModel):

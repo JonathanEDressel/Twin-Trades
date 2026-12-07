@@ -7,7 +7,8 @@ DATABASE_URL = (
     f"@{settings.DB_HOST}:{settings.DB_PORT}/{settings.DB_NAME}"
 )
 
-engine = create_async_engine(DATABASE_URL, echo=settings.ENV == "development")
+# SQL echo logs bound parameters (user data), so it is opt-in only: DB_ECHO=1.
+engine = create_async_engine(DATABASE_URL, echo=settings.DB_ECHO)
 SessionFactory = async_sessionmaker(engine, expire_on_commit=False)
 
 

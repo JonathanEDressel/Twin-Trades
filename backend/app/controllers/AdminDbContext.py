@@ -202,7 +202,7 @@ class AdminDbContext:
             self.session.add(entry)
             await self.session.flush()
         except Exception as e:
-            logger.warning(f"Failed to insert change log: {e}")
+            logger.warning("change_log_insert_failed", error=type(e).__name__)
 
     async def find_change_log(self, page: int, page_size: int) -> tuple[list, int]:
         offset = (page - 1) * page_size
@@ -226,7 +226,7 @@ class AdminDbContext:
             self.session.add(entry)
             await self.session.flush()
         except Exception as e:
-            logger.warning(f"Failed to insert error log: {e}")
+            logger.warning("error_log_insert_failed", error=type(e).__name__)
 
     async def find_error_logs(self, page: int, page_size: int) -> tuple[list, int]:
         offset = (page - 1) * page_size

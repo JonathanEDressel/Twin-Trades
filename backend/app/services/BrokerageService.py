@@ -81,7 +81,7 @@ class BrokerageService:
             creds = await build_creds(self.session, connection)
             await adapter.revoke(creds)
         except Exception as e:
-            logger.warning(f"Token revocation failed for connection {connection_id}: {e}")
+            logger.warning("token_revocation_failed", connection_id=connection_id, error=type(e).__name__)
         await self.brokerage_db.deactivate(connection_id)
         await self.session.commit()
 
@@ -113,6 +113,6 @@ class BrokerageService:
                 await self.brokerage_db.update_tokens(conn.id, new_access_enc, new_refresh_enc, new_expires_at)
                 refreshed += 1
             except Exception as e:
-                logger.warning(f"Failed to refresh tokens for connection {conn.id}: {e}")
+                logger.warning("token_refresh_failed", connection_id=conn.id, error=type(e).__name__)
         await self.session.commit()
         return refreshed

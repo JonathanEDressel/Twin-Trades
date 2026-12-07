@@ -187,3 +187,50 @@ class TestBillingHistory:
         data = resp.json()
         assert data["page"] == 2
         assert data["page_size"] == 5
+
+
+class TestProductComesFromApple:
+
+    async def test_client_product_id_is_ignored(self, client, session):
+        """Paying for monthly and claiming lifetime still records monthly."""
+        user = await _create_user(session, "va_forge@test.com", "vaforge")
+        token = await _make_token(session, user)
+        signed = {
+            "transactionId": "txn_forge_1",
+            "bundleId": "com.twintrades.app",
+            "productId": "com.twintrades.app.monthly",
+            "expiresDate": 1900000000000,
+            "originalTransactionId": "orig_forge_1",
+        }
+        with patch("app.services.StorekitService.StorekitService.verify_transaction", new=AsyncMock(return_value=signed)):
+            resp = await client.post(
+                "/subscriptions/verify-apple",
+                json={"transaction_id": "txn_forge_1", "product_id": "com.twintrades.app.lifetime"},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        assert resp.status_code == 200
+        assert resp.json()["plan"] == "monthly"
+
+    async def test_purchase_cannot_be_claimed_by_second_account(self, client, session):
+        first = await _create_user(session, "va_first@test.com", "vafirst")
+        second = await _create_user(session, "va_second@test.com", "vasecond")
+        signed = {
+            "transactionId": "txn_share_1",
+            "bundleId": "com.twintrades.app",
+            "productId": "com.twintrades.app.monthly",
+            "expiresDate": 1900000000000,
+            "originalTransactionId": "orig_share_1",
+        }
+        renewal = {**signed, "transactionId": "txn_share_2"}
+        with patch("app.services.StorekitService.StorekitService.verify_transaction", new=AsyncMock(return_value=signed)):
+            ok = await client.post(
+                "/subscriptions/verify-apple", json={"transaction_id": "txn_share_1"},
+                headers={"Authorization": f"Bearer {await _make_token(session, first)}"},
+            )
+        assert ok.status_code == 200
+        with patch("app.services.StorekitService.StorekitService.verify_transaction", new=AsyncMock(return_value=renewal)):
+            stolen = await client.post(
+                "/subscriptions/verify-apple", json={"transaction_id": "txn_share_2"},
+                headers={"Authorization": f"Bearer {await _make_token(session, second)}"},
+            )
+        assert stolen.status_code == 400

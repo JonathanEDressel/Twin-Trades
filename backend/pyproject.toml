@@ -21,7 +21,6 @@ pydantic = { extras = ["email"], version = "^2.7.0" }
 pydantic-settings = "^2.3.0"
 
 # Auth / security
-python-jose = { extras = ["cryptography"], version = "^3.3.0" }
 passlib = { extras = ["bcrypt"], version = "^1.7.4" }
 pyotp = "^2.9.0"
 cryptography = "^42.0.0"

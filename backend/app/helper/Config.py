@@ -8,12 +8,13 @@ class Settings(BaseSettings):
     DB_HOST: str
     DB_PORT: int = 3306
     DB_USER: str
-    DB_PASSWORD: str = "password"
+    DB_PASSWORD: str
     DB_NAME: str
+    # Log every SQL statement. Off unless asked for: statements carry user data.
+    DB_ECHO: bool = False
 
-    # JWT
+    # JWT signing key (HS256): at least 32 random characters.
     JWT_SECRET: str
-    JWT_REFRESH_SECRET: str
 
     # API base URL (used by SimulatedAdapter to construct the auto-callback URL)
     API_BASE_URL: str = "http://localhost:8000"
@@ -35,6 +36,11 @@ class Settings(BaseSettings):
     APPLE_KEY_ID: str = ""
     APPLE_PRIVATE_KEY_PATH: str = "secrets/apple_private_key.p8"
     APPLE_SHARED_SECRET: str = ""
+    # Apple root certificates (.cer, DER) used to verify signed transactions
+    # and notifications: AppleRootCA-G3.cer etc. from apple.com/certificateauthority.
+    APPLE_ROOT_CERTS_DIR: str = "secrets/apple_root_certs"
+    # The app's numeric Apple ID; required by Apple to verify production data.
+    APPLE_APP_APPLE_ID: str = ""
 
     # APNs
     APNS_KEY_ID: str = ""
@@ -103,6 +109,48 @@ class Settings(BaseSettings):
     ENV: str = "development"
     PORT: int = 8000
     FRONTEND_URL: str = ""
+
+
+KNOWN_ENVIRONMENTS = {"development", "test", "production"}
+_WEAK_SECRETS = {"", "secret", "changeme", "change-me", "password", "test", "dev", "jwt_secret"}
+
+
+def settings_problems(s: "Settings") -> list[str]:
+    """Reasons the configuration is unsafe to run with. Empty means OK."""
+    problems = []
+    if s.ENV not in KNOWN_ENVIRONMENTS:
+        problems.append(f"ENV must be one of {sorted(KNOWN_ENVIRONMENTS)}, got {s.ENV!r}")
+    if len(s.JWT_SECRET) < 32 or s.JWT_SECRET.lower() in _WEAK_SECRETS:
+        problems.append("JWT_SECRET must be at least 32 random characters")
+    if s.ENV == "production":
+        if not s.DB_PASSWORD or s.DB_PASSWORD.lower() in _WEAK_SECRETS or len(s.DB_PASSWORD) < 12:
+            problems.append("DB_PASSWORD is empty or weak")
+        if s.DB_ECHO:
+            problems.append("DB_ECHO must be off in production (it logs user data)")
+        if not s.API_BASE_URL.startswith("https://"):
+            problems.append("API_BASE_URL must be https:// in production")
+        if s.FRONTEND_URL and not s.FRONTEND_URL.startswith("https://"):
+            problems.append("FRONTEND_URL must be https:// in production")
+    return problems
+
+
+def production_warnings(s: "Settings") -> list[str]:
+    """Not fatal, but should be fixed before real users are on the system."""
+    warnings = []
+    if s.ENV == "production":
+        if not s.KMS_KEY_ID:
+            warnings.append("KMS_KEY_ID is not set: user data keys are wrapped by a key in the environment")
+        if s.RATE_LIMIT_STORAGE_URI.startswith("memory://"):
+            warnings.append("RATE_LIMIT_STORAGE_URI is memory://: limits are per worker, not shared")
+        if not s.TRUSTED_PROXY_IPS:
+            warnings.append("TRUSTED_PROXY_IPS is empty: behind a proxy every client shares one rate limit")
+    return warnings
+
+
+def validate_settings(s: "Settings") -> None:
+    problems = settings_problems(s)
+    if problems:
+        raise RuntimeError("Refusing to start: " + "; ".join(problems))
 
 
 settings = Settings()

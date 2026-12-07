@@ -13,4 +13,4 @@ class ChangeLogService:
         try:
             await self.admin_db.insert_change_log(actor_id, entity_type, entity_id, action, detail)
         except Exception as e:
-            logger.warning(f"Failed to write change log: {e}")
+            logger.warning("change_log_write_failed", error=type(e).__name__)
