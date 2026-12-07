@@ -233,7 +233,7 @@ Snapshot of the portfolio's holdings at the moment the rebalance was triggered. 
 One row per individual buy/sell order. Linked to the `rebalance_event` that caused it and the `brokerage_connection` used to execute it. Statuses: `pending → filled | cancelled | failed`.
 
 #### `brokerage_connections`
-OAuth tokens stored AES-256-GCM encrypted (see `Security.encrypt_brokerage_token`). `brokerage_slug` is one of: `alpaca`, `schwab`, `webull`. A user can have multiple connections (one per brokerage).
+OAuth tokens stored sealed with the owner's data key (see `DataKeyService`). `brokerage_slug` is one of: `alpaca`, `schwab`, `webull`. A user can have multiple connections (one per brokerage).
 
 #### `otp_tokens`
 Short-lived 6-digit codes. `purpose` is either `"login_2fa"` or `"password_reset"`. Hashed with bcrypt.
@@ -325,10 +325,13 @@ When `must_change_password = true` the access token is issued with `scope: "chan
 - bcrypt with 12 rounds for passwords and OTP hashes.
 - OTPs are 6-digit codes with bcrypt hash storage and a `used_at` timestamp to prevent replay.
 
-### Brokerage Token Encryption
-- AES-256-GCM with a 12-byte random nonce prepended to the ciphertext.
-- The key is a 32-byte hex value from `settings.BROKERAGE_ENCRYPTION_KEY`.
-- `Security.encrypt_brokerage_token` / `Security.decrypt_brokerage_token` are the only entry points.
+### Encryption of stored secrets (envelope encryption)
+- Every user has their own 256-bit data key in `users.dek_wrapped`, wrapped by a master key: AWS KMS when `KMS_KEY_ID` is set (production), else the local `BROKERAGE_ENCRYPTION_KEY` (exactly 64 hex chars; the app won't start otherwise). `users.dek_kek_id` records which master key wrapped it.
+- Fields are AES-256-GCM with associated data `"{table}:{column}:{user_id}"`, stored as `v1:` + base64(nonce + ciphertext). Ciphertext moved to another user or column won't decrypt.
+- Sealed fields: `users.snaptrade_user_secret_enc`, `users.phone_number`, `brokerage_connections.access_token_enc` / `refresh_token_enc`.
+- `DataKeyService.seal` / `unseal` (app/services/DataKeyService.py) are the only entry points. Never call AES directly.
+- Account numbers: only the last 4 characters are stored (`Security.mask_account_number`).
+- Master-key rotation: `python -m scripts.rotate_keys` (see its docstring).
 
 ### Login Auditing
 Every login attempt (success or failure) is written to `login_audits` with IP address and user agent.
@@ -434,9 +437,9 @@ All integrations implement `IBrokerageAdapter` (see `brokerages/Base.py`). Suppo
 Each adapter must implement:
 - `get_auth_url(state)` — returns the OAuth URL
 - `exchange_code(code)` — code → token dict (`access_token`, `refresh_token`, `expires_in`, `account_id`)
-- `refresh_token(refresh_token_enc)` — refreshes using the encrypted stored token
+- `refresh_token(token)` — refreshes using the decrypted refresh token
 - `revoke_token(access_token_enc)` — revokes at the brokerage
 - `place_order(access_token_enc, ticker, action, quantity)` → `{ broker_order_id, status, filled_price }`
 - `get_positions(access_token_enc)` → `[{ ticker, quantity, market_value }]`
 
-Tokens are **always** passed encrypted to the adapter. The adapter decrypts them internally using `Security.decrypt_brokerage_token` before making API calls. Monetary values must use `Decimal`, never `float`.
+Secrets are decrypted by `build_creds` (app/brokerages/Credentials.py) with the owner's data key and handed to the adapter in a short-lived `BrokerageCreds` (secret fields are excluded from `repr`). Adapters never handle keys or ciphertext; `refresh_token(token)` receives the decrypted refresh token. Monetary values must use `Decimal`, never `float`.

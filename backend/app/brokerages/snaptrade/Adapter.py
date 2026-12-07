@@ -1,7 +1,6 @@
 from decimal import Decimal
 from app.brokerages.Base import IBrokerageAdapter, BrokerageCreds
 from app.brokerages.snaptrade.Client import SnapTradeClient
-from app.helper.Security import Security
 from app.helper.ErrorHandler import BadRequestError
 
 
@@ -28,7 +27,7 @@ class SnapTradeAdapter(IBrokerageAdapter):
     async def exchange_code(self, code: str) -> dict:
         raise NotImplementedError("SnapTrade uses the hosted connection portal flow")
 
-    async def refresh_token(self, refresh_token_enc: str) -> dict:
+    async def refresh_token(self, token: str) -> dict:
         raise NotImplementedError("SnapTrade user secrets do not expire")
 
     async def revoke(self, creds: BrokerageCreds) -> None:
@@ -40,10 +39,9 @@ class SnapTradeAdapter(IBrokerageAdapter):
     # ── Trading & data ──────────────────────────────────────────────────────
 
     def _resolve(self, creds: BrokerageCreds) -> tuple[str, str, str]:
-        if not creds.snaptrade_user_id or not creds.snaptrade_user_secret_enc or not creds.account_id:
+        if not creds.snaptrade_user_id or not creds.snaptrade_user_secret or not creds.account_id:
             raise BadRequestError("SnapTrade account is not fully connected")
-        secret = Security.decrypt_brokerage_token(creds.snaptrade_user_secret_enc)
-        return creds.snaptrade_user_id, secret, creds.account_id
+        return creds.snaptrade_user_id, creds.snaptrade_user_secret, creds.account_id
 
     async def place_order(
         self,

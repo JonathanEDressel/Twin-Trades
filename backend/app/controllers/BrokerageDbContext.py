@@ -89,6 +89,8 @@ class BrokerageDbContext:
         account_number_masked: str | None,
     ) -> BrokerageConnection:
         """Insert or refresh a SnapTrade-connected brokerage account for a user."""
+        from app.helper.Security import Security
+        account_number_masked = Security.mask_account_number(account_number_masked)
         existing = await self.find_by_account(user_id, account_id, "snaptrade")
         if existing is not None:
             existing.brokerage_name = brokerage_name

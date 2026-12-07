@@ -1,14 +1,11 @@
-import base64
 import hashlib
 import hmac
-import os
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import bcrypt as _bcrypt_lib
 import jwt
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.helper.Config import settings
 
@@ -148,20 +145,17 @@ class Security:
         except Exception:
             return False
 
-    # ── Brokerage token encryption (replaced by envelope encryption in 1.3) ─
+    # Stored secrets are encrypted with per-user data keys: see
+    # app/helper/Crypto.py and app/services/DataKeyService.py.
+
+    # ── Account numbers ──────────────────────────────────────────────────────
 
     @staticmethod
-    def encrypt_brokerage_token(plaintext: str) -> str:
-        key = bytes.fromhex(settings.BROKERAGE_ENCRYPTION_KEY)
-        nonce = os.urandom(12)
-        aesgcm = AESGCM(key)
-        ct = aesgcm.encrypt(nonce, plaintext.encode(), None)
-        return base64.b64encode(nonce + ct).decode()
-
-    @staticmethod
-    def decrypt_brokerage_token(ciphertext: str) -> str:
-        key = bytes.fromhex(settings.BROKERAGE_ENCRYPTION_KEY)
-        data = base64.b64decode(ciphertext)
-        nonce, ct = data[:12], data[12:]
-        aesgcm = AESGCM(key)
-        return aesgcm.decrypt(nonce, ct, None).decode()
+    def mask_account_number(value: str | None) -> str | None:
+        """Keep only the last 4 characters; the full number is never stored."""
+        if not value:
+            return None
+        cleaned = "".join(ch for ch in str(value) if ch.isalnum())
+        if not cleaned:
+            return None
+        return "••••" + cleaned[-4:]

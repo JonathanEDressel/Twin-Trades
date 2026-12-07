@@ -24,6 +24,11 @@ class UserService:
             raise BadRequestError("avatar_url must be an https:// URL")
 
         updates = payload.model_dump(exclude_none=True)
+        if "phone_number" in updates:
+            from app.services.DataKeyService import DataKeyService, PHONE_NUMBER
+            updates["phone_number"] = await DataKeyService(self.session).seal(
+                user_id, PHONE_NUMBER, updates["phone_number"]
+            )
         user = await self.user_db.update_by_id(user_id, **updates)
         if user is None:
             raise NotFoundError("User not found")

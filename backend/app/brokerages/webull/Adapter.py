@@ -1,7 +1,6 @@
 from decimal import Decimal
 from app.brokerages.Base import IBrokerageAdapter, BrokerageCreds
 from app.brokerages.webull.Client import WebullClient
-from app.helper.Security import Security
 
 
 class WebullAdapter(IBrokerageAdapter):
@@ -19,15 +18,13 @@ class WebullAdapter(IBrokerageAdapter):
     async def exchange_code(self, code: str) -> dict:
         return await self.client.exchange_code(code)
 
-    async def refresh_token(self, refresh_token_enc: str) -> dict:
-        plaintext = Security.decrypt_brokerage_token(refresh_token_enc)
-        return await self.client.refresh_token(plaintext)
+    async def refresh_token(self, token: str) -> dict:
+        return await self.client.refresh_token(token)
 
     async def revoke(self, creds: BrokerageCreds) -> None:
-        if not creds.access_token_enc:
+        if not creds.access_token:
             return
-        plaintext = Security.decrypt_brokerage_token(creds.access_token_enc)
-        await self.client.revoke_token(plaintext)
+        await self.client.revoke_token(creds.access_token)
 
     async def place_order(
         self,
@@ -38,7 +35,7 @@ class WebullAdapter(IBrokerageAdapter):
         quantity: Decimal | None = None,
         notional: Decimal | None = None,
     ) -> dict:
-        plaintext = Security.decrypt_brokerage_token(creds.access_token_enc)
+        plaintext = creds.access_token
         # Webull's Connect API places unit-based orders; derive units from the
         # notional amount when only a dollar figure is supplied.
         qty = quantity
@@ -50,7 +47,7 @@ class WebullAdapter(IBrokerageAdapter):
         return result
 
     async def get_positions(self, creds: BrokerageCreds) -> list[dict]:
-        plaintext = Security.decrypt_brokerage_token(creds.access_token_enc)
+        plaintext = creds.access_token
         return await self.client.get_positions(plaintext)
 
     async def get_quote(self, ticker: str) -> Decimal:

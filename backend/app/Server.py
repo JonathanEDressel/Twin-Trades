@@ -57,6 +57,10 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
+    # Refuse to start with a missing or malformed encryption key.
+    from app.helper.Crypto import validate_configuration
+    validate_configuration()
+
     app = FastAPI(
         title="TwinTrades API",
         version="1.0.0",

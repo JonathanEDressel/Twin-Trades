@@ -33,3 +33,10 @@ async def auth_headers(session, user, step_up: bool = False) -> dict:
     if step_up:
         headers["X-Step-Up-Token"] = Security.create_step_up_token(user, sid)
     return headers
+
+
+async def give_snaptrade_secret(session, user, secret: str = "sek") -> None:
+    """Store a properly sealed SnapTrade secret for the user."""
+    from app.services.DataKeyService import DataKeyService, SNAPTRADE_SECRET
+    user.snaptrade_user_secret_enc = await DataKeyService(session).seal(user.id, SNAPTRADE_SECRET, secret)
+    await session.commit()

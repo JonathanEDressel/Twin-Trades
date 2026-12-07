@@ -18,8 +18,16 @@ class Settings(BaseSettings):
     # API base URL (used by SimulatedAdapter to construct the auto-callback URL)
     API_BASE_URL: str = "http://localhost:8000"
 
-    # Brokerage encryption
+    # Encryption of user secrets (see app/helper/Crypto.py).
+    # Local master key: exactly 32 bytes as 64 hex characters. The app refuses
+    # to start otherwise. In production set KMS_KEY_ID so AWS KMS holds the
+    # master key instead; the local key then only decrypts pre-1.3 data.
     BROKERAGE_ENCRYPTION_KEY: str
+    BROKERAGE_ENCRYPTION_KEY_VERSION: int = 1
+    # Older local master keys still needed to unwrap data keys during a
+    # rotation, as "version:hex,version:hex". Empty once rotate_keys.py has run.
+    BROKERAGE_ENCRYPTION_RETIRED_KEYS: str = ""
+    KMS_KEY_ID: str = ""
 
     # Apple / StoreKit
     APPLE_BUNDLE_ID: str = "com.twintrades.app"

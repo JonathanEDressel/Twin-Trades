@@ -2,6 +2,7 @@ from decimal import Decimal, InvalidOperation
 
 from app.helper.Config import settings
 from app.helper.ErrorHandler import BadRequestError
+from app.helper.Security import Security
 
 
 def _to_decimal(value, default: Decimal | None = None) -> Decimal | None:
@@ -103,7 +104,8 @@ class SnapTradeClient:
                 "snaptrade_account_id": str(_get(acct, "id", default="")),
                 "brokerage_name": _get(acct, "institution_name", "brokerage_name"),
                 "account_name": _get(acct, "name"),
-                "account_number_masked": _get(acct, "number", "account_number"),
+                # Only the last 4 characters ever leave this function.
+                "account_number_masked": Security.mask_account_number(_get(acct, "number", "account_number")),
             })
         return out
 

@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 
@@ -8,14 +8,18 @@ class BrokerageCreds:
     """Resolved credentials a brokerage adapter needs to act on an account.
 
     Built by the service layer from a BrokerageConnection plus its owning user
-    (see app/brokerages/Credentials.py). OAuth brokerages (e.g. Webull) use
-    ``access_token_enc``; SnapTrade uses the per-user secret + account id.
+    (see app/brokerages/Credentials.py), which decrypts the secrets with the
+    user's data key. OAuth brokerages (e.g. Webull) use ``access_token``;
+    SnapTrade uses the per-user secret + account id.
+
+    The secrets are plaintext: keep an instance only for the call that needs
+    it. They are left out of repr() so they never reach a log line.
     """
 
-    access_token_enc: str | None = None          # OAuth brokerages
-    account_id: str | None = None                # brokerage account identifier
-    snaptrade_user_id: str | None = None         # SnapTrade
-    snaptrade_user_secret_enc: str | None = None  # SnapTrade (encrypted)
+    access_token: str | None = field(default=None, repr=False)            # OAuth brokerages
+    account_id: str | None = None                                         # brokerage account identifier
+    snaptrade_user_id: str | None = None                                  # SnapTrade
+    snaptrade_user_secret: str | None = field(default=None, repr=False)   # SnapTrade
 
 
 class IBrokerageAdapter(ABC):
@@ -42,10 +46,10 @@ class IBrokerageAdapter(ABC):
         ...
 
     @abstractmethod
-    async def refresh_token(self, refresh_token_enc: str) -> dict:
-        """Use the encrypted refresh token to obtain a new access token.
+    async def refresh_token(self, token: str) -> dict:
+        """Use a (decrypted) refresh token to obtain a new access token.
 
-        Decrypts the token internally and returns the same dict shape as exchange_code.
+        Returns the same dict shape as exchange_code.
         """
         ...
 

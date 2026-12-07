@@ -10,6 +10,7 @@ from app.controllers.AuthDbContext import AuthDbContext
 from app.helper.ErrorHandler import NotFoundError, ForbiddenError, BadRequestError, UnauthorizedError
 from app.helper.Logger import logger
 from app.models.BrokerageModel import BrokerageConnection
+from app.services.DataKeyService import DataKeyService, ACCESS_TOKEN, REFRESH_TOKEN
 
 
 class BrokerageService:
@@ -17,6 +18,7 @@ class BrokerageService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.brokerage_db = BrokerageDbContext(session)
+        self.keys = DataKeyService(session)
 
     async def list_connections(self, user_id: int) -> list[BrokerageConnection]:
         return await self.brokerage_db.find_by_user(user_id)
@@ -49,12 +51,8 @@ class BrokerageService:
         adapter = BrokerageFactory.get(brokerage_slug)
         token_data = await adapter.exchange_code(code)
 
-        access_token_enc = Security.encrypt_brokerage_token(token_data["access_token"])
-        refresh_token_enc = (
-            Security.encrypt_brokerage_token(token_data["refresh_token"])
-            if token_data.get("refresh_token")
-            else None
-        )
+        access_token_enc = await self.keys.seal(user_id, ACCESS_TOKEN, token_data["access_token"])
+        refresh_token_enc = await self.keys.seal_optional(user_id, REFRESH_TOKEN, token_data.get("refresh_token") or None)
         expires_at = (
             datetime.now(timezone.utc) + timedelta(seconds=token_data["expires_in"])
             if token_data.get("expires_in")
@@ -101,12 +99,11 @@ class BrokerageService:
         for conn in connections:
             try:
                 adapter = BrokerageFactory.get(conn.brokerage_slug)
-                token_data = await adapter.refresh_token(conn.refresh_token_enc)
-                new_access_enc = Security.encrypt_brokerage_token(token_data["access_token"])
-                new_refresh_enc = (
-                    Security.encrypt_brokerage_token(token_data["refresh_token"])
-                    if token_data.get("refresh_token")
-                    else None
+                refresh_token = await self.keys.unseal(conn.user_id, REFRESH_TOKEN, conn.refresh_token_enc)
+                token_data = await adapter.refresh_token(refresh_token)
+                new_access_enc = await self.keys.seal(conn.user_id, ACCESS_TOKEN, token_data["access_token"])
+                new_refresh_enc = await self.keys.seal_optional(
+                    conn.user_id, REFRESH_TOKEN, token_data.get("refresh_token") or None
                 )
                 new_expires_at = (
                     datetime.now(timezone.utc) + timedelta(seconds=token_data["expires_in"])

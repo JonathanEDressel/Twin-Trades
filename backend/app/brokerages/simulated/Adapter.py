@@ -29,7 +29,7 @@ class SimulatedAdapter(IBrokerageAdapter):
             "account_id": f"SIM-{uuid.uuid4().hex[:8].upper()}",
         }
 
-    async def refresh_token(self, refresh_token_enc: str) -> dict:
+    async def refresh_token(self, token: str) -> dict:
         return {
             "access_token": f"sim-access-{uuid.uuid4().hex}",
             "refresh_token": f"sim-refresh-{uuid.uuid4().hex}",

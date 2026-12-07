@@ -12,7 +12,7 @@ class AlpacaAdapter(IBrokerageAdapter):
     async def exchange_code(self, code: str) -> dict:
         raise NotImplementedError("Alpaca integration coming soon")
 
-    async def refresh_token(self, refresh_token_enc: str) -> dict:
+    async def refresh_token(self, token: str) -> dict:
         raise NotImplementedError("Alpaca integration coming soon")
 
     async def revoke(self, creds: BrokerageCreds) -> None:

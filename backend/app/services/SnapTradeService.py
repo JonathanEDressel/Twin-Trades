@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.controllers.UserDbContext import UserDbContext
 from app.controllers.BrokerageDbContext import BrokerageDbContext
 from app.brokerages.snaptrade.Client import SnapTradeClient
-from app.helper.Security import Security
+from app.services.DataKeyService import DataKeyService, SNAPTRADE_SECRET
 from app.helper.Config import settings
 from app.helper.ErrorHandler import NotFoundError, BadRequestError
 from app.models.BrokerageModel import BrokerageConnection
@@ -23,14 +23,16 @@ class SnapTradeService:
         self.user_db = UserDbContext(session)
         self.brokerage_db = BrokerageDbContext(session)
         self.client = SnapTradeClient()
+        self.keys = DataKeyService(session)
 
     async def ensure_registered(self, user) -> tuple[str, str]:
         """Return (snaptrade_user_id, decrypted_secret), registering on first use."""
         if user.snaptrade_user_id and user.snaptrade_user_secret_enc:
-            return user.snaptrade_user_id, Security.decrypt_brokerage_token(user.snaptrade_user_secret_enc)
+            secret = await self.keys.unseal(user.id, SNAPTRADE_SECRET, user.snaptrade_user_secret_enc)
+            return user.snaptrade_user_id, secret
 
         result = await self.client.register_user(str(user.id))
-        secret_enc = Security.encrypt_brokerage_token(result["user_secret"])
+        secret_enc = await self.keys.seal(user.id, SNAPTRADE_SECRET, result["user_secret"])
         await self.user_db.set_snaptrade_credentials(user.id, result["user_id"], secret_enc)
         await self.session.commit()
         # keep the in-memory user consistent for the rest of the request

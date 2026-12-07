@@ -23,7 +23,7 @@ class UserUpdatePayload(BaseModel):
     display_name: str | None = None
     avatar_url: str | None = None
     rebalance_confirmation: RebalanceConfirmation | None = None
-    phone_number: str | None = None
+    phone_number: str | None = Field(default=None, pattern=r"^\+[1-9]\d{6,14}$")  # E.164
     apns_device_token: str | None = None
 
 

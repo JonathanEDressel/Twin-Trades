@@ -5,6 +5,7 @@ from app.services.SnapTradeService import SnapTradeService
 from app.models.UserModel import User
 from app.models.BrokerageModel import BrokerageConnection
 from app.helper.ErrorHandler import NotFoundError
+from tests.helpers import give_snaptrade_secret
 
 
 async def _create_user(session, email, username, **kw):
@@ -15,10 +16,6 @@ async def _create_user(session, email, username, **kw):
     return user
 
 
-def _patch_security():
-    """Patch Security in the service namespace so encryption is deterministic and
-    independent of the configured key."""
-    return patch("app.services.SnapTradeService.Security")
 
 
 class TestEnsureRegistered:
@@ -26,9 +23,7 @@ class TestEnsureRegistered:
     async def test_registers_once_then_reuses(self, session):
         user = await _create_user(session, "reg@test.com", "reguser")
 
-        with patch("app.services.SnapTradeService.SnapTradeClient") as MockClient, _patch_security() as MockSec:
-            MockSec.encrypt_brokerage_token.side_effect = lambda s: f"enc:{s}"
-            MockSec.decrypt_brokerage_token.side_effect = lambda s: s.replace("enc:", "")
+        with patch("app.services.SnapTradeService.SnapTradeClient") as MockClient:
             c = MockClient.return_value
             c.register_user = AsyncMock(return_value={"user_id": "snap-reg", "user_secret": "sek"})
 
@@ -51,11 +46,11 @@ class TestSyncAccounts:
     async def test_creates_a_connection_per_account(self, session):
         user = await _create_user(
             session, "sync@test.com", "syncuser",
-            snaptrade_user_id="snap-usync", snaptrade_user_secret_enc="enc",
+            snaptrade_user_id="snap-usync",
         )
+        await give_snaptrade_secret(session, user)
 
-        with patch("app.services.SnapTradeService.SnapTradeClient") as MockClient, _patch_security() as MockSec:
-            MockSec.decrypt_brokerage_token.side_effect = lambda s: "sek"
+        with patch("app.services.SnapTradeService.SnapTradeClient") as MockClient:
             c = MockClient.return_value
             c.list_accounts = AsyncMock(return_value=[
                 {"snaptrade_account_id": "A1", "brokerage_name": "Robinhood", "account_name": "Individual", "account_number_masked": "1234"},
@@ -67,8 +62,7 @@ class TestSyncAccounts:
         assert len(conns) == 2
         assert {c.account_id for c in conns} == {"A1", "A2"}
         # Re-syncing should upsert, not duplicate.
-        with patch("app.services.SnapTradeService.SnapTradeClient") as MockClient, _patch_security() as MockSec:
-            MockSec.decrypt_brokerage_token.side_effect = lambda s: "sek"
+        with patch("app.services.SnapTradeService.SnapTradeClient") as MockClient:
             c = MockClient.return_value
             c.list_accounts = AsyncMock(return_value=[
                 {"snaptrade_account_id": "A1", "brokerage_name": "Robinhood", "account_name": "Individual", "account_number_masked": "1234"},

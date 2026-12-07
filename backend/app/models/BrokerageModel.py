@@ -17,14 +17,14 @@ class BrokerageConnection(Base):
     brokerage_slug = Column(String(50), nullable=False)   # "snaptrade" | "webull" | ...
     # OAuth brokerages (e.g. Webull) store encrypted tokens here. SnapTrade rows
     # leave these null — SnapTrade auth lives on the user (snaptrade_user_secret_enc).
-    access_token_enc = Column(Text, nullable=True)         # AES-256-GCM encrypted
-    refresh_token_enc = Column(Text, nullable=True)        # AES-256-GCM encrypted
+    access_token_enc = Column(Text, nullable=True)         # sealed with the owner's data key
+    refresh_token_enc = Column(Text, nullable=True)        # sealed with the owner's data key
     token_expires_at = Column(DateTime(timezone=True), nullable=True)
     account_id = Column(String(255), nullable=True)        # SnapTrade: snaptrade_account_id
     # SnapTrade account display metadata
     brokerage_name = Column(String(100), nullable=True)    # e.g. "Robinhood", "Schwab"
     account_name = Column(String(255), nullable=True)
-    account_number_masked = Column(String(64), nullable=True)  # display only
+    account_number_masked = Column(String(64), nullable=True)  # last 4 only, display only
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
