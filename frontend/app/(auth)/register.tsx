@@ -1,24 +1,18 @@
-import React, { useState } from 'react';
-import {
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { register } from '@/services/auth';
 import { fetchMe } from '@/services/user';
 import { useAuthStore } from '@/stores/authStore';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { TextField } from '@/components/ui/TextField';
 import { Toast } from '@/components/ui/Toast';
-import { colors, spacing, typography, radius } from '@/helpers/designTokens';
+import { AuthScaffold, Step, authStyles } from '@/components/auth/AuthScaffold';
+import { PasswordRules } from '@/components/auth/PasswordRules';
 import { validateEmail, validatePassword, validateUsername } from '@/helpers/validators';
 import { ApiError } from '@/services/api/errors';
+
+type Errors = { email?: string; username?: string; password?: string };
 
 export default function RegisterScreen() {
   const setUser = useAuthStore((s) => s.setUser);
@@ -27,28 +21,26 @@ export default function RegisterScreen() {
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [errors, setErrors] = useState<Errors>({});
   const [loading, setLoading] = useState(false);
-  const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(
-    null
-  );
+  const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
+
+  const usernameRef = useRef<TextInput>(null);
+  const nameRef = useRef<TextInput>(null);
+  const passwordRef = useRef<TextInput>(null);
+
+  function clear(key: keyof Errors) {
+    if (errors[key]) setErrors((e) => ({ ...e, [key]: undefined }));
+  }
 
   async function handleRegister() {
-    if (!validateEmail(email)) {
-      setToast({ message: 'Please enter a valid email address.', variant: 'error' });
-      return;
-    }
-    if (!validateUsername(username)) {
-      setToast({
-        message: 'Username must be 3–30 characters: letters, numbers, underscores only.',
-        variant: 'error',
-      });
-      return;
-    }
+    const next: Errors = {};
+    if (!validateEmail(email)) next.email = 'Enter a valid email address.';
+    if (!validateUsername(username)) next.username = '3–30 characters: letters, numbers and underscores.';
     const pw = validatePassword(password);
-    if (!pw.isValid) {
-      setToast({ message: pw.errors.join(', '), variant: 'error' });
-      return;
-    }
+    if (!pw.isValid) next.password = 'Your password needs everything below.';
+    setErrors(next);
+    if (next.email || next.username || next.password) return;
 
     setLoading(true);
     try {
@@ -70,104 +62,95 @@ export default function RegisterScreen() {
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <AuthScaffold
+      mark
+      title="Create your account"
+      subtitle="Follow portfolios and approve every trade yourself."
+      overlay={toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
     >
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <Image
-          source={require('@/assets/twin-trades-logo.png')}
-          style={styles.logo}
-          resizeMode="contain"
-        />
-        <Text style={styles.title}>Create account</Text>
-        <Text style={styles.subtitle}>Join TwinTrades today</Text>
-
-        <TextInput
-          style={styles.input}
-          placeholder="Email"
-          placeholderTextColor={colors.authTextMuted}
-          autoCapitalize="none"
-          keyboardType="email-address"
+      <Step index={0}>
+        <TextField
+          label="Email"
           value={email}
-          onChangeText={setEmail}
-        />
-        <TextInput
-          style={styles.input}
-          placeholder="Username"
-          placeholderTextColor={colors.authTextMuted}
+          onChangeText={(v) => {
+            setEmail(v);
+            clear('email');
+          }}
+          error={errors.email}
           autoCapitalize="none"
-          value={username}
-          onChangeText={setUsername}
+          autoCorrect={false}
+          keyboardType="email-address"
+          textContentType="emailAddress"
+          autoComplete="email"
+          returnKeyType="next"
+          onSubmitEditing={() => usernameRef.current?.focus()}
         />
-        <TextInput
-          style={styles.input}
-          placeholder="Display name (optional)"
-          placeholderTextColor={colors.authTextMuted}
+      </Step>
+      <Step index={1}>
+        <TextField
+          ref={usernameRef}
+          label="Username"
+          value={username}
+          onChangeText={(v) => {
+            setUsername(v);
+            clear('username');
+          }}
+          error={errors.username}
+          autoCapitalize="none"
+          autoCorrect={false}
+          textContentType="nickname"
+          returnKeyType="next"
+          onSubmitEditing={() => nameRef.current?.focus()}
+        />
+      </Step>
+      <Step index={2}>
+        <TextField
+          ref={nameRef}
+          label="Display name (optional)"
           value={displayName}
           onChangeText={setDisplayName}
+          textContentType="name"
+          returnKeyType="next"
+          onSubmitEditing={() => passwordRef.current?.focus()}
         />
-        <TextInput
-          style={styles.input}
-          placeholder="Password"
-          placeholderTextColor={colors.authTextMuted}
-          secureTextEntry
+      </Step>
+      <Step index={3}>
+        <TextField
+          ref={passwordRef}
+          label="Password"
           value={password}
-          onChangeText={setPassword}
+          onChangeText={(v) => {
+            setPassword(v);
+            clear('password');
+          }}
+          error={errors.password}
+          secure
+          autoCapitalize="none"
+          autoCorrect={false}
+          textContentType="newPassword"
+          autoComplete="password-new"
+          returnKeyType="go"
+          onSubmitEditing={handleRegister}
         />
+        <PasswordRules value={password} showErrors={!!errors.password} />
+      </Step>
 
-        <PrimaryButton
-          title="Create Account"
-          loading={loading}
-          onPress={handleRegister}
-          style={styles.btn}
-        />
-
-        <TouchableOpacity
-          onPress={() => router.push('/(auth)/login')}
-          style={styles.loginLink}
-        >
-          <Text style={styles.mutedText}>
-            Already have an account? <Text style={styles.link}>Sign in</Text>
-          </Text>
-        </TouchableOpacity>
-      </ScrollView>
-
-      {toast && (
-        <Toast
-          message={toast.message}
-          variant={toast.variant}
-          visible
-          onHide={() => setToast(null)}
-        />
-      )}
-    </KeyboardAvoidingView>
+      <Step index={4}>
+        <View style={authStyles.actions}>
+          <PrimaryButton title="Create account" loading={loading} onPress={handleRegister} />
+        </View>
+        <View style={authStyles.footer}>
+          <Pressable
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/(auth)/login'))}
+            hitSlop={8}
+            accessibilityRole="link"
+          >
+            <Text style={authStyles.muted}>
+              Already have an account? <Text style={authStyles.link}>Sign in</Text>
+            </Text>
+          </Pressable>
+        </View>
+      </Step>
+    </AuthScaffold>
   );
 }
-
-const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.primary },
-  container: {
-    flexGrow: 1,
-    padding: spacing.lg,
-    justifyContent: 'center',
-  },
-  logo: { width: 120, height: 120, alignSelf: 'center', marginBottom: spacing.lg },
-  title: { ...typography.title, color: colors.authTextPrimary, marginBottom: spacing.xs },
-  subtitle: { ...typography.body, color: colors.authTextMuted, marginBottom: spacing.xl },
-  input: {
-    backgroundColor: colors.authSurface,
-    color: colors.authTextPrimary,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.authBorder,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 4,
-    marginBottom: spacing.sm,
-    fontSize: 16,
-  },
-  btn: { marginTop: spacing.sm },
-  loginLink: { marginTop: spacing.lg, alignItems: 'center' },
-  mutedText: { ...typography.body, color: colors.authTextMuted },
-  link: { color: colors.accent },
-});

@@ -1,13 +1,5 @@
 import React, { useState } from 'react';
-import {
-  Alert,
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
@@ -18,25 +10,28 @@ import { BrokerageConnection } from '@/models/Brokerage';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
-import { colors, spacing, typography, radius, shadow } from '@/helpers/designTokens';
+import { Screen, SectionLabel } from '@/components/ui/Screen';
+import { ListGroup, ListRow } from '@/components/ui/ListRow';
+import { Badge } from '@/components/ui/Card';
+import { EmptyState, Skeleton } from '@/components/ui/Skeleton';
+import { Reveal } from '@/components/ui/Reveal';
+import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 
-function ScreenHeader({ title }: { title: string }) {
-  return (
-    <View style={headerStyles.row}>
-      <TouchableOpacity onPress={() => router.back()} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
-        <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
-      </TouchableOpacity>
-      <Text style={headerStyles.title}>{title}</Text>
-      <View style={{ width: 24 }} />
-    </View>
-  );
+function connectionName(b: BrokerageConnection): string {
+  if (b.brokerage_name) return `${b.brokerage_name}${b.account_number_masked ? ` ${b.account_number_masked}` : ''}`;
+  if (b.brokerage_slug === 'simulated') return 'Simulated (Test)';
+  return b.brokerage_slug.charAt(0).toUpperCase() + b.brokerage_slug.slice(1);
 }
 
 export default function BrokeragesScreen() {
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
 
-  const { data: brokerages = [], refetch: refetchBrokerages } = useQuery({
+  const {
+    data: brokerages = [],
+    refetch: refetchBrokerages,
+    isLoading,
+  } = useQuery({
     queryKey: ['brokerage-connections'],
     queryFn: fetchBrokerageConnections,
   });
@@ -76,7 +71,7 @@ export default function BrokeragesScreen() {
       setToast(
         now?.can_trade
           ? { message: 'Trading is on for this account.', variant: 'success' }
-          : { message: "This account is still read-only. Your brokerage may not offer trading here yet.", variant: 'error' },
+          : { message: 'This account is still read-only. Your brokerage may not offer trading here yet.', variant: 'error' },
       );
     } catch (e) {
       if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') return;
@@ -87,7 +82,7 @@ export default function BrokeragesScreen() {
   }
 
   async function handleDisconnect(connection: BrokerageConnection) {
-    Alert.alert('Disconnect', `Disconnect from ${connection.brokerage_slug}?`, [
+    Alert.alert('Disconnect', `Disconnect ${connectionName(connection)}?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Disconnect',
@@ -106,145 +101,119 @@ export default function BrokeragesScreen() {
   }
 
   const connectedSlugs = new Set(brokerages.map((b) => b.brokerage_slug));
-  // SnapTrade stays available so users can link additional brokerage accounts.
+  // SnapTrade (and Fidelity, to link more accounts) stay available.
   const unconnectedSlugs = availableSlugs.filter(
-    (slug) => slug === 'snaptrade' || slug === 'fidelity' || !connectedSlugs.has(slug)
+    (slug) => slug === 'snaptrade' || slug === 'fidelity' || !connectedSlugs.has(slug),
   );
 
-  return (
-    <SafeAreaView style={styles.safe}>
-      {loading && <LoadingOverlay />}
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <ScreenHeader title="Brokerage Connections" />
+  function connectTitle(slug: string): string {
+    if (slug === 'snaptrade') return brokerages.length > 0 ? 'Connect another account' : 'Connect a brokerage account';
+    if (slug === 'fidelity') return connectedSlugs.has('fidelity') ? 'Link Fidelity again' : 'Connect Fidelity (trading)';
+    return `Connect ${slug.charAt(0).toUpperCase() + slug.slice(1)}`;
+  }
 
-        {brokerages.length > 0 && (
-          <View style={styles.card}>
-            {brokerages.map((b, i) => (
-              <View key={b.id}>
-                <View style={styles.brokerageRow}>
-                  <Ionicons name="checkmark-circle" size={20} color={colors.success} />
-                  <Text style={styles.brokerageSlug}>
-                    {b.brokerage_name
-                      ? `${b.brokerage_name}${b.account_number_masked ? ` ${b.account_number_masked}` : ''}`
-                      : b.brokerage_slug === 'simulated'
-                        ? 'Simulated (Test)'
-                        : b.brokerage_slug.charAt(0).toUpperCase() + b.brokerage_slug.slice(1)}
-                  </Text>
-                  <TouchableOpacity onPress={() => handleDisconnect(b)}>
-                    <Text style={styles.disconnectText}>Disconnect</Text>
-                  </TouchableOpacity>
-                </View>
-                {b.can_trade === false && (
-                  <View style={styles.readOnlyRow}>
-                    <Text style={styles.readOnlyText}>
-                      Read-only: holdings show here, but orders can't be placed.
-                    </Text>
-                    {b.brokerage_slug === 'snaptrade' && (
-                      <TouchableOpacity onPress={() => handleEnableTrading(b)} accessibilityRole="button">
-                        <Text style={styles.enableText}>Enable trading</Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                )}
-                {i < brokerages.length - 1 && <View style={styles.divider} />}
-              </View>
-            ))}
+  return (
+    <>
+      <Screen title="Brokerages" subtitle="Accounts Twin Trades can place your approved orders in.">
+        {isLoading ? (
+          <View style={{ gap: spacing.sm + 4 }}>
+            <Skeleton height={64} rounded={radius.lg} />
+            <Skeleton height={64} rounded={radius.lg} />
           </View>
+        ) : brokerages.length > 0 ? (
+          <Reveal delay={40}>
+            <ListGroup>
+              {brokerages.map((b) => (
+                <View key={b.id}>
+                  <View style={styles.row}>
+                    <View style={styles.icon}>
+                      <Ionicons name="business-outline" size={18} color={colors.textSecondary} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.name} numberOfLines={1}>
+                        {connectionName(b)}
+                      </Text>
+                      {b.account_name ? (
+                        <Text style={styles.sub} numberOfLines={1}>
+                          {b.account_name}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Badge
+                      label={b.can_trade === false ? 'Read-only' : 'Connected'}
+                      tone={b.can_trade === false ? 'warning' : 'success'}
+                    />
+                  </View>
+                  {b.can_trade === false && (
+                    <View style={styles.readOnly}>
+                      <Text style={styles.readOnlyText}>Holdings show here, but orders can't be placed.</Text>
+                      {b.brokerage_slug === 'snaptrade' && (
+                        <Pressable onPress={() => handleEnableTrading(b)} hitSlop={8} accessibilityRole="button">
+                          <Text style={styles.enable}>Enable trading</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  )}
+                  <Pressable
+                    onPress={() => handleDisconnect(b)}
+                    hitSlop={6}
+                    style={styles.disconnect}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Disconnect ${connectionName(b)}`}
+                  >
+                    <Text style={styles.disconnectText}>Disconnect</Text>
+                  </Pressable>
+                </View>
+              ))}
+            </ListGroup>
+          </Reveal>
+        ) : (
+          <EmptyState
+            icon="link-outline"
+            title="No brokerages connected"
+            message="Connect an account so approved orders have somewhere to go."
+          />
         )}
 
         {unconnectedSlugs.length > 0 && (
-          <View style={styles.connectSection}>
-            <Text style={styles.sectionLabel}>Connect a Brokerage</Text>
-            {unconnectedSlugs.map((slug) => {
-              const title =
-                slug === 'snaptrade'
-                  ? brokerages.length > 0
-                    ? 'Connect Another Account'
-                    : 'Connect a Brokerage Account'
-                  : slug === 'fidelity'
-                    ? connectedSlugs.has('fidelity')
-                      ? 'Link Fidelity Again'
-                      : 'Connect Fidelity (Trading)'
-                    : `Connect ${slug.charAt(0).toUpperCase() + slug.slice(1)}`;
-              return (
-                <PrimaryButton
+          <Reveal delay={100}>
+            <SectionLabel>Connect</SectionLabel>
+            <ListGroup>
+              {unconnectedSlugs.map((slug) => (
+                <ListRow
                   key={slug}
-                  title={title}
-                  variant="ghost"
+                  icon="add-circle-outline"
+                  iconColor={colors.accent}
+                  title={connectTitle(slug)}
+                  subtitle={slug === 'fidelity' ? 'Your login stays locked to this iPhone' : undefined}
                   onPress={() => handleConnect(slug)}
-                  style={styles.btn}
                 />
-              );
-            })}
-          </View>
+              ))}
+            </ListGroup>
+          </Reveal>
         )}
-
-        {brokerages.length === 0 && (
-          <View style={styles.emptyWrap}>
-            <Ionicons name="link-outline" size={40} color={colors.textMuted} />
-            <Text style={styles.emptyText}>No brokerages connected yet.</Text>
-          </View>
-        )}
-      </ScrollView>
-
-      {toast && (
-        <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
-      )}
-    </SafeAreaView>
+      </Screen>
+      {loading && <LoadingOverlay />}
+      {toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
+    </>
   );
 }
 
-const headerStyles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.lg,
-  },
-  title: { ...typography.headline, color: colors.textPrimary },
-});
-
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  scroll: { padding: spacing.md, paddingBottom: spacing.xl },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-    ...shadow.card,
-  },
-  brokerageRow: {
-    flexDirection: 'row',
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 4, paddingHorizontal: spacing.md, paddingTop: 14 },
+  icon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceRaised,
     alignItems: 'center',
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.md,
-    gap: spacing.sm,
+    justifyContent: 'center',
   },
-  brokerageSlug: { flex: 1, ...typography.body, color: colors.textPrimary },
-  disconnectText: { ...typography.body, color: colors.danger, fontWeight: '600' },
-  readOnlyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingBottom: spacing.md,
-    marginTop: -spacing.xs,
-  },
-  readOnlyText: { ...typography.caption, color: colors.textMuted, flex: 1 },
-  enableText: { ...typography.caption, color: colors.accent, fontWeight: '700' },
-  divider: { height: 1, backgroundColor: colors.border },
-  connectSection: { marginTop: spacing.lg },
-  sectionLabel: {
-    ...typography.headline,
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    fontSize: 12,
-    marginBottom: spacing.sm,
-  },
-  btn: { marginTop: spacing.sm },
-  emptyWrap: { alignItems: 'center', paddingTop: spacing.xl, gap: spacing.sm },
-  emptyText: { ...typography.body, color: colors.textMuted },
+  name: { ...typography.body, color: colors.textPrimary },
+  sub: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+  readOnly: { paddingLeft: 60, paddingRight: spacing.md, paddingTop: spacing.sm, gap: 6 },
+  readOnlyText: { ...typography.caption, color: colors.textMuted, lineHeight: 18 },
+  enable: { ...typography.caption, color: colors.accent, fontWeight: '700' },
+  disconnect: { paddingLeft: 60, paddingTop: spacing.sm, paddingBottom: 14, alignSelf: 'flex-start' },
+  disconnectText: { ...typography.caption, color: colors.danger, fontWeight: '600' },
 });

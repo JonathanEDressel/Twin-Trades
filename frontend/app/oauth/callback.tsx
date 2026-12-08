@@ -1,9 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, SafeAreaView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { completeRedirect } from '@/services/brokerageConnect';
 import { getPendingJoin, setPendingJoin } from '@/services/joinContext';
+import { LogoMark } from '@/components/brand/LogoMark';
+import { Reveal } from '@/components/ui/Reveal';
 import { colors, spacing, typography } from '@/helpers/designTokens';
+import { prefersReducedMotion } from '@/helpers/motion';
 
 /**
  * Landing route for twintrades://oauth/callback when the redirect arrives as a
@@ -13,6 +18,19 @@ import { colors, spacing, typography } from '@/helpers/designTokens';
 export default function OAuthCallbackScreen() {
   const params = useLocalSearchParams<{ code?: string; state?: string }>();
   const [error, setError] = useState<string | null>(null);
+  const pulse = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (prefersReducedMotion()) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 0.55, duration: 900, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 1, duration: 900, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -44,11 +62,21 @@ export default function OAuthCallbackScreen() {
     <SafeAreaView style={styles.safe}>
       <View style={styles.center}>
         {error ? (
-          <Text style={styles.error}>{error}</Text>
+          <Reveal style={styles.center}>
+            <View style={styles.errorIcon}>
+              <Ionicons name="close" size={28} color={colors.danger} />
+            </View>
+            <Text style={styles.title}>Couldn't connect</Text>
+            <Text style={styles.message}>{error}</Text>
+            <Text style={styles.hint}>Taking you back…</Text>
+          </Reveal>
         ) : (
           <>
-            <ActivityIndicator size="large" color={colors.accent} />
-            <Text style={styles.message}>Connecting your brokerage…</Text>
+            <Animated.View style={{ opacity: pulse }}>
+              <LogoMark size={72} />
+            </Animated.View>
+            <Text style={styles.title}>Connecting your brokerage</Text>
+            <ActivityIndicator color={colors.textMuted} style={{ marginTop: spacing.md }} />
           </>
         )}
       </View>
@@ -59,6 +87,15 @@ export default function OAuthCallbackScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: spacing.lg },
-  message: { ...typography.body, color: colors.textMuted, marginTop: spacing.md },
-  error: { ...typography.body, color: colors.danger, textAlign: 'center' },
+  title: { ...typography.headline, color: colors.textPrimary, marginTop: spacing.lg, textAlign: 'center' },
+  message: { ...typography.callout, color: colors.textSecondary, marginTop: spacing.sm, textAlign: 'center', lineHeight: 21 },
+  hint: { ...typography.caption, color: colors.textMuted, marginTop: spacing.md },
+  errorIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.dangerSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

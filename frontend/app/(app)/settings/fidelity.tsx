@@ -7,18 +7,7 @@
  * list the accounts and never keeps the session.
  */
 import React, { useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -27,7 +16,14 @@ import { DeviceKeyError, getOrCreateDeviceKey } from '@/services/deviceKey';
 import { ApiError } from '@/services/api/errors';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
-import { colors, radius, shadow, spacing, typography } from '@/helpers/designTokens';
+import { Screen, SectionLabel } from '@/components/ui/Screen';
+import { Callout } from '@/components/ui/Card';
+import { TextField } from '@/components/ui/TextField';
+import { PressableScale } from '@/components/ui/PressableScale';
+import { EmptyState, Skeleton } from '@/components/ui/Skeleton';
+import { Reveal } from '@/components/ui/Reveal';
+import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { haptic } from '@/helpers/motion';
 
 const BROKER = 'fidelity';
 const CODE = /^[0-9]{6,8}$/;
@@ -93,171 +89,153 @@ export default function FidelityLinkScreen() {
     }
   }
 
+  const ready = consent?.enabled;
+
   return (
-    <SafeAreaView style={styles.safe}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          <View style={styles.header}>
-            <TouchableOpacity onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back">
-              <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
-            </TouchableOpacity>
-            <Text style={styles.title}>Link Fidelity</Text>
-            <View style={{ width: 24 }} />
-          </View>
-
-          {isLoading && <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.xl }} />}
-
-          {isError && (
-            <View style={styles.center}>
-              <Text style={styles.muted}>Couldn't load this page.</Text>
-              <PrimaryButton title="Try again" onPress={() => refetch()} style={{ marginTop: spacing.md }} />
-            </View>
-          )}
-
-          {consent && !consent.enabled && (
-            <View style={styles.card}>
-              <Text style={styles.body}>Fidelity connections are turned off right now.</Text>
-            </View>
-          )}
-
-          {consent?.enabled && (
-            <>
-              <View style={styles.card}>
-                <View style={styles.noticeHead}>
-                  <Ionicons name="warning-outline" size={18} color={colors.warning} />
-                  <Text style={styles.noticeTitle}>Read before linking</Text>
-                </View>
-                <Text style={styles.notice}>{consent.text}</Text>
-              </View>
-
-              <View style={styles.card}>
-                <Text style={styles.label}>Fidelity username</Text>
-                <TextInput
-                  style={styles.input}
-                  value={username}
-                  onChangeText={setUsername}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  textContentType="username"
-                  maxLength={100}
-                />
-                <Text style={styles.label}>Password</Text>
-                <TextInput
-                  style={styles.input}
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  textContentType="password"
-                  maxLength={200}
-                />
-                <Text style={styles.label}>Authenticator setup key (optional)</Text>
-                <TextInput
-                  style={[styles.input, !keyOk && styles.inputBad]}
-                  value={setupKey}
-                  onChangeText={setSetupKey}
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                  maxLength={64}
-                />
-                <Text style={styles.hint}>
-                  With your authenticator app's setup key, approving trades won't ask for a code each time.
-                  Without it, you'll enter the code Fidelity sends whenever you approve.
-                </Text>
-                {needsCode && (
-                  <>
-                    <Text style={styles.label}>Code from Fidelity</Text>
-                    <TextInput
-                      style={[styles.input, code.length > 0 && !codeOk && styles.inputBad]}
-                      value={code}
-                      onChangeText={setCode}
-                      keyboardType="number-pad"
-                      textContentType="oneTimeCode"
-                      maxLength={8}
-                      autoFocus
-                    />
-                  </>
-                )}
-              </View>
-
-              <TouchableOpacity
-                style={styles.ackRow}
-                onPress={() => setAgreed((a) => !a)}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: agreed }}
-              >
-                <View style={[styles.box, agreed && styles.boxOn]}>
-                  {agreed && <Ionicons name="checkmark" size={14} color="#fff" />}
-                </View>
-                <Text style={styles.ackText}>
-                  I've read the notice above and want to link my Fidelity account this way.
-                </Text>
-              </TouchableOpacity>
-
+    <>
+      <Screen
+        title="Link Fidelity"
+        subtitle={ready ? 'Trade in your Fidelity account, only while you approve each batch.' : undefined}
+        keyboard
+        footer={
+          ready ? (
+            <View>
               <PrimaryButton
                 title="Confirm with Face ID and link"
                 onPress={submit}
                 loading={busy}
                 disabled={!canSubmit}
-                style={{ marginTop: spacing.md }}
               />
-              <Text style={styles.footnote}>
-                The key that unlocks your login stays on this iPhone. On a new phone, link the account again.
-              </Text>
-            </>
-          )}
-        </ScrollView>
-      </KeyboardAvoidingView>
+              <Text style={styles.footnote}>The key that unlocks your login stays on this iPhone.</Text>
+            </View>
+          ) : undefined
+        }
+      >
+        {isLoading && (
+          <View style={{ gap: spacing.md }}>
+            <Skeleton height={140} rounded={radius.lg} />
+            <Skeleton height={52} rounded={radius.md} />
+            <Skeleton height={52} rounded={radius.md} />
+          </View>
+        )}
+
+        {isError && (
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="Couldn't load this page"
+            action={<PrimaryButton title="Try again" variant="secondary" onPress={() => refetch()} />}
+          />
+        )}
+
+        {consent && !consent.enabled && (
+          <EmptyState icon="pause-circle-outline" title="Fidelity connections are turned off right now" />
+        )}
+
+        {ready && (
+          <>
+            <Reveal delay={40}>
+              <Callout tone="warning" icon="warning-outline" title="Read before linking">
+                {consent.text}
+              </Callout>
+            </Reveal>
+
+            <Reveal delay={90}>
+              <SectionLabel>Fidelity login</SectionLabel>
+              <TextField
+                label="Username"
+                value={username}
+                onChangeText={setUsername}
+                autoCapitalize="none"
+                autoCorrect={false}
+                textContentType="username"
+                maxLength={100}
+              />
+              <TextField
+                label="Password"
+                value={password}
+                onChangeText={setPassword}
+                secure
+                autoCapitalize="none"
+                textContentType="password"
+                maxLength={200}
+              />
+              <TextField
+                label="Authenticator setup key (optional)"
+                value={setupKey}
+                onChangeText={setSetupKey}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={64}
+                error={keyOk ? null : "That doesn't look like a setup key (letters A–Z and digits 2–7)."}
+                hint="With it, approving trades won't ask for a code each time. Without it, you'll enter the code Fidelity sends whenever you approve."
+              />
+              {needsCode && (
+                <TextField
+                  label="Code from Fidelity"
+                  value={code}
+                  onChangeText={setCode}
+                  keyboardType="number-pad"
+                  textContentType="oneTimeCode"
+                  maxLength={8}
+                  autoFocus
+                  error={code.length > 0 && !codeOk ? 'Enter the 6 to 8 digit code.' : null}
+                />
+              )}
+            </Reveal>
+
+            <Reveal delay={140}>
+              <PressableScale
+                onPress={() => {
+                  haptic.select();
+                  setAgreed((a) => !a);
+                }}
+                scaleTo={0.99}
+                style={styles.ackRow}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: agreed }}
+              >
+                <View style={[styles.box, agreed && styles.boxOn]}>
+                  {agreed && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+                </View>
+                <Text style={styles.ackText}>
+                  I've read the notice above and want to link my Fidelity account this way.
+                </Text>
+              </PressableScale>
+              <Text style={styles.note}>On a new phone, link the account again.</Text>
+            </Reveal>
+          </>
+        )}
+      </Screen>
 
       {toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
-    </SafeAreaView>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  scroll: { padding: spacing.md, paddingBottom: spacing.xl },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.lg },
-  title: { ...typography.headline, color: colors.textPrimary },
-  center: { alignItems: 'center', marginTop: spacing.xl },
-  muted: { ...typography.body, color: colors.textMuted },
-  body: { ...typography.body, color: colors.textPrimary },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
+  ackRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm + 4,
     padding: spacing.md,
-    marginBottom: spacing.md,
-    ...shadow.card,
-  },
-  noticeHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.sm },
-  noticeTitle: { ...typography.body, fontWeight: '600', color: colors.textPrimary },
-  notice: { ...typography.caption, color: colors.textMuted, lineHeight: 19 },
-  label: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm, marginBottom: spacing.xs },
-  input: {
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 10,
-    ...typography.body,
-    color: colors.textPrimary,
+    marginTop: spacing.sm,
   },
-  inputBad: { borderColor: colors.danger },
-  hint: { ...typography.caption, color: colors.textMuted, marginTop: spacing.xs },
-  ackRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingVertical: spacing.sm },
   box: {
     width: 22,
     height: 22,
     borderRadius: 6,
-    borderWidth: 2,
-    borderColor: colors.border,
+    borderWidth: 1.5,
+    borderColor: colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 1,
   },
   boxOn: { backgroundColor: colors.accent, borderColor: colors.accent },
-  ackText: { ...typography.caption, color: colors.textPrimary, flex: 1, lineHeight: 19 },
-  footnote: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginTop: spacing.md },
+  ackText: { ...typography.callout, color: colors.textPrimary, flex: 1, lineHeight: 21 },
+  note: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm, paddingHorizontal: spacing.xs },
+  footnote: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginTop: spacing.sm },
 });

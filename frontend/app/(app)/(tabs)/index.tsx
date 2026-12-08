@@ -1,31 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import {
-  FlatList,
-  Image,
-  RefreshControl,
-  SafeAreaView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { Image, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  fetchPendingRebalances,
-  ignoreRebalance,
-  fetchMyPortfolios,
-} from '@/services/portfolio';
+import { fetchPendingRebalances, ignoreRebalance, fetchMyPortfolios } from '@/services/portfolio';
 import { fetchEntitlement } from '@/services/subscription';
 import { PendingRebalance } from '@/models/RebalanceEvent';
 import { TradeReceipt } from '@/models/TradeBatch';
 import { Portfolio } from '@/models/Portfolio';
 import { RebalanceConfirmSheet } from '@/components/portfolio/RebalanceConfirmSheet';
-import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
+import { Screen, SectionLabel } from '@/components/ui/Screen';
+import { Card, Badge, Callout } from '@/components/ui/Card';
+import { PressableScale } from '@/components/ui/PressableScale';
+import { Reveal } from '@/components/ui/Reveal';
+import { Skeleton, SkeletonCard, EmptyState } from '@/components/ui/Skeleton';
+import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
 import { useAuthStore } from '@/stores/authStore';
-import { colors, spacing, typography, radius, shadow } from '@/helpers/designTokens';
+import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { formatTimeLeft } from '@/helpers/formatters';
 
 function getGreeting(): string {
   const h = new Date().getHours();
@@ -34,54 +27,89 @@ function getGreeting(): string {
   return 'Good evening';
 }
 
+function todayLine(): string {
+  return new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+}
+
 function formatReturn(val: string | null): { label: string; color: string } {
   if (val === null) return { label: '—', color: colors.textMuted };
   const num = parseFloat(val);
-  const sign = num >= 0 ? '+' : '';
+  if (isNaN(num)) return { label: '—', color: colors.textMuted };
   return {
-    label: `${sign}${num.toFixed(2)}%`,
+    label: `${num >= 0 ? '+' : ''}${num.toFixed(2)}%`,
     color: num >= 0 ? colors.success : colors.danger,
   };
 }
 
-function DashboardPortfolioCard({
-  portfolio,
-  onPress,
-}: {
-  portfolio: Portfolio;
-  onPress: () => void;
-}) {
-  const ret = formatReturn(portfolio.total_return_pct);
-  const initials = portfolio.name.charAt(0).toUpperCase();
-
+function PortfolioAvatar({ portfolio }: { portfolio: Portfolio }) {
+  const [failed, setFailed] = useState(false);
+  if (portfolio.icon_url && !failed) {
+    return <Image source={{ uri: portfolio.icon_url }} style={styles.avatar} onError={() => setFailed(true)} />;
+  }
   return (
-    <TouchableOpacity style={cardStyles.card} onPress={onPress} activeOpacity={0.85}>
-      {portfolio.icon_url ? (
-        <Image source={{ uri: portfolio.icon_url }} style={cardStyles.icon} />
-      ) : (
-        <View style={cardStyles.iconFallback}>
-          <Text style={cardStyles.iconText}>{initials}</Text>
-        </View>
-      )}
-      <View style={cardStyles.info}>
-        <Text style={cardStyles.name} numberOfLines={1}>{portfolio.name}</Text>
-        <Text style={cardStyles.sub}>{portfolio.holdings.length} holdings</Text>
-      </View>
-      <Text style={[cardStyles.return, { color: ret.color }]}>{ret.label}</Text>
-    </TouchableOpacity>
+    <View style={[styles.avatar, styles.avatarFallback]}>
+      <Text style={styles.avatarText}>{portfolio.name.charAt(0).toUpperCase()}</Text>
+    </View>
   );
 }
 
-function ExploreBar() {
+function PortfolioRow({ portfolio, onPress }: { portfolio: Portfolio; onPress: () => void }) {
+  const ret = formatReturn(portfolio.total_return_pct);
+  const count = portfolio.holdings.length;
   return (
-    <TouchableOpacity
-      style={exploreStyles.bar}
-      onPress={() => router.push('/(app)/(tabs)/marketplace')}
-      activeOpacity={0.8}
-    >
-      <Ionicons name="search-outline" size={18} color={colors.textMuted} />
-      <Text style={exploreStyles.text}>Explore portfolios</Text>
-    </TouchableOpacity>
+    <Card compact onPress={onPress} style={styles.portfolioCard} accessibilityLabel={`${portfolio.name}, ${ret.label}`}>
+      <View style={styles.portfolioRow}>
+        <PortfolioAvatar portfolio={portfolio} />
+        <View style={styles.flex}>
+          <Text style={styles.portfolioName} numberOfLines={1}>
+            {portfolio.name}
+          </Text>
+          <Text style={styles.portfolioSub}>
+            {count} {count === 1 ? 'holding' : 'holdings'}
+          </Text>
+        </View>
+        <Text style={[styles.portfolioReturn, typography.number, { color: ret.color }]}>{ret.label}</Text>
+        <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
+      </View>
+    </Card>
+  );
+}
+
+function ApprovalRow({
+  label,
+  rebalance,
+  onReview,
+  onIgnore,
+  snoozed,
+}: {
+  label: string;
+  rebalance: PendingRebalance;
+  onReview: () => void;
+  onIgnore?: () => void;
+  snoozed?: boolean;
+}) {
+  return (
+    <PressableScale onPress={onReview} scaleTo={0.985} accessibilityRole="button" accessibilityLabel={`Review ${label}`}>
+      <View style={[styles.approval, snoozed && styles.approvalQuiet]}>
+        <View style={[styles.approvalIcon, snoozed && styles.approvalIconQuiet]}>
+          <Ionicons name="swap-vertical" size={18} color={snoozed ? colors.textSecondary : colors.accent} />
+        </View>
+        <View style={styles.flex}>
+          <Text style={styles.approvalTitle} numberOfLines={1}>
+            {label}
+          </Text>
+          <Text style={styles.approvalSub}>
+            {snoozed ? 'Snoozed' : 'Holdings changed'} · {formatTimeLeft(rebalance.expires_at)}
+          </Text>
+        </View>
+        {snoozed && onIgnore ? (
+          <PressableScale onPress={onIgnore} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Ignore ${label}`}>
+            <Text style={styles.ignore}>Ignore</Text>
+          </PressableScale>
+        ) : null}
+        <Text style={[styles.review, snoozed && { color: colors.textPrimary }]}>Review</Text>
+      </View>
+    </PressableScale>
   );
 }
 
@@ -91,6 +119,7 @@ export default function DashboardScreen() {
   const [activeRebalance, setActiveRebalance] = useState<PendingRebalance | null>(null);
   const [snoozedIds, setSnoozedIds] = useState<number[]>([]);
   const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const {
     data: rebalances = [],
@@ -133,127 +162,176 @@ export default function DashboardScreen() {
     router.setParams({ rebalance: undefined });
   }, [linkedRebalance, rebalances]);
 
+  async function onRefresh() {
+    setRefreshing(true);
+    qc.invalidateQueries({ queryKey: ['entitlement'] });
+    try {
+      await Promise.all([refetchRebalances(), refetchPortfolios()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   const isLoading = loadingRebalances || loadingPortfolios;
   const firstName = (user?.display_name ?? user?.username ?? '').split(' ')[0];
 
   const activeRebalances = rebalances.filter((r) => !snoozedIds.includes(r.id));
   const snoozedRebalances = rebalances.filter((r) => snoozedIds.includes(r.id));
+  const nameOf = (id: number) => portfolios.find((x) => x.id === id)?.name ?? `Portfolio #${id}`;
 
   const activePortfolio = activeRebalance
     ? (portfolios.find((p) => p.id === activeRebalance.portfolio_id) ?? null)
     : null;
 
+  const following = portfolios.length;
+  const planLine = entitlement
+    ? entitlement.slots === null
+      ? `${entitlement.tier_name ?? 'Unlimited'} plan · no portfolio limit`
+      : `${entitlement.used} of ${entitlement.slots} plan ${entitlement.slots === 1 ? 'slot' : 'slots'} used`
+    : null;
+
   return (
-    <SafeAreaView style={styles.safe}>
-      {isLoading && <LoadingOverlay />}
+    <>
+      <Screen
+        tab
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.textMuted} />}
+      >
+        <Reveal offset={8} style={styles.greetingWrap}>
+          <Text style={styles.date}>{todayLine()}</Text>
+          <Text style={styles.greeting} accessibilityRole="header">
+            {getGreeting()}
+            {firstName ? `, ${firstName}` : ''}
+          </Text>
+        </Reveal>
 
-      <FlatList
-        data={portfolios}
-        keyExtractor={(p) => String(p.id)}
-        refreshControl={
-          <RefreshControl
-            refreshing={false}
-            onRefresh={() => {
-              refetchRebalances();
-              refetchPortfolios();
-              qc.invalidateQueries({ queryKey: ['entitlement'] });
-            }}
-            tintColor={colors.accent}
-          />
-        }
-        ListHeaderComponent={
-          <View style={styles.header}>
-            <Text style={styles.greeting}>{getGreeting()}{firstName ? `, ${firstName}` : ''}</Text>
-
-            {entitlement && entitlement.over_limit > 0 && (
-              <TouchableOpacity
-                style={styles.rebalanceBanner}
-                onPress={() => router.push('/(app)/settings/choose-portfolios')}
-                accessibilityRole="button"
-              >
-                <Ionicons name="layers-outline" size={16} color={colors.warning} />
-                <Text style={[styles.rebalanceText, { flex: 1, marginLeft: spacing.xs }]}>
-                  Your {entitlement.tier_name} plan covers {entitlement.slots}{' '}
-                  {entitlement.slots === 1 ? 'portfolio' : 'portfolios'}. Choose which to keep{' '}
-                  <Text style={styles.reviewLink}>→ Choose</Text>
-                </Text>
-              </TouchableOpacity>
-            )}
-
-            {activeRebalances.length > 0 && (
-              <View style={styles.rebalanceBanner}>
-                <Ionicons name="alert-circle-outline" size={16} color={colors.warning} />
-                <View style={{ flex: 1, marginLeft: spacing.xs }}>
-                  {activeRebalances.map((r) => {
-                    const p = portfolios.find((x) => x.id === r.portfolio_id);
-                    const label = p ? p.name : `Portfolio #${r.portfolio_id}`;
-                    return (
-                      <TouchableOpacity key={r.id} onPress={() => setActiveRebalance(r)}>
-                        <Text style={styles.rebalanceText}>
-                          {label} needs review{' '}
-                          <Text style={styles.reviewLink}>→ Review</Text>
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+        {/* One summary: how much you follow, and whether anything is waiting on you. */}
+        <Reveal delay={60}>
+          <Card style={styles.hero}>
+            {isLoading ? (
+              <View style={{ gap: 10 }}>
+                <Skeleton width={90} height={12} />
+                <Skeleton width={70} height={36} />
+                <Skeleton width="60%" height={12} />
+              </View>
+            ) : (
+              <>
+                <Text style={styles.heroLabel}>Following</Text>
+                <View style={styles.heroRow}>
+                  <Text style={[styles.heroNumber, typography.number]}>{following}</Text>
+                  <Text style={styles.heroUnit}>{following === 1 ? 'portfolio' : 'portfolios'}</Text>
                 </View>
-              </View>
+                <View style={styles.heroMeta}>
+                  {planLine ? <Text style={styles.heroSub}>{planLine}</Text> : null}
+                  {rebalances.length > 0 ? (
+                    <Badge
+                      tone="accent"
+                      label={`${rebalances.length} to approve`}
+                    />
+                  ) : following > 0 ? (
+                    <Badge tone="success" label="All up to date" />
+                  ) : null}
+                </View>
+              </>
             )}
+          </Card>
+        </Reveal>
 
-            {snoozedRebalances.length > 0 && (
-              <View style={styles.pendingActionsSection}>
-                <Text style={styles.pendingActionsTitle}>Pending Actions</Text>
-                {snoozedRebalances.map((r) => {
-                  const p = portfolios.find((x) => x.id === r.portfolio_id);
-                  const label = p ? p.name : `Portfolio #${r.portfolio_id}`;
-                  return (
-                    <View key={r.id} style={styles.pendingActionRow}>
-                      <Text style={styles.pendingActionLabel} numberOfLines={1}>{label}</Text>
-                      <View style={styles.pendingActionBtns}>
-                        <TouchableOpacity onPress={() => setActiveRebalance(r)}>
-                          <Text style={styles.pendingActionReview}>Review</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={() => ignoreMutation.mutate(r.id)}>
-                          <Text style={styles.pendingActionIgnore}>Ignore</Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-            )}
-
-            <Text style={styles.sectionLabel}>Your Portfolios</Text>
-          </View>
-        }
-        renderItem={({ item }: { item: Portfolio }) => (
-          <DashboardPortfolioCard
-            portfolio={item}
-            onPress={() => router.push(`/portfolio/${item.id}`)}
-          />
+        {entitlement && entitlement.over_limit > 0 && (
+          <Reveal delay={100}>
+            <Callout
+              tone="warning"
+              icon="layers-outline"
+              title="Choose which portfolios to keep"
+              style={styles.callout}
+              action={
+                <PressableScale
+                  onPress={() => router.push('/(app)/settings/choose-portfolios')}
+                  accessibilityRole="button"
+                  hitSlop={8}
+                >
+                  <Text style={styles.calloutAction}>Choose portfolios</Text>
+                </PressableScale>
+              }
+            >
+              {`Your ${entitlement.tier_name} plan covers ${entitlement.slots} ${
+                entitlement.slots === 1 ? 'portfolio' : 'portfolios'
+              }. Nothing is sold; you just pick which to keep following.`}
+            </Callout>
+          </Reveal>
         )}
-        ListEmptyComponent={
-          !isLoading ? (
-            <View style={styles.emptyState}>
-              <Ionicons name="briefcase-outline" size={48} color={colors.textMuted} />
-              <Text style={styles.emptyTitle}>No portfolios yet</Text>
-              <Text style={styles.emptyText}>Follow a portfolio to get started with automated investing.</Text>
+
+        {(activeRebalances.length > 0 || snoozedRebalances.length > 0) && (
+          <Reveal delay={120}>
+            <SectionLabel>Needs your approval</SectionLabel>
+            <View style={styles.approvals}>
+              {activeRebalances.map((r) => (
+                <ApprovalRow
+                  key={r.id}
+                  label={nameOf(r.portfolio_id)}
+                  rebalance={r}
+                  onReview={() => setActiveRebalance(r)}
+                />
+              ))}
+              {snoozedRebalances.map((r) => (
+                <ApprovalRow
+                  key={r.id}
+                  snoozed
+                  label={nameOf(r.portfolio_id)}
+                  rebalance={r}
+                  onReview={() => setActiveRebalance(r)}
+                  onIgnore={() => ignoreMutation.mutate(r.id)}
+                />
+              ))}
             </View>
-          ) : null
-        }
-        ListFooterComponent={
-          <View style={styles.footerWrap}>
-            <ExploreBar />
-          </View>
-        }
-        contentContainerStyle={styles.list}
-      />
+          </Reveal>
+        )}
+
+        <SectionLabel>Your portfolios</SectionLabel>
+        {isLoading ? (
+          <>
+            <SkeletonCard />
+            <SkeletonCard />
+          </>
+        ) : portfolios.length === 0 ? (
+          <EmptyState
+            icon="briefcase-outline"
+            title="No portfolios yet"
+            message="Follow a portfolio and approve each trade before it's placed in your brokerage account."
+            action={
+              <PrimaryButton
+                title="Explore portfolios"
+                variant="secondary"
+                onPress={() => router.push('/(app)/(tabs)/marketplace')}
+              />
+            }
+          />
+        ) : (
+          <>
+            {portfolios.map((p, i) => (
+              <Reveal key={p.id} delay={160 + i * 50}>
+                <PortfolioRow portfolio={p} onPress={() => router.push(`/portfolio/${p.id}`)} />
+              </Reveal>
+            ))}
+            <PressableScale
+              onPress={() => router.push('/(app)/(tabs)/marketplace')}
+              style={styles.explore}
+              accessibilityRole="button"
+              accessibilityLabel="Explore more portfolios"
+            >
+              <Ionicons name="compass-outline" size={18} color={colors.textMuted} />
+              <Text style={styles.exploreText}>Explore more portfolios</Text>
+            </PressableScale>
+          </>
+        )}
+      </Screen>
 
       <RebalanceConfirmSheet
         rebalance={activeRebalance}
         portfolioName={activePortfolio?.name}
         onComplete={handleRebalanceDone}
-        onIgnore={async (id) => { await ignoreMutation.mutateAsync(id); }}
+        onIgnore={async (id) => {
+          await ignoreMutation.mutateAsync(id);
+        }}
         onSnooze={(id) => {
           setSnoozedIds((prev) => [...prev, id]);
           setActiveRebalance(null);
@@ -261,142 +339,75 @@ export default function DashboardScreen() {
         onDismiss={() => setActiveRebalance(null)}
       />
 
-      {toast && (
-        <Toast
-          message={toast.message}
-          variant={toast.variant}
-          visible
-          onHide={() => setToast(null)}
-        />
-      )}
-    </SafeAreaView>
+      {toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
+    </>
   );
 }
 
+const AVATAR = 42;
+
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  list: { padding: spacing.md, paddingBottom: spacing.xl },
-  header: { marginBottom: spacing.md },
-  greeting: {
-    fontSize: 26,
-    fontWeight: '700',
-    color: colors.textPrimary,
-    marginBottom: spacing.md,
-  },
-  rebalanceBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: '#FFF8E7',
-    borderRadius: radius.md,
-    padding: spacing.sm + 2,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.warning,
-  },
-  rebalanceText: { ...typography.caption, color: colors.textPrimary, paddingVertical: 2 },
-  reviewLink: { color: colors.accent, fontWeight: '600' },
-  pendingActionsSection: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    padding: spacing.sm + 2,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  pendingActionsTitle: {
-    ...typography.caption,
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-    marginBottom: spacing.xs,
-  },
-  pendingActionRow: {
+  flex: { flex: 1 },
+  greetingWrap: { marginTop: spacing.md, marginBottom: spacing.lg },
+  date: { ...typography.overline, color: colors.textMuted, marginBottom: 6 },
+  greeting: { ...typography.title, color: colors.textPrimary },
+  hero: { paddingVertical: spacing.lg },
+  heroLabel: { ...typography.caption, color: colors.textMuted, fontWeight: '500' },
+  heroRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm, marginTop: 4 },
+  heroNumber: { ...typography.display, fontSize: 44, color: colors.textPrimary },
+  heroUnit: { ...typography.headline, color: colors.textSecondary, fontWeight: '500' },
+  heroMeta: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: spacing.xs,
-  },
-  pendingActionLabel: {
-    ...typography.body,
-    color: colors.textPrimary,
-    flex: 1,
-    marginRight: spacing.sm,
-  },
-  pendingActionBtns: {
-    flexDirection: 'row',
-    gap: spacing.md,
-  },
-  pendingActionReview: {
-    ...typography.caption,
-    color: colors.accent,
-    fontWeight: '600',
-  },
-  pendingActionIgnore: {
-    ...typography.caption,
-    color: colors.danger,
-    fontWeight: '500',
-  },
-  sectionLabel: {
-    ...typography.headline,
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    fontSize: 12,
-    marginBottom: spacing.xs,
-  },
-  emptyState: {
-    alignItems: 'center',
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.xl,
+    flexWrap: 'wrap',
     gap: spacing.sm,
+    marginTop: spacing.md,
   },
-  emptyTitle: { ...typography.headline, color: colors.textPrimary },
-  emptyText: { ...typography.body, color: colors.textMuted, textAlign: 'center' },
-  footerWrap: { marginTop: spacing.lg },
-});
-
-const cardStyles = StyleSheet.create({
-  card: {
+  heroSub: { ...typography.caption, color: colors.textMuted },
+  callout: { marginTop: spacing.md },
+  calloutAction: { ...typography.caption, color: colors.warning, fontWeight: '700', marginTop: 4 },
+  approvals: { gap: spacing.sm },
+  approval: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
+    gap: spacing.sm + 4,
+    backgroundColor: colors.accentSoft,
+    borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.border,
-    ...shadow.card,
+    borderColor: 'rgba(76, 147, 247, 0.28)',
+    paddingVertical: 14,
+    paddingHorizontal: spacing.md,
   },
-  icon: { width: 44, height: 44, borderRadius: 22 },
-  iconFallback: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.accent + '22',
+  approvalQuiet: { backgroundColor: colors.surface, borderColor: colors.border },
+  approvalIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(76, 147, 247, 0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconText: { fontSize: 18, fontWeight: '700', color: colors.accent },
-  info: { flex: 1, marginLeft: spacing.sm },
-  name: { ...typography.body, fontWeight: '600', color: colors.textPrimary },
-  sub: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
-  return: { fontSize: 15, fontWeight: '700' },
-});
-
-const exploreStyles = StyleSheet.create({
-  bar: {
+  approvalIconQuiet: { backgroundColor: colors.surfaceRaised },
+  approvalTitle: { ...typography.callout, fontWeight: '600', color: colors.textPrimary },
+  approvalSub: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+  review: { ...typography.caption, fontWeight: '700', color: colors.accent },
+  ignore: { ...typography.caption, fontWeight: '600', color: colors.textMuted, marginRight: spacing.sm },
+  portfolioCard: { marginBottom: spacing.sm },
+  portfolioRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 4 },
+  avatar: { width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, backgroundColor: colors.surfaceRaised },
+  avatarFallback: { alignItems: 'center', justifyContent: 'center' },
+  avatarText: { fontSize: 17, fontWeight: '700', color: colors.textSecondary },
+  portfolioName: { ...typography.callout, fontWeight: '600', color: colors.textPrimary },
+  portfolioSub: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+  portfolioReturn: { ...typography.callout, fontWeight: '700' },
+  explore: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.sm + 4,
-    paddingHorizontal: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
+    justifyContent: 'center',
     gap: spacing.sm,
-    ...shadow.card,
+    paddingVertical: spacing.md,
+    marginTop: spacing.xs,
   },
-  text: { ...typography.body, color: colors.textMuted },
+  exploreText: { ...typography.callout, color: colors.textMuted, fontWeight: '500' },
 });
-
-

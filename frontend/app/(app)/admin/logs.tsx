@@ -1,57 +1,52 @@
 import React from 'react';
-import { router } from 'expo-router';
-import {
-  FlatList,
-  RefreshControl,
-  SafeAreaView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { adminFetchLogs as listLogs } from '@/services/admin';
 import { ErrorLog } from '@/models/Admin';
-import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
+import { Screen } from '@/components/ui/Screen';
+import { Badge } from '@/components/ui/Card';
+import { EmptyState, SkeletonCard } from '@/components/ui/Skeleton';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 
 const PAGE_SIZE = 20;
 
+function levelTone(level: string): 'danger' | 'warning' | 'accent' | 'neutral' {
+  const l = level.toLowerCase();
+  if (l === 'error' || l === 'critical' || l === 'fatal') return 'danger';
+  if (l === 'warning' || l === 'warn') return 'warning';
+  if (l === 'info') return 'accent';
+  return 'neutral';
+}
+
 export default function AdminLogsScreen() {
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, refetch } =
+  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, isRefetching, refetch } =
     useInfiniteQuery({
       queryKey: ['admin-logs'],
       queryFn: ({ pageParam = 1 }) => listLogs(pageParam as number, PAGE_SIZE),
       initialPageParam: 1,
-      getNextPageParam: (last, all) =>
-        last.logs.length === PAGE_SIZE ? all.length + 1 : undefined,
+      getNextPageParam: (last, all) => (last.logs.length === PAGE_SIZE ? all.length + 1 : undefined),
     });
 
   const logs = data?.pages.flatMap((p) => p.logs) ?? [];
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.backBar}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Text style={styles.backText}>‹ Back</Text>
-        </TouchableOpacity>
-      </View>
-      {isLoading && <LoadingOverlay />}
-
+    <Screen title="Error Logs" subtitle="Server errors with their request details." scroll={false}>
       <FlatList
         data={logs}
         keyExtractor={(l) => String(l.id)}
         refreshControl={
-          <RefreshControl refreshing={false} onRefresh={() => refetch()} tintColor={colors.accent} />
+          <RefreshControl refreshing={isRefetching && !isFetchingNextPage} onRefresh={() => refetch()} tintColor={colors.textMuted} />
         }
         onEndReached={() => hasNextPage && !isFetchingNextPage && fetchNextPage()}
         onEndReachedThreshold={0.4}
-        ListHeaderComponent={<Text style={styles.title}>Error Logs</Text>}
+        showsVerticalScrollIndicator={false}
         renderItem={({ item }: { item: ErrorLog }) => (
           <View style={styles.row}>
             <View style={styles.rowHeader}>
-              <Text style={styles.level}>{item.level.toUpperCase()}</Text>
-              <Text style={styles.date}>{item.timestamp}</Text>
+              <Badge label={item.level.toUpperCase()} tone={levelTone(item.level)} />
+              <Text style={styles.date} numberOfLines={1}>
+                {item.timestamp}
+              </Text>
             </View>
             <Text style={styles.message}>{item.message}</Text>
             {item.detail ? (
@@ -62,32 +57,36 @@ export default function AdminLogsScreen() {
           </View>
         )}
         ListEmptyComponent={
-          !isLoading ? <Text style={styles.empty}>No error logs.</Text> : null
+          isLoading ? (
+            <View>
+              {[0, 1, 2, 3].map((i) => (
+                <SkeletonCard key={i} />
+              ))}
+            </View>
+          ) : (
+            <EmptyState icon="checkmark-circle-outline" title="No error logs" message="Nothing has gone wrong lately." />
+          )
         }
+        ListFooterComponent={isFetchingNextPage ? <ActivityIndicator color={colors.textMuted} style={styles.more} /> : null}
         contentContainerStyle={styles.list}
       />
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  list: { padding: spacing.md },
-  title: { ...typography.title, color: colors.textPrimary, marginBottom: spacing.md },
+  list: { paddingBottom: spacing.xl },
   row: {
-    backgroundColor: colors.card,
+    backgroundColor: colors.surface,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },
-  rowHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: spacing.xs },
-  level: { ...typography.caption, color: colors.danger, fontWeight: '700' },
-  date: { ...typography.caption, color: colors.textMuted },
-  message: { ...typography.body, color: colors.textPrimary },
-  detail: { ...typography.caption, color: colors.textMuted, marginTop: spacing.xs },
-  empty: { ...typography.body, color: colors.textMuted, textAlign: 'center', marginTop: spacing.xl },
-  backBar: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  backText: { ...typography.body, color: colors.accent },
+  rowHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  date: { ...typography.caption, color: colors.textMuted, flexShrink: 1 },
+  message: { ...typography.callout, color: colors.textPrimary },
+  detail: { ...typography.mono, fontSize: 12, color: colors.textSecondary, marginTop: spacing.xs, lineHeight: 17 },
+  more: { marginVertical: spacing.md },
 });

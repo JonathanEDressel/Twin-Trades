@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,7 +8,11 @@ import { fetchEntitlement, keepPortfolios } from '@/services/subscription';
 import { ApiError } from '@/services/api/errors';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
+import { Screen } from '@/components/ui/Screen';
+import { PressableScale } from '@/components/ui/PressableScale';
+import { Reveal } from '@/components/ui/Reveal';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { haptic } from '@/helpers/motion';
 
 /**
  * After a downgrade: the user picks which portfolios their plan keeps. The others stop
@@ -27,6 +31,7 @@ export default function ChoosePortfoliosScreen() {
   const full = slots != null && selected.length >= slots;
 
   function toggle(id: number) {
+    haptic.select();
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : full ? cur : [...cur, id]));
   }
 
@@ -60,83 +65,76 @@ export default function ChoosePortfoliosScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back">
-            <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
-          </TouchableOpacity>
-          <Text style={styles.title}>Choose portfolios</Text>
-          <View style={{ width: 24 }} />
-        </View>
-
-        <Text style={styles.lead}>
-          Your {entitlement?.tier_name ?? ''} plan covers{' '}
-          {slots == null ? 'all your portfolios' : `${slots} ${slots === 1 ? 'portfolio' : 'portfolios'}`}. Pick the
-          ones to keep following.
-        </Text>
-        <Text style={styles.counter}>
-          {selected.length} of {slots ?? portfolios.length} chosen
-        </Text>
-
-        {portfolios.map((p) => {
+    <>
+      <Screen
+        title="Choose portfolios"
+        subtitle={`Your ${entitlement?.tier_name ?? ''} plan covers ${
+          slots == null ? 'all your portfolios' : `${slots} ${slots === 1 ? 'portfolio' : 'portfolios'}`
+        }. Pick the ones to keep following.`}
+        footer={
+          <View style={{ gap: spacing.xs }}>
+            <PrimaryButton
+              title={`Keep ${selected.length} of ${slots ?? portfolios.length}`}
+              onPress={confirm}
+              disabled={saving || selected.length === 0}
+              loading={saving}
+            />
+            <PrimaryButton
+              title="Upgrade instead"
+              variant="ghost"
+              onPress={() => router.push('/(app)/settings/subscription')}
+            />
+          </View>
+        }
+      >
+        {portfolios.map((p, i) => {
           const on = selected.includes(p.id);
+          const dim = !on && full;
           return (
-            <TouchableOpacity
-              key={p.id}
-              style={[styles.row, on && styles.rowOn, !on && full && styles.rowDim]}
-              onPress={() => toggle(p.id)}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: on, disabled: !on && full }}
-            >
-              <Ionicons
-                name={on ? 'checkmark-circle' : 'ellipse-outline'}
-                size={22}
-                color={on ? colors.accent : colors.textMuted}
-              />
-              <Text style={styles.rowText}>{p.name}</Text>
-            </TouchableOpacity>
+            <Reveal key={p.id} delay={40 + i * 40}>
+              <PressableScale
+                onPress={() => toggle(p.id)}
+                scaleTo={0.985}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: on, disabled: dim }}
+                accessibilityLabel={p.name}
+                style={[styles.row, on && styles.rowOn, dim && styles.rowDim]}
+              >
+                <Ionicons
+                  name={on ? 'checkmark-circle' : 'ellipse-outline'}
+                  size={24}
+                  color={on ? colors.accent : colors.textFaint}
+                />
+                <Text style={styles.rowText} numberOfLines={1}>
+                  {p.name}
+                </Text>
+              </PressableScale>
+            </Reveal>
           );
         })}
-
-        <PrimaryButton
-          title="Save"
-          onPress={confirm}
-          disabled={saving || selected.length === 0}
-          loading={saving}
-          style={{ marginTop: spacing.lg }}
-        />
-        <PrimaryButton
-          title="Upgrade instead"
-          variant="ghost"
-          onPress={() => router.push('/(app)/settings/subscription')}
-          style={{ marginTop: spacing.sm }}
-        />
-      </ScrollView>
+        <Text style={styles.note}>
+          The rest stop being followed. Nothing is sold; their shares stay in your brokerage account.
+        </Text>
+      </Screen>
       {toast && <Toast message={toast} variant="error" visible onHide={() => setToast(null)} />}
-    </SafeAreaView>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  scroll: { padding: spacing.md, paddingBottom: spacing.xl },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.lg },
-  title: { ...typography.headline, color: colors.textPrimary },
-  lead: { ...typography.body, color: colors.textPrimary, lineHeight: 22 },
-  counter: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm, marginBottom: spacing.md },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
+    gap: spacing.sm + 4,
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
+    borderRadius: radius.lg,
+    borderWidth: 1.5,
     borderColor: colors.border,
     padding: spacing.md,
-    marginBottom: spacing.sm,
+    marginBottom: spacing.sm + 2,
   },
-  rowOn: { borderColor: colors.accent },
-  rowDim: { opacity: 0.5 },
+  rowOn: { borderColor: colors.accent, backgroundColor: '#111A28' },
+  rowDim: { opacity: 0.45 },
   rowText: { ...typography.body, color: colors.textPrimary, flex: 1 },
+  note: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm, lineHeight: 18 },
 });

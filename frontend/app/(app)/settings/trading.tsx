@@ -1,19 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { router } from 'expo-router';
+import { Alert, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchTradingSettings, updateTradingSettings } from '@/services/trade';
@@ -21,7 +7,12 @@ import { ApiError } from '@/services/api/errors';
 import { TradingSettings, TradingSettingsUpdate } from '@/models/TradeBatch';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
-import { colors, radius, shadow, spacing, typography } from '@/helpers/designTokens';
+import { Screen, SectionLabel } from '@/components/ui/Screen';
+import { ListGroup } from '@/components/ui/ListRow';
+import { Badge } from '@/components/ui/Card';
+import { EmptyState, Skeleton } from '@/components/ui/Skeleton';
+import { Reveal } from '@/components/ui/Reveal';
+import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { formatCurrency } from '@/helpers/formatters';
 
 /** Whole dollars or cents only: "2500", "2500.5", "2500.50". */
@@ -64,21 +55,24 @@ export default function TradingSettingsScreen() {
 
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.safe}>
-        <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.xl }} />
-      </SafeAreaView>
+      <Screen title="Trading">
+        <View style={{ gap: spacing.md }}>
+          <Skeleton height={84} rounded={radius.lg} />
+          <Skeleton height={150} rounded={radius.lg} />
+        </View>
+      </Screen>
     );
   }
 
   if (isError || !settings) {
     return (
-      <SafeAreaView style={styles.safe}>
-        <Header />
-        <View style={styles.center}>
-          <Text style={styles.muted}>Couldn't load your trading settings.</Text>
-          <PrimaryButton title="Try again" onPress={() => refetch()} style={{ marginTop: spacing.md }} />
-        </View>
-      </SafeAreaView>
+      <Screen title="Trading">
+        <EmptyState
+          icon="cloud-offline-outline"
+          title="Couldn't load your trading settings"
+          action={<PrimaryButton title="Try again" variant="secondary" onPress={() => refetch()} />}
+        />
+      </Screen>
     );
   }
 
@@ -119,80 +113,80 @@ export default function TradingSettingsScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-          <Header />
-
-          <View style={styles.card}>
-            <View style={styles.switchRow}>
+    <>
+      <Screen
+        title="Trading"
+        subtitle="Nothing is ever traded without your approval of each batch."
+        keyboard
+        footer={
+          limitsChanged ? (
+            <PrimaryButton
+              title="Save limits"
+              onPress={saveLimits}
+              disabled={!!limitError}
+              loading={mutation.isPending}
+            />
+          ) : undefined
+        }
+      >
+        <Reveal delay={40}>
+          <ListGroup>
+            <View style={styles.row}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.label}>Live trading</Text>
+                <View style={styles.labelRow}>
+                  <Text style={styles.label}>Live trading</Text>
+                  <Badge
+                    label={settings.live_trading_enabled ? 'On' : 'Off'}
+                    tone={settings.live_trading_enabled ? 'success' : 'neutral'}
+                  />
+                </View>
                 <Text style={styles.help}>
                   {settings.live_trading_enabled
-                    ? 'On. Approved orders go to your real brokerage accounts.'
-                    : 'Off. Real-money orders are blocked, even after you approve them.'}
+                    ? 'Approved orders go to your real brokerage accounts.'
+                    : 'Real-money orders are blocked, even after you approve them.'}
                 </Text>
               </View>
               <Switch
                 value={settings.live_trading_enabled}
                 onValueChange={toggleLive}
                 disabled={mutation.isPending}
-                trackColor={{ true: colors.success, false: colors.border }}
+                trackColor={{ true: colors.success, false: colors.surfacePressed }}
+                ios_backgroundColor={colors.surfacePressed}
                 accessibilityLabel="Live trading"
               />
             </View>
-          </View>
+          </ListGroup>
+        </Reveal>
 
-          <Text style={styles.section}>Limits</Text>
-          <View style={styles.card}>
+        <Reveal delay={90}>
+          <SectionLabel>Limits</SectionLabel>
+          <ListGroup>
             <LimitInput
               label="Per order"
-              help="No single order can be larger than this."
+              help={`No single order above this. Up to ${formatCurrency(maxPerOrder)}.`}
               value={perOrder}
               onChange={setPerOrder}
             />
-            <View style={styles.divider} />
             <LimitInput
               label="Per day"
-              help="Total of all orders sent in one day (UTC)."
+              help={`Total of all orders in one day (UTC). Up to ${formatCurrency(maxDaily)}.`}
               value={daily}
               onChange={setDaily}
             />
-          </View>
+          </ListGroup>
           {limitsChanged && limitError && <Text style={styles.error}>{limitError}</Text>}
+        </Reveal>
 
-          <PrimaryButton
-            title="Save limits"
-            onPress={saveLimits}
-            disabled={!limitsChanged || !!limitError}
-            loading={mutation.isPending}
-            style={{ marginTop: spacing.lg }}
-          />
-
+        <Reveal delay={140}>
           <View style={styles.note}>
             <Ionicons name="lock-closed-outline" size={14} color={colors.textMuted} />
-            <Text style={styles.noteText}>
-              Changing these asks for your password. Twin Trades never trades without your approval of each batch.
-            </Text>
+            <Text style={styles.noteText}>Changing these asks for your password.</Text>
           </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </Reveal>
+      </Screen>
 
       {toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
-    </SafeAreaView>
-  );
-}
-
-function Header() {
-  return (
-    <View style={styles.header}>
-      <TouchableOpacity onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back">
-        <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
-      </TouchableOpacity>
-      <Text style={styles.title}>Trading</Text>
-      <View style={{ width: 24 }} />
-    </View>
+    </>
   );
 }
 
@@ -207,19 +201,24 @@ function LimitInput({
   value: string;
   onChange: (v: string) => void;
 }) {
+  const [focused, setFocused] = useState(false);
   return (
-    <View style={styles.limitRow}>
+    <View style={styles.row}>
       <View style={{ flex: 1 }}>
         <Text style={styles.label}>{label}</Text>
         <Text style={styles.help}>{help}</Text>
       </View>
-      <View style={styles.inputWrap}>
+      <View style={[styles.inputWrap, focused && { borderColor: colors.accent }]}>
         <Text style={styles.dollar}>$</Text>
         <TextInput
           style={styles.input}
           value={value}
           onChangeText={(t) => onChange(t.replace(/[^0-9.]/g, ''))}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           keyboardType="decimal-pad"
+          keyboardAppearance="dark"
+          selectionColor={colors.accent}
           accessibilityLabel={`${label} limit in dollars`}
           maxLength={12}
         />
@@ -229,44 +228,30 @@ function LimitInput({
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  container: { padding: spacing.md, paddingBottom: spacing.xl },
-  center: { alignItems: 'center', padding: spacing.lg },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.lg,
-  },
-  title: { ...typography.headline, color: colors.textPrimary },
-  section: {
-    ...typography.caption,
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-    marginTop: spacing.lg,
-    marginBottom: spacing.sm,
-    marginLeft: spacing.xs,
-  },
-  card: { backgroundColor: colors.card, borderRadius: radius.md, padding: spacing.md, ...shadow.card },
-  switchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  limitRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginVertical: spacing.md },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, minHeight: 64 },
+  labelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   label: { ...typography.body, fontWeight: '600', color: colors.textPrimary },
-  help: { ...typography.caption, color: colors.textMuted, marginTop: 2, lineHeight: 18 },
+  help: { ...typography.caption, color: colors.textMuted, marginTop: 3, lineHeight: 18 },
   inputWrap: {
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: colors.surfaceRaised,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.sm,
-    minWidth: 120,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.sm + 4,
+    minWidth: 124,
   },
   dollar: { ...typography.body, color: colors.textMuted },
-  input: { ...typography.body, color: colors.textPrimary, paddingVertical: spacing.sm, flex: 1, textAlign: 'right' },
+  input: {
+    ...typography.body,
+    ...typography.number,
+    color: colors.textPrimary,
+    paddingVertical: 10,
+    flex: 1,
+    textAlign: 'right',
+  },
   error: { ...typography.caption, color: colors.danger, marginTop: spacing.sm, marginLeft: spacing.xs },
-  muted: { ...typography.body, color: colors.textMuted },
-  note: { flexDirection: 'row', gap: spacing.xs, marginTop: spacing.lg, paddingHorizontal: spacing.xs },
+  note: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.lg, paddingHorizontal: spacing.xs },
   noteText: { ...typography.caption, color: colors.textMuted, flex: 1, lineHeight: 18 },
 });

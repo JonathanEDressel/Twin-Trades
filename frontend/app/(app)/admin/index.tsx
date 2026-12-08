@@ -1,99 +1,89 @@
 import React from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { Ionicons } from '@expo/vector-icons';
 import { adminFetchRevenue as fetchRevenue } from '@/services/admin';
 import { formatCurrency } from '@/helpers/formatters';
-import { colors, spacing, typography, radius } from '@/helpers/designTokens';
+import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { Screen, SectionLabel } from '@/components/ui/Screen';
+import { ListGroup, ListRow } from '@/components/ui/ListRow';
+import { Reveal } from '@/components/ui/Reveal';
+import { Skeleton } from '@/components/ui/Skeleton';
 
-function NavCard({
-  title,
-  icon,
-  onPress,
-}: {
-  title: string;
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  onPress: () => void;
-}) {
+function StatTile({ label, value }: { label: string; value?: string }) {
   return (
-    <TouchableOpacity style={styles.navCard} onPress={onPress} activeOpacity={0.7}>
-      <Ionicons name={icon} size={32} color={colors.accent} />
-      <Text style={styles.navCardTitle}>{title}</Text>
-    </TouchableOpacity>
+    <View style={styles.tile}>
+      <Text style={styles.tileLabel}>{label}</Text>
+      {value === undefined ? (
+        <Skeleton width="70%" height={20} style={{ marginTop: 6 }} />
+      ) : (
+        <Text style={styles.tileValue} numberOfLines={1} adjustsFontSizeToFit>
+          {value}
+        </Text>
+      )}
+    </View>
   );
 }
 
 export default function AdminDashboard() {
-  const { data: revenue } = useQuery({
+  const { data: revenue, isError } = useQuery({
     queryKey: ['admin-revenue'],
     queryFn: fetchRevenue,
   });
 
+  const show = !isError;
+
   return (
-    <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <Text style={styles.title}>Admin</Text>
+    <Screen title="Admin" subtitle="Revenue, people and portfolios.">
+      {show && (
+        <Reveal style={styles.tiles}>
+          <StatTile label="MRR" value={revenue ? formatCurrency(parseFloat(revenue.monthly_revenue)) : undefined} />
+          <StatTile label="Total" value={revenue ? formatCurrency(parseFloat(revenue.total_revenue)) : undefined} />
+          <StatTile label="Subs" value={revenue ? String(revenue.active_subscriptions) : undefined} />
+        </Reveal>
+      )}
 
-        {revenue && (
-          <View style={styles.statsRow}>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>MRR</Text>
-              <Text style={styles.statValue}>{formatCurrency(parseFloat(revenue.monthly_revenue))}</Text>
-            </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Total</Text>
-              <Text style={styles.statValue}>{formatCurrency(parseFloat(revenue.total_revenue))}</Text>
-            </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Subs</Text>
-              <Text style={styles.statValue}>{String(revenue.active_subscriptions)}</Text>
-            </View>
-          </View>
-        )}
+      <SectionLabel>Manage</SectionLabel>
+      <Reveal delay={60}>
+        <ListGroup>
+          <ListRow title="Users" icon="people-outline" onPress={() => router.push('/(app)/admin/users')} />
+          <ListRow title="Portfolios" icon="briefcase-outline" onPress={() => router.push('/(app)/admin/portfolios')} />
+          <ListRow
+            title="Trackers"
+            subtitle="Congress and 13F drafts"
+            icon="business-outline"
+            onPress={() => router.push('/(app)/admin/congress' as any)}
+          />
+        </ListGroup>
+      </Reveal>
 
-        <View style={styles.navGrid}>
-          <NavCard title="Users" icon="people" onPress={() => router.push('/(app)/admin/users')} />
-          <NavCard title="Portfolios" icon="briefcase" onPress={() => router.push('/(app)/admin/portfolios')} />
-          <NavCard title="Trackers" icon="business" onPress={() => router.push('/(app)/admin/congress' as any)} />
-          <NavCard title="Change Logs" icon="time" onPress={() => router.push('/(app)/admin/changelog')} />
-          <NavCard title="Error Logs" icon="warning" onPress={() => router.push('/(app)/admin/logs')} />
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+      <SectionLabel>Logs</SectionLabel>
+      <Reveal delay={120}>
+        <ListGroup>
+          <ListRow title="Change Logs" icon="time-outline" onPress={() => router.push('/(app)/admin/changelog')} />
+          <ListRow
+            title="Error Logs"
+            icon="warning-outline"
+            iconColor={colors.warning}
+            onPress={() => router.push('/(app)/admin/logs')}
+          />
+        </ListGroup>
+      </Reveal>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  scroll: { padding: spacing.md },
-  title: { ...typography.title, color: colors.textPrimary, marginBottom: spacing.md },
-  statsRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md },
-  statCard: {
+  tiles: { flexDirection: 'row', gap: spacing.sm },
+  tile: {
     flex: 1,
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing.md,
-    alignItems: 'center',
+    paddingVertical: spacing.sm + 6,
+    paddingHorizontal: spacing.sm + 4,
   },
-  statLabel: { ...typography.caption, color: colors.textMuted },
-  statValue: { ...typography.headline, color: colors.accent, marginTop: spacing.xs },
-  navGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  navCard: {
-    width: '47.5%',
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: spacing.lg,
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  navCardTitle: { ...typography.caption, color: colors.textPrimary, fontWeight: '600' },
+  tileLabel: { ...typography.overline, color: colors.textMuted },
+  tileValue: { ...typography.headline, ...typography.number, color: colors.textPrimary, marginTop: 6 },
 });

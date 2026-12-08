@@ -1,24 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import {
-  FlatList,
-  Image,
-  RefreshControl,
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { FlatList, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import { fetchMarketplace, fetchMyPortfolios } from '@/services/portfolio';
 import { Portfolio } from '@/models/Portfolio';
-import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
+import { Screen, SectionLabel } from '@/components/ui/Screen';
+import { Badge } from '@/components/ui/Card';
+import { PressableScale } from '@/components/ui/PressableScale';
+import { Reveal } from '@/components/ui/Reveal';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
+import { EmptyState, SkeletonCard } from '@/components/ui/Skeleton';
 import { MemberAvatar } from '@/components/congress/MemberAvatar';
+import { PortfolioAvatar } from '@/components/portfolio/PortfolioCard';
 import { formatQuarter, formatDate } from '@/helpers/formatters';
-import { colors, spacing, typography, radius, shadow } from '@/helpers/designTokens';
+import { colors, layout, radius, spacing, typography } from '@/helpers/designTokens';
+import { haptic } from '@/helpers/motion';
 
 type Period = '1W' | '1M' | '3M' | '6M' | '1Y';
 type SortOrder = 'desc' | 'asc';
@@ -30,6 +27,10 @@ const PERIOD_KEYS: Record<Period, keyof Portfolio> = {
   '6M': 'return_6m',
   '1Y': 'return_1y',
 };
+const PERIODS: { value: Period; label: string }[] = (['1W', '1M', '3M', '6M', '1Y'] as Period[]).map((p) => ({
+  value: p,
+  label: p,
+}));
 
 function getReturnForPeriod(p: Portfolio, period: Period): number {
   const key = PERIOD_KEYS[period];
@@ -43,39 +44,33 @@ function formatReturn(val: number): { label: string; color: string } {
   return { label: `${sign}${val.toFixed(2)}%`, color: val >= 0 ? colors.success : colors.danger };
 }
 
-function PortfolioIcon({ portfolio }: { portfolio: Portfolio }) {
-  const initials = portfolio.name.charAt(0).toUpperCase();
-  if (portfolio.icon_url) {
-    return <Image source={{ uri: portfolio.icon_url }} style={rowStyles.icon} />;
-  }
-  return (
-    <View style={rowStyles.iconFallback}>
-      <Text style={rowStyles.iconText}>{initials}</Text>
-    </View>
-  );
-}
+const open = (id: number) => router.push(`/portfolio/${id}`);
 
-function TrendingCard({ portfolio, period, onPress }: { portfolio: Portfolio; period: Period; onPress: () => void }) {
+function TrendingCard({ portfolio, period, rank }: { portfolio: Portfolio; period: Period; rank: number }) {
   const ret = formatReturn(getReturnForPeriod(portfolio, period));
-  const initials = portfolio.name.charAt(0).toUpperCase();
   return (
-    <TouchableOpacity style={trendStyles.card} onPress={onPress} activeOpacity={0.85}>
-      {portfolio.icon_url ? (
-        <Image source={{ uri: portfolio.icon_url }} style={trendStyles.icon} />
-      ) : (
-        <View style={trendStyles.iconFallback}>
-          <Text style={trendStyles.iconText}>{initials}</Text>
-        </View>
-      )}
-      <Text style={trendStyles.name} numberOfLines={2}>{portfolio.name}</Text>
-      <Text style={[trendStyles.return, { color: ret.color }]}>{ret.label}</Text>
-    </TouchableOpacity>
+    <PressableScale
+      style={styles.tile}
+      onPress={() => open(portfolio.id)}
+      accessibilityRole="button"
+      accessibilityLabel={`${portfolio.name}, ${period} return ${ret.label}`}
+    >
+      <View style={styles.tileTop}>
+        <PortfolioAvatar portfolio={portfolio} size={40} />
+        <Text style={styles.rank}>#{rank}</Text>
+      </View>
+      <Text style={styles.tileName} numberOfLines={2}>
+        {portfolio.name}
+      </Text>
+      <Text style={[styles.tileReturn, { color: ret.color }]}>{ret.label}</Text>
+      <Text style={styles.tileCaption}>{period} · hypothetical</Text>
+    </PressableScale>
   );
 }
 
 const CHAMBER: Record<string, string> = { house: 'House', senate: 'Senate' };
 
-function TrackerCard({ portfolio, onPress }: { portfolio: Portfolio; onPress: () => void }) {
+function TrackerCard({ portfolio }: { portfolio: Portfolio }) {
   const t = portfolio.tracker;
   const meta =
     t?.kind === 'member'
@@ -86,31 +81,70 @@ function TrackerCard({ portfolio, onPress }: { portfolio: Portfolio; onPress: ()
           : '13F'
         : 'Group';
   return (
-    <TouchableOpacity
-      style={polStyles.card}
-      onPress={onPress}
-      activeOpacity={0.85}
+    <PressableScale
+      style={[styles.tile, styles.trackerTile]}
+      onPress={() => open(portfolio.id)}
       accessibilityRole="button"
       accessibilityLabel={`${portfolio.name}, ${meta}`}
     >
-      <MemberAvatar name={t?.label ?? portfolio.name} party={t?.party} photoUrl={t?.photo_url} size={52} />
-      <Text style={polStyles.name} numberOfLines={2}>{portfolio.name}</Text>
-      <Text style={polStyles.meta} numberOfLines={1}>{meta}</Text>
+      {portfolio.source === 'congress' ? (
+        <MemberAvatar name={t?.label ?? portfolio.name} party={t?.party} photoUrl={t?.photo_url} size={50} />
+      ) : (
+        <PortfolioAvatar portfolio={portfolio} size={56} />
+      )}
+      <Text style={[styles.tileName, styles.center]} numberOfLines={2}>
+        {portfolio.name}
+      </Text>
+      <Text style={styles.meta} numberOfLines={1}>
+        {meta}
+      </Text>
       {t?.last_disclosed ? (
-        <Text style={polStyles.filed} numberOfLines={1}>Filed {formatDate(t.last_disclosed)}</Text>
+        <Text style={styles.filed} numberOfLines={1}>
+          Filed {formatDate(t.last_disclosed)}
+        </Text>
       ) : null}
-    </TouchableOpacity>
+    </PressableScale>
   );
 }
 
-function ExploreRow({ portfolio, period, onPress }: { portfolio: Portfolio; period: Period; onPress: () => void }) {
+function ExploreRow({ portfolio, period, following }: { portfolio: Portfolio; period: Period; following: boolean }) {
   const ret = formatReturn(getReturnForPeriod(portfolio, period));
   return (
-    <TouchableOpacity style={rowStyles.row} onPress={onPress} activeOpacity={0.85}>
-      <PortfolioIcon portfolio={portfolio} />
-      <Text style={rowStyles.name} numberOfLines={1}>{portfolio.name}</Text>
-      <Text style={[rowStyles.return, { color: ret.color }]}>{ret.label}</Text>
-    </TouchableOpacity>
+    <PressableScale
+      style={styles.row}
+      scaleTo={0.985}
+      onPress={() => open(portfolio.id)}
+      accessibilityRole="button"
+      accessibilityLabel={`${portfolio.name}, ${period} return ${ret.label}`}
+    >
+      <PortfolioAvatar portfolio={portfolio} size={42} />
+      <View style={styles.rowText}>
+        <Text style={styles.rowName} numberOfLines={1}>
+          {portfolio.name}
+        </Text>
+        <Text style={styles.rowSub} numberOfLines={1}>
+          {portfolio.source === 'congress' ? 'Politician' : portfolio.source === 'sec13f' ? 'Hedge fund' : 'Curated'}
+          {` · ${portfolio.holdings.length} holding${portfolio.holdings.length !== 1 ? 's' : ''}`}
+        </Text>
+      </View>
+      {following ? <Badge label="Following" tone="accent" /> : null}
+      <Text style={[styles.rowReturn, { color: ret.color }]}>{ret.label}</Text>
+    </PressableScale>
+  );
+}
+
+/** A horizontal strip of tiles under a label, bleeding to the screen edges. */
+function Strip({ label, note, children }: { label: string; note?: string; children: React.ReactNode }) {
+  return (
+    <View style={styles.strip}>
+      <View style={styles.padded}>
+        <SectionLabel>{label}</SectionLabel>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stripScroll}>
+        {children}
+      </ScrollView>
+      {note ? <Text style={[styles.note, styles.padded]}>{note}</Text> : null}
+    </View>
   );
 }
 
@@ -123,11 +157,7 @@ export default function ExploreScreen() {
     queryFn: fetchMyPortfolios,
   });
 
-  const {
-    data,
-    isLoading,
-    refetch,
-  } = useQuery({
+  const { data, isLoading, isRefetching, refetch } = useQuery({
     queryKey: ['marketplace-all'],
     queryFn: () => fetchMarketplace(1, 100),
   });
@@ -149,9 +179,7 @@ export default function ExploreScreen() {
   );
 
   const trending = useMemo(() => {
-    return [...allPortfolios]
-      .sort((a, b) => (b.user_count ?? 0) - (a.user_count ?? 0))
-      .slice(0, 5);
+    return [...allPortfolios].sort((a, b) => (b.user_count ?? 0) - (a.user_count ?? 0)).slice(0, 5);
   }, [allPortfolios]);
 
   const sorted = useMemo(() => {
@@ -164,244 +192,175 @@ export default function ExploreScreen() {
     });
   }, [allPortfolios, period, sortOrder]);
 
-  const periods: Period[] = ['1W', '1M', '3M', '6M', '1Y'];
+  const header = (
+    <View>
+      <Reveal offset={8} style={[styles.padded, styles.titleWrap]}>
+        <Text style={styles.title} accessibilityRole="header">
+          Explore
+        </Text>
+        <Text style={styles.subtitle}>Portfolios you can follow. You approve every trade.</Text>
+      </Reveal>
+
+      {isLoading ? (
+        <View style={styles.padded}>
+          {[0, 1, 2, 3].map((i) => (
+            <SkeletonCard key={i} />
+          ))}
+        </View>
+      ) : (
+        <>
+          {trending.length > 0 && (
+            <Reveal delay={60}>
+              <Strip label="Most followed">
+                {trending.map((p, i) => (
+                  <TrendingCard key={p.id} portfolio={p} period={period} rank={i + 1} />
+                ))}
+              </Strip>
+            </Reveal>
+          )}
+
+          {/* Politicians: trackers built from STOCK Act disclosures */}
+          {politicians.length > 0 && (
+            <Reveal delay={120}>
+              <Strip label="Politicians" note="Built from public disclosures, which can lag trades by up to 45 days.">
+                {politicians.map((p) => (
+                  <TrackerCard key={p.id} portfolio={p} />
+                ))}
+              </Strip>
+            </Reveal>
+          )}
+
+          {/* Hedge funds: trackers built from quarterly SEC 13F filings */}
+          {funds.length > 0 && (
+            <Reveal delay={180}>
+              <Strip
+                label="Hedge funds"
+                note="From quarterly 13F filings, published up to 45 days after each quarter ends."
+              >
+                {funds.map((p) => (
+                  <TrackerCard key={p.id} portfolio={p} />
+                ))}
+              </Strip>
+            </Reveal>
+          )}
+
+          {allPortfolios.length > 0 && (
+            <Reveal delay={220} style={styles.padded}>
+              <SectionLabel
+                right={
+                  <PressableScale
+                    style={styles.sortBtn}
+                    onPress={() => {
+                      haptic.select();
+                      setSortOrder((o) => (o === 'desc' ? 'asc' : 'desc'));
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={sortOrder === 'desc' ? 'Sorted by highest return' : 'Sorted by lowest return'}
+                  >
+                    <Ionicons name={sortOrder === 'desc' ? 'arrow-down' : 'arrow-up'} size={13} color={colors.textSecondary} />
+                    <Text style={styles.sortText}>{sortOrder === 'desc' ? 'Highest' : 'Lowest'}</Text>
+                  </PressableScale>
+                }
+              >
+                All portfolios
+              </SectionLabel>
+              <SegmentedControl options={PERIODS} value={period} onChange={setPeriod} />
+              <Text style={[styles.note, { marginBottom: spacing.md }]}>
+                Returns are hypothetical, simulated from public filings or each portfolio's recorded holdings. Past
+                performance does not guarantee future results.
+              </Text>
+            </Reveal>
+          )}
+        </>
+      )}
+    </View>
+  );
 
   return (
-    <SafeAreaView style={styles.safe}>
-      {isLoading && <LoadingOverlay />}
-
+    <Screen tab scroll={false} contentStyle={styles.screen}>
       <FlatList
-        data={sorted}
+        data={isLoading ? [] : sorted}
         keyExtractor={(p) => String(p.id)}
         refreshControl={
-          <RefreshControl refreshing={false} onRefresh={() => refetch()} tintColor={colors.accent} />
+          <RefreshControl refreshing={isRefetching} onRefresh={() => refetch()} tintColor={colors.textMuted} />
         }
-        ListHeaderComponent={
-          <View>
-            {/* Trending horizontal strip */}
-            {trending.length > 0 && (
-              <View style={styles.trendSection}>
-                <Text style={styles.trendLabel}>Trending Portfolios</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trendScroll}>
-                  {trending.map((p) => (
-                    <TrendingCard
-                      key={p.id}
-                      portfolio={p}
-                      period={period}
-                      onPress={() => router.push(`/portfolio/${p.id}`)}
-                    />
-                  ))}
-                </ScrollView>
-              </View>
-            )}
-
-            {/* Politicians: trackers built from STOCK Act disclosures */}
-            {politicians.length > 0 && (
-              <View style={styles.trendSection}>
-                <Text style={styles.trendLabel}>Politicians</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trendScroll}>
-                  {politicians.map((p) => (
-                    <TrackerCard key={p.id} portfolio={p} onPress={() => router.push(`/portfolio/${p.id}`)} />
-                  ))}
-                </ScrollView>
-                <Text style={styles.sourceNote}>Built from public disclosures, which can lag trades by up to 45 days.</Text>
-              </View>
-            )}
-
-            {/* Hedge funds: trackers built from quarterly SEC 13F filings */}
-            {funds.length > 0 && (
-              <View style={styles.trendSection}>
-                <Text style={styles.trendLabel}>Hedge funds</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trendScroll}>
-                  {funds.map((p) => (
-                    <TrackerCard key={p.id} portfolio={p} onPress={() => router.push(`/portfolio/${p.id}`)} />
-                  ))}
-                </ScrollView>
-                <Text style={styles.sourceNote}>From quarterly 13F filings, published up to 45 days after each quarter ends.</Text>
-              </View>
-            )}
-
-            {/* Filter row */}
-            <View style={styles.filterRow}>
-              {/* Sort toggle */}
-              <TouchableOpacity
-                style={styles.sortBtn}
-                onPress={() => setSortOrder((o) => (o === 'desc' ? 'asc' : 'desc'))}
-                activeOpacity={0.8}
-              >
-                <Ionicons
-                  name={sortOrder === 'desc' ? 'arrow-down' : 'arrow-up'}
-                  size={14}
-                  color={colors.accent}
-                />
-                <Text style={styles.sortText}>Return</Text>
-              </TouchableOpacity>
-
-              {/* Period pills */}
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pills}>
-                {periods.map((p) => (
-                  <TouchableOpacity
-                    key={p}
-                    style={[styles.pill, period === p && styles.pillActive]}
-                    onPress={() => setPeriod(p)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.pillText, period === p && styles.pillTextActive]}>{p}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
-            <Text style={styles.sourceNote}>
-              Returns are hypothetical, simulated from public filings or each portfolio's recorded holdings. Past
-              performance does not guarantee future results.
-            </Text>
-
-            <Text style={styles.allLabel}>All Portfolios</Text>
-          </View>
-        }
-        renderItem={({ item }: { item: Portfolio }) => (
-          <ExploreRow
-            portfolio={item}
-            period={period}
-            onPress={() => router.push(`/portfolio/${item.id}`)}
-          />
+        ListHeaderComponent={header}
+        renderItem={({ item, index }: { item: Portfolio; index: number }) => (
+          <Reveal delay={260 + index * 50} style={styles.padded}>
+            <ExploreRow portfolio={item} period={period} following={myPortfolioIds.has(item.id)} />
+          </Reveal>
         )}
         ListEmptyComponent={
           !isLoading ? (
-            <View style={styles.emptyWrap}>
-              <Text style={styles.emptyText}>No portfolios available.</Text>
-            </View>
+            <EmptyState
+              icon="compass-outline"
+              title="Nothing to explore yet"
+              message="New portfolios will show up here as soon as they're published."
+            />
           ) : null
         }
-        contentContainerStyle={styles.list}
+        contentContainerStyle={{ paddingBottom: layout.tabBarClearance }}
+        showsVerticalScrollIndicator={false}
       />
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+const TILE = 140;
+
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  list: { padding: spacing.md, paddingBottom: spacing.xl },
+  screen: { paddingHorizontal: 0, paddingTop: 0 },
+  padded: { paddingHorizontal: layout.screenPadding },
+  titleWrap: { marginTop: spacing.md, marginBottom: spacing.sm },
+  title: { ...typography.title, color: colors.textPrimary },
+  subtitle: { ...typography.callout, color: colors.textMuted, marginTop: spacing.xs },
 
-  trendSection: { marginBottom: spacing.md },
-  sourceNote: { ...typography.caption, color: colors.textMuted, marginTop: spacing.xs, fontSize: 11 },
-  trendLabel: {
-    ...typography.headline,
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    fontSize: 12,
-    marginBottom: spacing.sm,
-  },
-  trendScroll: { gap: spacing.sm, paddingRight: spacing.md },
+  strip: { marginBottom: spacing.xs },
+  stripScroll: { gap: spacing.sm + 2, paddingHorizontal: layout.screenPadding },
+  note: { ...typography.caption, color: colors.textFaint, fontSize: 11, lineHeight: 16, marginTop: spacing.sm },
 
-  filterRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: spacing.md,
-    gap: spacing.sm,
+  tile: {
+    width: TILE,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    gap: 6,
   },
+  trackerTile: { alignItems: 'center' },
+  tileTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4 },
+  rank: { ...typography.caption, ...typography.number, color: colors.textFaint, fontWeight: '700' },
+  tileName: { ...typography.caption, fontWeight: '600', color: colors.textPrimary, lineHeight: 18, minHeight: 36 },
+  center: { textAlign: 'center' },
+  tileReturn: { fontSize: 18, fontWeight: '700', letterSpacing: -0.3, ...typography.number },
+  tileCaption: { fontSize: 10, color: colors.textFaint },
+  meta: { ...typography.caption, color: colors.textMuted, fontSize: 12 },
+  filed: { fontSize: 11, color: colors.textFaint },
+
   sortBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: colors.surface,
-    borderRadius: radius.sm,
-    paddingVertical: 6,
-    paddingHorizontal: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
+    backgroundColor: colors.surfaceRaised,
+    borderRadius: radius.pill,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
   },
-  sortText: { ...typography.caption, color: colors.accent, fontWeight: '600' },
+  sortText: { ...typography.caption, color: colors.textSecondary, fontWeight: '600', fontSize: 12 },
 
-  pills: { gap: spacing.xs },
-  pill: {
-    paddingVertical: 6,
-    paddingHorizontal: spacing.sm + 2,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  pillActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  pillText: { ...typography.caption, color: colors.textMuted, fontWeight: '600' },
-  pillTextActive: { color: '#FFFFFF' },
-
-  allLabel: {
-    ...typography.headline,
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    fontSize: 12,
-    marginBottom: spacing.xs,
-  },
-
-  emptyWrap: { paddingTop: spacing.xl, alignItems: 'center' },
-  emptyText: { ...typography.body, color: colors.textMuted },
-});
-
-const trendStyles = StyleSheet.create({
-  card: {
-    width: 130,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    gap: spacing.xs,
-    ...shadow.card,
-  },
-  icon: { width: 52, height: 52, borderRadius: 26 },
-  iconFallback: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: colors.accent + '22',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconText: { fontSize: 20, fontWeight: '700', color: colors.accent },
-  name: { ...typography.caption, color: colors.textPrimary, fontWeight: '600', textAlign: 'center' },
-  return: { fontSize: 14, fontWeight: '700' },
-});
-
-const rowStyles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: spacing.sm + 4,
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    padding: spacing.md,
+    borderRadius: radius.lg,
+    paddingVertical: spacing.sm + 6,
+    paddingHorizontal: spacing.md,
     marginBottom: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    ...shadow.card,
   },
-  icon: { width: 44, height: 44, borderRadius: 22 },
-  iconFallback: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.accent + '22',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconText: { fontSize: 18, fontWeight: '700', color: colors.accent },
-  name: { flex: 1, ...typography.body, fontWeight: '600', color: colors.textPrimary, marginLeft: spacing.sm },
-  return: { fontSize: 15, fontWeight: '700' },
-});
-
-const polStyles = StyleSheet.create({
-  card: {
-    width: 132,
-    backgroundColor: colors.card,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    alignItems: 'center',
-    ...shadow.card,
-  },
-  name: { ...typography.caption, fontWeight: '600', color: colors.textPrimary, textAlign: 'center', marginTop: spacing.sm },
-  meta: { ...typography.caption, color: colors.textMuted, fontSize: 12, marginTop: 2 },
-  filed: { ...typography.caption, color: colors.textMuted, fontSize: 11, marginTop: 2 },
+  rowText: { flex: 1, minWidth: 0 },
+  rowName: { ...typography.body, fontWeight: '600', color: colors.textPrimary },
+  rowSub: { ...typography.caption, color: colors.textMuted, marginTop: 2, fontSize: 12 },
+  rowReturn: { ...typography.callout, ...typography.number, fontWeight: '700', minWidth: 64, textAlign: 'right' },
 });

@@ -1,44 +1,40 @@
-import React, { useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-} from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Text, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { resetPassword } from '@/services/auth';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { TextField } from '@/components/ui/TextField';
 import { Toast } from '@/components/ui/Toast';
-import { colors, spacing, typography, radius } from '@/helpers/designTokens';
+import { AuthScaffold, Step, authStyles } from '@/components/auth/AuthScaffold';
+import { PasswordRules } from '@/components/auth/PasswordRules';
+import { spacing } from '@/helpers/designTokens';
 import { validatePassword } from '@/helpers/validators';
 import { ApiError } from '@/services/api/errors';
+
+type Errors = { token?: string; password?: string };
 
 export default function ResetPasswordScreen() {
   const { email } = useLocalSearchParams<{ email: string }>();
   const [token, setToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [errors, setErrors] = useState<Errors>({});
   const [loading, setLoading] = useState(false);
-  const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(
-    null
-  );
+  const [done, setDone] = useState(false);
+  const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
+  const passwordRef = useRef<TextInput>(null);
 
   async function handleReset() {
-    if (!token.trim()) {
-      setToast({ message: 'Please enter the reset code from your email.', variant: 'error' });
-      return;
-    }
-    const pw = validatePassword(newPassword);
-    if (!pw.isValid) {
-      setToast({ message: pw.errors.join(', '), variant: 'error' });
-      return;
-    }
+    const next: Errors = {};
+    if (!token.trim()) next.token = 'Enter the code from your email.';
+    if (!validatePassword(newPassword).isValid) next.password = 'Your new password needs everything below.';
+    setErrors(next);
+    if (next.token || next.password) return;
 
     setLoading(true);
     try {
       await resetPassword({ email: email ?? '', token: token.trim(), new_password: newPassword });
-      setToast({ message: 'Password reset successfully. Please sign in.', variant: 'success' });
+      setDone(true);
+      setToast({ message: 'Password reset. Please sign in.', variant: 'success' });
       setTimeout(() => router.replace('/(auth)/login'), 1500);
     } catch (err) {
       const message = err instanceof ApiError ? err.userMessage : 'Reset failed.';
@@ -49,66 +45,61 @@ export default function ResetPasswordScreen() {
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <AuthScaffold
+      title="Choose a new password"
+      subtitle={
+        email ? (
+          <Text style={[authStyles.body, { marginTop: spacing.sm }]}>
+            Enter the code we sent to <Text style={authStyles.strong}>{email}</Text>.
+          </Text>
+        ) : (
+          'Enter the code from your email and a new password.'
+        )
+      }
+      overlay={toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
     >
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <Text style={styles.title}>Set new password</Text>
-        <Text style={styles.subtitle}>Enter the code from your email and a new password.</Text>
-
-        <TextInput
-          style={styles.input}
-          placeholder="Reset code"
-          placeholderTextColor={colors.authTextMuted}
-          autoCapitalize="none"
+      <Step index={0}>
+        <TextField
+          label="Reset code"
           value={token}
-          onChangeText={setToken}
+          onChangeText={(v) => {
+            setToken(v);
+            if (errors.token) setErrors((e) => ({ ...e, token: undefined }));
+          }}
+          error={errors.token}
+          autoCapitalize="none"
+          autoCorrect={false}
+          textContentType="oneTimeCode"
+          autoFocus
+          returnKeyType="next"
+          onSubmitEditing={() => passwordRef.current?.focus()}
         />
-        <TextInput
-          style={styles.input}
-          placeholder="New password"
-          placeholderTextColor={colors.authTextMuted}
-          secureTextEntry
+      </Step>
+      <Step index={1}>
+        <TextField
+          ref={passwordRef}
+          label="New password"
           value={newPassword}
-          onChangeText={setNewPassword}
+          onChangeText={(v) => {
+            setNewPassword(v);
+            if (errors.password) setErrors((e) => ({ ...e, password: undefined }));
+          }}
+          error={errors.password}
+          secure
+          autoCapitalize="none"
+          autoCorrect={false}
+          textContentType="newPassword"
+          autoComplete="password-new"
+          returnKeyType="go"
+          onSubmitEditing={handleReset}
         />
-
-        <PrimaryButton
-          title="Reset Password"
-          loading={loading}
-          onPress={handleReset}
-          style={styles.btn}
-        />
-      </ScrollView>
-
-      {toast && (
-        <Toast
-          message={toast.message}
-          variant={toast.variant}
-          visible
-          onHide={() => setToast(null)}
-        />
-      )}
-    </KeyboardAvoidingView>
+        <PasswordRules value={newPassword} showErrors={!!errors.password} />
+      </Step>
+      <Step index={2}>
+        <View style={authStyles.actions}>
+          <PrimaryButton title={done ? 'Done' : 'Reset password'} loading={loading} disabled={done} onPress={handleReset} />
+        </View>
+      </Step>
+    </AuthScaffold>
   );
 }
-
-const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.primary },
-  container: { flexGrow: 1, padding: spacing.lg, justifyContent: 'center' },
-  title: { ...typography.title, color: colors.authTextPrimary, marginBottom: spacing.xs },
-  subtitle: { ...typography.body, color: colors.authTextMuted, marginBottom: spacing.xl },
-  input: {
-    backgroundColor: colors.authSurface,
-    color: colors.authTextPrimary,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.authBorder,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 4,
-    marginBottom: spacing.sm,
-    fontSize: 16,
-  },
-  btn: { marginTop: spacing.sm },
-});

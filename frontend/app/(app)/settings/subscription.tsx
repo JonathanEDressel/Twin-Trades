@@ -1,16 +1,5 @@
 import React, { useState } from 'react';
-import {
-  Alert,
-  Linking,
-  Modal,
-  Platform,
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { Alert, Linking, Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,20 +9,12 @@ import { PlanPicker } from '@/components/subscription/PlanPicker';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
-import { colors, spacing, typography, radius, shadow } from '@/helpers/designTokens';
+import { Screen, SectionLabel } from '@/components/ui/Screen';
+import { Badge, Callout, Card } from '@/components/ui/Card';
+import { ListGroup, ListRow } from '@/components/ui/ListRow';
+import { Reveal } from '@/components/ui/Reveal';
+import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { SubscriptionStatus } from '@/models/Subscription';
-
-function ScreenHeader({ title }: { title: string }) {
-  return (
-    <View style={headerStyles.row}>
-      <TouchableOpacity onPress={() => router.back()} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
-        <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
-      </TouchableOpacity>
-      <Text style={headerStyles.title}>{title}</Text>
-      <View style={{ width: 24 }} />
-    </View>
-  );
-}
 
 function formatDate(iso: string | null): string {
   if (!iso) return '—';
@@ -41,16 +22,12 @@ function formatDate(iso: string | null): string {
 }
 
 function StatusBadge({ status }: { status: SubscriptionStatus }) {
-  const isGood = status === 'active';
-  const isGrace = status === 'grace_period';
-  const color = isGood ? colors.success : isGrace ? colors.warning : colors.danger;
-  const label = status === 'grace_period' ? 'Grace Period' : status.charAt(0).toUpperCase() + status.slice(1);
-  return (
-    <View style={[styles.badge, { backgroundColor: color + '20', borderColor: color + '44' }]}>
-      <Text style={[styles.badgeText, { color }]}>{label}</Text>
-    </View>
-  );
+  const tone = status === 'active' ? 'success' : status === 'grace_period' ? 'warning' : 'danger';
+  const label = status === 'grace_period' ? 'Grace period' : status.charAt(0).toUpperCase() + status.slice(1);
+  return <Badge label={label} tone={tone} />;
 }
+
+const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export default function SubscriptionScreen() {
   const qc = useQueryClient();
@@ -81,7 +58,7 @@ export default function SubscriptionScreen() {
     try {
       const result = await purchaseProduct(productId);
       if (result) {
-        setToast({ message: 'Subscription updated!', variant: 'success' });
+        setToast({ message: 'Subscription updated.', variant: 'success' });
         qc.invalidateQueries({ queryKey: ['subscription-status'] });
         qc.invalidateQueries({ queryKey: ['entitlement'] });
       }
@@ -108,17 +85,13 @@ export default function SubscriptionScreen() {
   function handleCancelPress() {
     const accessUntil = subscription?.expires_at ? formatDate(subscription.expires_at) : null;
     Alert.alert(
-      'Cancel Subscription',
+      'Cancel subscription',
       accessUntil
         ? `You'll keep full access until ${accessUntil}. Cancel anyway?`
         : 'Are you sure you want to cancel your subscription?',
       [
-        { text: 'Keep Subscription', style: 'cancel' },
-        {
-          text: 'Cancel Subscription',
-          style: 'destructive',
-          onPress: confirmCancel,
-        },
+        { text: 'Keep subscription', style: 'cancel' },
+        { text: 'Cancel subscription', style: 'destructive', onPress: confirmCancel },
       ],
     );
   }
@@ -143,135 +116,111 @@ export default function SubscriptionScreen() {
   const showSubscribeCards = !subscription || isCancelled || isExpired;
 
   return (
-    <SafeAreaView style={styles.safe}>
-      {loading && <LoadingOverlay />}
-
-      {/* Apple Cancellation Guidance Modal */}
-      <Modal visible={appleModal} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Ionicons name="checkmark-circle" size={40} color={colors.success} style={{ alignSelf: 'center', marginBottom: spacing.sm }} />
-            <Text style={styles.modalTitle}>Subscription Cancelled</Text>
-            <Text style={styles.modalBody}>
-              Your access continues until{' '}
-              <Text style={{ fontWeight: '700' }}>{formatDate(subscription?.expires_at ?? null)}</Text>.
-            </Text>
-            <Text style={[styles.modalBody, { marginTop: spacing.sm }]}>
-              To stop future billing, you must also cancel in your Apple Subscription settings.
-            </Text>
-            <PrimaryButton
-              title="Open Apple Subscriptions"
-              onPress={() => Linking.openURL('itms-apps://apps.apple.com/account/subscriptions')}
-              style={{ marginTop: spacing.md }}
-            />
-            <PrimaryButton
-              title="Done"
-              variant="ghost"
-              onPress={() => setAppleModal(false)}
-              style={{ marginTop: spacing.sm }}
-            />
-          </View>
-        </View>
-      </Modal>
-
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <ScreenHeader title="Subscription" />
-
-        {/* Current Plan Card */}
+    <>
+      <Screen title="Subscription">
+        {/* Current plan */}
         {subscription && (
-          <View style={styles.card}>
-            <View style={styles.cardTopRow}>
-              <View>
-                <Text style={styles.planName}>
-                  {subscription.plan.charAt(0).toUpperCase() + subscription.plan.slice(1)} Plan
-                </Text>
-                {isLifetime ? (
-                  <Text style={styles.cardMeta}>Never expires</Text>
-                ) : isCancelled ? (
-                  <Text style={[styles.cardMeta, { color: colors.danger }]}>
-                    Access until {formatDate(subscription.expires_at)}
-                  </Text>
-                ) : subscription.expires_at ? (
-                  <Text style={styles.cardMeta}>
-                    {subscription.status === 'grace_period' ? 'Billing issue — renews ' : 'Renews '}
-                    {formatDate(subscription.expires_at)}
-                  </Text>
-                ) : null}
+          <Reveal delay={40}>
+            <Card>
+              <View style={styles.topRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.overline}>{capitalise(subscription.plan)} plan</Text>
+                  <Text style={styles.planName}>{entitlement?.tier_name ?? 'Twin Trades'}</Text>
+                </View>
+                <StatusBadge status={subscription.status} />
               </View>
-              <StatusBadge status={subscription.status} />
-            </View>
 
-            {entitlement && entitlement.active && (
-              <Text style={styles.usage}>
-                {entitlement.tier_name} ·{' '}
-                {entitlement.slots == null
-                  ? `${entitlement.used} ${entitlement.used === 1 ? 'portfolio' : 'portfolios'}, no limit`
-                  : `${entitlement.used} of ${entitlement.slots} ${entitlement.slots === 1 ? 'portfolio' : 'portfolios'} used`}
-              </Text>
-            )}
-
-            {entitlement && entitlement.over_limit > 0 && (
-              <TouchableOpacity
-                style={styles.warningBanner}
-                onPress={() => router.push('/(app)/settings/choose-portfolios')}
-                accessibilityRole="button"
-              >
-                <Ionicons name="alert-circle-outline" size={16} color={colors.warning} />
-                <Text style={styles.warningText}>
-                  Your plan covers fewer portfolios than you follow. Tap to choose which to keep.
+              {isLifetime ? (
+                <Text style={styles.meta}>Never expires</Text>
+              ) : isCancelled ? (
+                <Text style={[styles.meta, { color: colors.danger }]}>Access until {formatDate(subscription.expires_at)}</Text>
+              ) : subscription.expires_at ? (
+                <Text style={styles.meta}>
+                  {subscription.status === 'grace_period' ? 'Billing issue — renews ' : 'Renews '}
+                  {formatDate(subscription.expires_at)}
                 </Text>
-              </TouchableOpacity>
-            )}
+              ) : null}
 
-            {entitlement?.renews_to_tier && (
-              <Text style={styles.cardMeta}>
-                Changes to {entitlement.renews_to_tier.charAt(0).toUpperCase() + entitlement.renews_to_tier.slice(1)} at
-                the next renewal.
-              </Text>
-            )}
+              {entitlement && entitlement.active && (
+                <UsageBar used={entitlement.used} slots={entitlement.slots} />
+              )}
 
-            {subscription.status === 'grace_period' && (
-              <View style={styles.warningBanner}>
-                <Ionicons name="warning-outline" size={16} color={colors.warning} />
-                <Text style={styles.warningText}>
-                  There was an issue with your payment. Update your billing info to keep access.
+              {entitlement?.renews_to_tier && (
+                <Text style={styles.meta}>
+                  Changes to {capitalise(entitlement.renews_to_tier)} at the next renewal.
                 </Text>
-              </View>
-            )}
+              )}
 
-            {subscription.status === 'grace_period' && (
-              <PrimaryButton
-                title="Update Payment Method"
-                onPress={() => Linking.openURL('itms-apps://apps.apple.com/account/subscriptions')}
-                style={{ marginTop: spacing.md }}
-              />
-            )}
-
-            {isActive && !isLifetime && (
-              <TouchableOpacity style={styles.cancelBtn} onPress={handleCancelPress}>
-                <Text style={styles.cancelBtnText}>Cancel Subscription</Text>
-              </TouchableOpacity>
-            )}
-          </View>
+              {isActive && !isLifetime && (
+                <PrimaryButton
+                  title="Cancel subscription"
+                  variant="danger"
+                  onPress={handleCancelPress}
+                  style={{ marginTop: spacing.md, alignSelf: 'flex-start', minHeight: 40 }}
+                />
+              )}
+            </Card>
+          </Reveal>
         )}
 
-        {/* No subscription message */}
+        {entitlement && entitlement.over_limit > 0 && (
+          <Reveal delay={80} style={{ marginTop: spacing.md }}>
+            <Callout
+              tone="warning"
+              icon="alert-circle-outline"
+              title="Choose which portfolios to keep"
+              action={
+                <PrimaryButton
+                  title="Choose portfolios"
+                  variant="secondary"
+                  onPress={() => router.push('/(app)/settings/choose-portfolios')}
+                  style={{ marginTop: spacing.sm, alignSelf: 'flex-start', minHeight: 40 }}
+                />
+              }
+            >
+              Your plan covers fewer portfolios than you follow.
+            </Callout>
+          </Reveal>
+        )}
+
+        {subscription?.status === 'grace_period' && (
+          <Reveal delay={100} style={{ marginTop: spacing.md }}>
+            <Callout
+              tone="warning"
+              icon="warning-outline"
+              title="Payment issue"
+              action={
+                <PrimaryButton
+                  title="Update payment method"
+                  variant="secondary"
+                  onPress={() => Linking.openURL('itms-apps://apps.apple.com/account/subscriptions')}
+                  style={{ marginTop: spacing.sm, alignSelf: 'flex-start', minHeight: 40 }}
+                />
+              }
+            >
+              There was an issue with your payment. Update your billing info to keep access.
+            </Callout>
+          </Reveal>
+        )}
+
         {!subscription && (
-          <View style={[styles.card, { alignItems: 'center', paddingVertical: spacing.lg }]}>
-            <Ionicons name="star-outline" size={32} color={colors.textMuted} style={{ marginBottom: spacing.sm }} />
-            <Text style={styles.planName}>No Active Subscription</Text>
-            <Text style={[styles.cardMeta, { textAlign: 'center', marginTop: 4 }]}>
-              Subscribe to access portfolios and automatic rebalancing.
-            </Text>
-          </View>
+          <Reveal delay={40}>
+            <Card style={styles.emptyCard}>
+              <View style={styles.emptyIcon}>
+                <Ionicons name="sparkles-outline" size={24} color={colors.textSecondary} />
+              </View>
+              <Text style={styles.planNameCentered}>No active subscription</Text>
+              <Text style={[styles.meta, { textAlign: 'center' }]}>
+                Subscribe to follow portfolios and get rebalance alerts.
+              </Text>
+            </Card>
+          </Reveal>
         )}
 
         {/* Tiers: subscribe, re-subscribe or change plan (Apple handles the proration) */}
         {Platform.OS === 'ios' && !isLifetime && !entitlement?.exempt && (
-          <View style={{ marginTop: spacing.md }}>
-            <Text style={styles.sectionLabel}>
-              {showSubscribeCards ? (isCancelled ? 'Re-subscribe' : 'Choose a Plan') : 'Change Plan'}
-            </Text>
+          <Reveal delay={140}>
+            <SectionLabel>{showSubscribeCards ? (isCancelled ? 'Re-subscribe' : 'Choose a plan') : 'Change plan'}</SectionLabel>
             <PlanPicker
               currentProductId={showSubscribeCards ? null : subscription?.product_id}
               storePrices={storePrices}
@@ -279,147 +228,111 @@ export default function SubscriptionScreen() {
               onSelect={(plan) => handlePurchase(plan.product_id)}
             />
             <Text style={styles.finePrint}>
-              Upgrades start right away. A smaller plan starts at your next renewal; if you follow more portfolios
-              than it covers, you choose which to keep. Nothing is sold for you.
+              Upgrades start right away. A smaller plan starts at your next renewal; if you follow more portfolios than
+              it covers, you choose which to keep. Nothing is sold for you.
             </Text>
-            <PrimaryButton
-              title="Restore Purchases"
-              variant="ghost"
-              onPress={handleRestore}
-              style={{ marginTop: spacing.sm }}
-            />
-          </View>
+          </Reveal>
         )}
 
-        {/* Billing History */}
-        <TouchableOpacity
-          style={[styles.billingHistoryRow, { marginTop: spacing.md }]}
-          onPress={() => router.push('/(app)/settings/billing-history')}
-        >
-          <Ionicons name="receipt-outline" size={20} color={colors.accent} style={{ marginRight: spacing.sm }} />
-          <Text style={styles.billingHistoryText}>Billing History</Text>
-          <Ionicons name="chevron-forward" size={16} color={colors.textMuted} style={{ marginLeft: 'auto' }} />
-        </TouchableOpacity>
-      </ScrollView>
+        <Reveal delay={180}>
+          <SectionLabel>More</SectionLabel>
+          <ListGroup>
+            <ListRow
+              icon="receipt-outline"
+              title="Billing history"
+              onPress={() => router.push('/(app)/settings/billing-history')}
+            />
+            {Platform.OS === 'ios' && !isLifetime && !entitlement?.exempt ? (
+              <ListRow icon="refresh-outline" title="Restore purchases" onPress={handleRestore} />
+            ) : null}
+          </ListGroup>
+        </Reveal>
+      </Screen>
 
-      {toast && (
-        <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
-      )}
-    </SafeAreaView>
+      {/* After cancelling here: Apple billing must be stopped in Apple's settings too. */}
+      <Modal visible={appleModal} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Ionicons name="checkmark-circle" size={40} color={colors.success} style={{ alignSelf: 'center', marginBottom: spacing.sm }} />
+            <Text style={styles.modalTitle}>Subscription cancelled</Text>
+            <Text style={styles.modalBody}>
+              Your access continues until{' '}
+              <Text style={{ fontWeight: '700', color: colors.textPrimary }}>
+                {formatDate(subscription?.expires_at ?? null)}
+              </Text>
+              .
+            </Text>
+            <Text style={[styles.modalBody, { marginTop: spacing.sm }]}>
+              To stop future billing, you must also cancel in your Apple subscription settings.
+            </Text>
+            <PrimaryButton
+              title="Open Apple subscriptions"
+              onPress={() => Linking.openURL('itms-apps://apps.apple.com/account/subscriptions')}
+              style={{ marginTop: spacing.lg }}
+            />
+            <PrimaryButton title="Done" variant="ghost" onPress={() => setAppleModal(false)} style={{ marginTop: spacing.sm }} />
+          </View>
+        </View>
+      </Modal>
+
+      {loading && <LoadingOverlay />}
+      {toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
+    </>
   );
 }
 
-const headerStyles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.lg,
-  },
-  title: { ...typography.headline, color: colors.textPrimary },
-});
+/** Portfolios used against the plan's slots, as a thin bar. */
+function UsageBar({ used, slots }: { used: number; slots: number | null }) {
+  const unlimited = slots == null;
+  const share = unlimited ? 0 : Math.min(1, used / Math.max(slots, 1));
+  const over = !unlimited && used > slots;
+  return (
+    <View style={{ marginTop: spacing.md }}>
+      <View style={styles.usageRow}>
+        <Text style={styles.usageLabel}>Portfolios</Text>
+        <Text style={styles.usageValue}>
+          {unlimited ? `${used} · no limit` : `${used} of ${slots}`}
+        </Text>
+      </View>
+      {!unlimited && (
+        <View style={styles.track}>
+          <View style={[styles.fill, { width: `${share * 100}%`, backgroundColor: over ? colors.warning : colors.accent }]} />
+        </View>
+      )}
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  scroll: { padding: spacing.md, paddingBottom: spacing.xl },
-
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    ...shadow.card,
-  },
-  cardTopRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
-  planName: { ...typography.headline, color: colors.textPrimary },
-  cardMeta: { ...typography.caption, color: colors.textMuted, marginTop: 4 },
-  usage: { ...typography.body, color: colors.textPrimary, marginTop: spacing.sm },
-  finePrint: { ...typography.caption, color: colors.textMuted, marginTop: spacing.xs, lineHeight: 18 },
-
-  badge: {
-    paddingVertical: 4,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    marginLeft: spacing.sm,
-  },
-  badgeText: { ...typography.caption, fontWeight: '600' },
-
-  warningBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: colors.warning + '15',
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    marginTop: spacing.md,
-    gap: spacing.xs,
-  },
-  warningText: { ...typography.caption, color: colors.warning, flex: 1 },
-
-  cancelBtn: {
-    marginTop: spacing.md,
-    paddingVertical: spacing.sm,
+  topRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  overline: { ...typography.overline, color: colors.textMuted },
+  planName: { ...typography.title, color: colors.textPrimary, marginTop: 4 },
+  planNameCentered: { ...typography.headline, color: colors.textPrimary, textAlign: 'center' },
+  meta: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm },
+  usageRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
+  usageLabel: { ...typography.caption, color: colors.textMuted },
+  usageValue: { ...typography.caption, ...typography.number, color: colors.textPrimary, fontWeight: '600' },
+  track: { height: 6, borderRadius: 3, backgroundColor: colors.surfaceRaised, overflow: 'hidden' },
+  fill: { height: 6, borderRadius: 3 },
+  finePrint: { ...typography.caption, color: colors.textMuted, marginTop: spacing.md, lineHeight: 18 },
+  emptyCard: { alignItems: 'center', paddingVertical: spacing.lg },
+  emptyIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: colors.surfaceRaised,
     alignItems: 'center',
-  },
-  cancelBtnText: { ...typography.body, color: colors.danger, fontWeight: '600' },
-
-  sectionLabel: {
-    ...typography.caption,
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    fontSize: 12,
-    marginBottom: spacing.sm,
-  },
-
-  planCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
-    ...shadow.card,
-  },
-  planCardHighlight: {
-    borderColor: colors.accent,
-  },
-  planCardLeft: { flex: 1 },
-  planCardLabel: { ...typography.headline, color: colors.textPrimary },
-  planCardSub: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
-  planCardRight: { alignItems: 'flex-end' },
-  planCardPrice: { ...typography.headline, color: colors.textPrimary },
-  planCardCta: { ...typography.caption, color: colors.accent, marginTop: 2, fontWeight: '600' },
-
-  billingHistoryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    ...shadow.card,
-  },
-  billingHistoryText: { ...typography.body, color: colors.textPrimary },
-
-  // Apple Guidance Modal
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
     justifyContent: 'center',
-    padding: spacing.lg,
+    marginBottom: spacing.sm + 4,
   },
+  modalOverlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', padding: spacing.lg },
   modalCard: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceRaised,
     borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
     padding: spacing.lg,
-    ...shadow.card,
   },
   modalTitle: { ...typography.headline, color: colors.textPrimary, textAlign: 'center', marginBottom: spacing.sm },
-  modalBody: { ...typography.body, color: colors.textMuted, textAlign: 'center' },
+  modalBody: { ...typography.callout, color: colors.textMuted, textAlign: 'center', lineHeight: 21 },
 });
-

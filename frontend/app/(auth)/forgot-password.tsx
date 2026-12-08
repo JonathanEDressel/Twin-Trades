@@ -1,31 +1,27 @@
 import React, { useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-} from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { forgotPassword } from '@/services/auth';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { TextField } from '@/components/ui/TextField';
 import { Toast } from '@/components/ui/Toast';
-import { colors, spacing, typography, radius } from '@/helpers/designTokens';
+import { Reveal } from '@/components/ui/Reveal';
+import { AuthScaffold, Step, authStyles } from '@/components/auth/AuthScaffold';
+import { colors, spacing } from '@/helpers/designTokens';
 import { validateEmail } from '@/helpers/validators';
 import { ApiError } from '@/services/api/errors';
 
 export default function ForgotPasswordScreen() {
   const [email, setEmail] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
-  const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(
-    null
-  );
+  const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
 
   async function handleSubmit() {
     if (!validateEmail(email)) {
-      setToast({ message: 'Please enter a valid email address.', variant: 'error' });
+      setError('Enter a valid email address.');
       return;
     }
     setLoading(true);
@@ -40,77 +36,81 @@ export default function ForgotPasswordScreen() {
     }
   }
 
-  return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        {sent ? (
-          <>
-            <Text style={styles.title}>Check your email</Text>
-            <Text style={styles.body}>
-              If an account exists for {email}, you'll receive a password reset link shortly.
-            </Text>
-            <PrimaryButton
-              title="Enter Reset Code"
-              onPress={() => router.push({ pathname: '/(auth)/reset-password', params: { email } })}
-              style={styles.btn}
-            />
-          </>
-        ) : (
-          <>
-            <Text style={styles.title}>Reset password</Text>
-            <Text style={styles.subtitle}>
-              Enter your email and we'll send you a reset link.
-            </Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Email"
-              placeholderTextColor={colors.authTextMuted}
-              autoCapitalize="none"
-              keyboardType="email-address"
-              value={email}
-              onChangeText={setEmail}
-            />
-            <PrimaryButton
-              title="Send Reset Link"
-              loading={loading}
-              onPress={handleSubmit}
-              style={styles.btn}
-            />
-          </>
-        )}
-      </ScrollView>
+  const overlay = toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />;
 
-      {toast && (
-        <Toast
-          message={toast.message}
-          variant={toast.variant}
-          visible
-          onHide={() => setToast(null)}
+  if (sent) {
+    return (
+      <AuthScaffold
+        key="sent"
+        title="Check your email"
+        subtitle={
+          <Text style={[authStyles.body, { marginTop: spacing.sm }]}>
+            If an account exists for <Text style={authStyles.strong}>{email}</Text>, a reset code is on its way.
+          </Text>
+        }
+        overlay={overlay}
+      >
+        <Reveal delay={120} style={styles.iconWrap}>
+          <View style={styles.icon}>
+            <Ionicons name="mail-open-outline" size={30} color={colors.accentTeal} />
+          </View>
+        </Reveal>
+        <Step index={1}>
+          <View style={authStyles.actions}>
+            <PrimaryButton
+              title="Enter reset code"
+              onPress={() => router.push({ pathname: '/(auth)/reset-password', params: { email } })}
+            />
+            <PrimaryButton title="Use a different email" variant="ghost" onPress={() => setSent(false)} />
+          </View>
+        </Step>
+      </AuthScaffold>
+    );
+  }
+
+  return (
+    <AuthScaffold
+      key="form"
+      title="Reset your password"
+      subtitle="Enter your account's email and we'll send you a code."
+      overlay={overlay}
+    >
+      <Step index={0}>
+        <TextField
+          label="Email"
+          value={email}
+          onChangeText={(v) => {
+            setEmail(v);
+            if (error) setError(null);
+          }}
+          error={error}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="email-address"
+          textContentType="emailAddress"
+          autoComplete="email"
+          autoFocus
+          returnKeyType="send"
+          onSubmitEditing={handleSubmit}
         />
-      )}
-    </KeyboardAvoidingView>
+      </Step>
+      <Step index={1}>
+        <View style={authStyles.actions}>
+          <PrimaryButton title="Send code" loading={loading} onPress={handleSubmit} />
+        </View>
+      </Step>
+    </AuthScaffold>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.primary },
-  container: { flexGrow: 1, padding: spacing.lg, justifyContent: 'center' },
-  title: { ...typography.title, color: colors.authTextPrimary, marginBottom: spacing.xs },
-  subtitle: { ...typography.body, color: colors.authTextMuted, marginBottom: spacing.xl },
-  body: { ...typography.body, color: colors.authTextMuted, marginBottom: spacing.lg },
-  input: {
-    backgroundColor: colors.authSurface,
-    color: colors.authTextPrimary,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.authBorder,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 4,
-    marginBottom: spacing.sm,
-    fontSize: 16,
+  iconWrap: { alignItems: 'center', marginBottom: spacing.lg },
+  icon: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: colors.tealSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  btn: { marginTop: spacing.sm },
 });

@@ -9,7 +9,7 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0D0D0F"
+      "backgroundColor": "#07090D"
     },
     "scheme": "twintrades",
     "ios": {
@@ -26,7 +26,7 @@
       "package": "com.twintrades.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0D0D0F"
+        "backgroundColor": "#07090D"
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false

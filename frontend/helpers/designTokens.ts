@@ -1,3 +1,5 @@
+import type { TextStyle } from 'react-native';
+
 /**
  * Twin Trades design tokens.
  *
@@ -75,7 +77,7 @@ export const typography = {
   overline: { fontSize: 11, fontWeight: '700' as const, letterSpacing: 1.4, textTransform: 'uppercase' as const },
   mono: { fontSize: 14, fontFamily: 'monospace' as const },
   /** Numbers that change or line up (prices, percentages). */
-  number: { fontVariant: ['tabular-nums' as const] },
+  number: { fontVariant: ['tabular-nums'] as TextStyle['fontVariant'] },
 } as const;
 
 export const shadow = {

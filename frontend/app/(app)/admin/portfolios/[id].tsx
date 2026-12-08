@@ -5,16 +5,17 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
+  Pressable,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   adminFetchPortfolio,
@@ -25,7 +26,15 @@ import {
 } from '@/services/admin';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
 import { Toast } from '@/components/ui/Toast';
+import { IconButton, Screen, SectionLabel } from '@/components/ui/Screen';
+import { Badge, Card } from '@/components/ui/Card';
+import { ListGroup, ListRow } from '@/components/ui/ListRow';
+import { TextField } from '@/components/ui/TextField';
+import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { Reveal } from '@/components/ui/Reveal';
+import { EmptyState, Skeleton, SkeletonCard } from '@/components/ui/Skeleton';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { haptic } from '@/helpers/motion';
 import { formatCurrency, formatPercent, formatDate, formatRelativeDate } from '@/helpers/formatters';
 
 const RETURN_KEYS = [
@@ -37,43 +46,38 @@ const RETURN_KEYS = [
   { key: 'return_3y' as const, label: '3Y' },
 ];
 
-const CHANGE_COLORS: Record<string, string> = {
-  added: colors.success,
-  removed: colors.danger,
-  changed: colors.warning,
+const CHANGE_TONES: Record<string, 'success' | 'danger' | 'warning'> = {
+  added: 'success',
+  removed: 'danger',
+  changed: 'warning',
 };
 
 function ReturnCell({ label, value }: { label: string; value: string | null }) {
   const num = value != null ? parseFloat(value) : null;
   return (
-    <View style={returnStyles.cell}>
-      <Text style={returnStyles.label}>{label}</Text>
+    <View style={styles.returnCell}>
+      <Text style={styles.returnLabel}>{label}</Text>
       {num != null ? (
-        <Text style={[returnStyles.value, { color: num >= 0 ? colors.success : colors.danger }]}>
+        <Text style={[styles.returnValue, { color: num >= 0 ? colors.success : colors.danger }]}>
           {formatPercent(value!)}
         </Text>
       ) : (
-        <Text style={returnStyles.noData}>—</Text>
+        <Text style={styles.returnNone}>—</Text>
       )}
     </View>
   );
 }
 
-const returnStyles = StyleSheet.create({
-  cell: {
-    flex: 1,
-    alignItems: 'center' as const,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.xs,
-    backgroundColor: colors.card,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  label: { ...typography.caption, color: colors.textMuted, marginBottom: 2 },
-  value: { fontSize: 13, fontWeight: '700' as const },
-  noData: { fontSize: 13, color: colors.textMuted },
-});
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.statLabel}>{label}</Text>
+      <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
+    </View>
+  );
+}
 
 export default function AdminPortfolioDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -91,7 +95,7 @@ export default function AdminPortfolioDetailScreen() {
   const [showEditHoldings, setShowEditHoldings] = useState(false);
   const [draftHoldings, setDraftHoldings] = useState<{ ticker: string; target_pct: string }[]>([]);
 
-  const { data: portfolio, isLoading, refetch } = useQuery({
+  const { data: portfolio, isLoading, isRefetching, refetch } = useQuery({
     queryKey: ['admin-portfolio', portfolioId],
     queryFn: () => adminFetchPortfolio(portfolioId),
   });
@@ -170,9 +174,7 @@ export default function AdminPortfolioDetailScreen() {
   }
 
   function saveHoldings() {
-    const valid = draftHoldings.every(
-      (h) => h.ticker.trim().length > 0 && parseFloat(h.target_pct) > 0,
-    );
+    const valid = draftHoldings.every((h) => h.ticker.trim().length > 0 && parseFloat(h.target_pct) > 0);
     if (!valid) {
       setToast({ message: 'Every holding needs a ticker and a positive allocation', variant: 'error' });
       return;
@@ -201,145 +203,110 @@ export default function AdminPortfolioDetailScreen() {
   }
 
   const isBusy =
-    isLoading ||
-    updateMeta.isPending ||
-    toggleMutation.isPending ||
-    updateHoldingsMutation.isPending ||
-    deleteMutation.isPending;
+    updateMeta.isPending || toggleMutation.isPending || updateHoldingsMutation.isPending || deleteMutation.isPending;
 
   if (!portfolio && !isLoading) {
     return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
-            <Text style={styles.backText}>← Back</Text>
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Portfolio</Text>
-          <View style={{ width: 48 }} />
-        </View>
-        <Text style={styles.errorText}>Portfolio not found.</Text>
-      </SafeAreaView>
+      <Screen title="Portfolio">
+        <EmptyState icon="briefcase-outline" title="Portfolio not found" message="It may have been deleted." />
+      </Screen>
     );
   }
 
   const totalPct = holdingTotal();
+  const totalOk = Math.abs(totalPct - 100) < 0.01;
 
   return (
-    <SafeAreaView style={styles.safe}>
-      {isBusy && <LoadingOverlay />}
-      {toast && (
-        <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
-      )}
-
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
-          <Text style={styles.backText}>← Back</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle} numberOfLines={1}>
-          {portfolio?.name ?? '…'}
-        </Text>
-        <TouchableOpacity onPress={openEditMeta} disabled={!portfolio} style={styles.editBtn}>
-          <Text style={styles.editBtnText}>Edit</Text>
-        </TouchableOpacity>
-      </View>
-
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        refreshControl={
-          <RefreshControl refreshing={isLoading} onRefresh={refetch} tintColor={colors.accent} />
-        }
-      >
-        {portfolio ? (
-          <>
-            {/* Portfolio Image */}
-            {portfolio.icon_url ? (
-              <Image
-                source={{ uri: portfolio.icon_url }}
-                style={styles.portfolioImage}
-                resizeMode="cover"
-              />
-            ) : null}
-
-            {/* Status & description */}
-            <View style={styles.section}>
-              <View style={styles.row}>
-                <Text style={styles.sectionTitle}>Status</Text>
-                <TouchableOpacity
-                  style={[
-                    styles.statusBadge,
-                    {
-                      borderColor: portfolio.is_active ? colors.success : colors.textMuted,
-                      backgroundColor:
-                        (portfolio.is_active ? colors.success : colors.textMuted) + '22',
-                    },
-                  ]}
-                  onPress={() => toggleMutation.mutate()}
-                >
-                  <Text
-                    style={[
-                      styles.statusBadgeText,
-                      { color: portfolio.is_active ? colors.success : colors.textMuted },
-                    ]}
-                  >
-                    {portfolio.is_active ? '● Active' : '○ Inactive'}
-                  </Text>
-                  <Text style={styles.statusToggleHint}> — tap to toggle</Text>
-                </TouchableOpacity>
-              </View>
-              {portfolio.description ? (
-                <Text style={styles.descriptionText}>{portfolio.description}</Text>
-              ) : (
-                <Text style={styles.noDataText}>No description set.</Text>
-              )}
-            </View>
-
-            {/* Overview stats */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Overview</Text>
-              <View style={styles.statsGrid}>
-                <View style={styles.statCell}>
-                  <Text style={styles.statLabel}>Users Following</Text>
-                  <Text style={styles.statValue}>{portfolio.user_count}</Text>
-                </View>
-                <View style={styles.statCell}>
-                  <Text style={styles.statLabel}>Total Invested</Text>
-                  <Text style={styles.statValue}>{formatCurrency(portfolio.total_invested)}</Text>
-                </View>
-                <View style={styles.statCell}>
-                  <Text style={styles.statLabel}>Created</Text>
-                  <Text style={styles.statValue}>{formatDate(portfolio.created_at)}</Text>
+    <Screen
+      title={portfolio?.name ?? ' '}
+      right={portfolio ? <IconButton name="create-outline" label="Edit details" onPress={openEditMeta} /> : undefined}
+      refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={colors.textMuted} />}
+    >
+      {!portfolio ? (
+        <View>
+          <Skeleton height={64} rounded={radius.lg} style={{ marginBottom: spacing.md }} />
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
+        </View>
+      ) : (
+        <>
+          {/* Identity + visibility */}
+          <Reveal>
+            <Card>
+              <View style={styles.identity}>
+                {portfolio.icon_url ? (
+                  <Image source={{ uri: portfolio.icon_url }} style={styles.portfolioImage} resizeMode="cover" />
+                ) : (
+                  <View style={styles.imageFallback}>
+                    <Text style={styles.imageLetter}>{portfolio.name.charAt(0).toUpperCase()}</Text>
+                  </View>
+                )}
+                <View style={{ flex: 1 }}>
+                  {portfolio.description ? (
+                    <Text style={styles.descriptionText}>{portfolio.description}</Text>
+                  ) : (
+                    <Text style={styles.noDataText}>No description set.</Text>
+                  )}
                 </View>
               </View>
-            </View>
-
-            {/* Returns */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Returns</Text>
-              <View style={styles.returnsGrid}>
-                {RETURN_KEYS.map(({ key, label }) => (
-                  <ReturnCell key={key} label={label} value={(portfolio as any)[key]} />
-                ))}
+              <View style={styles.visibility}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.visibilityTitle}>Visible in Marketplace</Text>
+                  <Badge
+                    label={portfolio.is_active ? 'Active' : 'Inactive'}
+                    tone={portfolio.is_active ? 'success' : 'neutral'}
+                    style={{ marginTop: 6 }}
+                  />
+                </View>
+                <Switch
+                  value={portfolio.is_active}
+                  onValueChange={() => {
+                    haptic.select();
+                    toggleMutation.mutate();
+                  }}
+                  disabled={toggleMutation.isPending}
+                  trackColor={{ false: colors.borderStrong, true: colors.success }}
+                  thumbColor={colors.textPrimary}
+                  ios_backgroundColor={colors.borderStrong}
+                  accessibilityLabel="Visible in Marketplace"
+                />
               </View>
-            </View>
+            </Card>
+          </Reveal>
 
-            {/* Holdings */}
-            <View style={styles.section}>
-              <View style={styles.row}>
-                <Text style={styles.sectionTitle}>
-                  Holdings ({portfolio.holdings.length})
-                </Text>
-                <TouchableOpacity onPress={openEditHoldings} style={styles.sectionAction}>
-                  <Text style={styles.sectionActionText}>Edit Holdings</Text>
-                </TouchableOpacity>
-              </View>
+          {/* Overview */}
+          <SectionLabel>Overview</SectionLabel>
+          <Reveal delay={50} style={styles.statsRow}>
+            <Stat label="Following" value={String(portfolio.user_count)} />
+            <Stat label="Invested" value={formatCurrency(portfolio.total_invested)} />
+            <Stat label="Created" value={formatDate(portfolio.created_at)} />
+          </Reveal>
+
+          {/* Returns */}
+          <SectionLabel>Returns</SectionLabel>
+          <Reveal delay={100} style={styles.returnsGrid}>
+            {RETURN_KEYS.map(({ key, label }) => (
+              <ReturnCell key={key} label={label} value={(portfolio as any)[key]} />
+            ))}
+          </Reveal>
+
+          {/* Holdings */}
+          <SectionLabel
+            right={
+              <Pressable onPress={openEditHoldings} hitSlop={8} accessibilityRole="button">
+                <Text style={styles.sectionAction}>Edit holdings</Text>
+              </Pressable>
+            }
+          >
+            Holdings ({portfolio.holdings.length})
+          </SectionLabel>
+          <Reveal delay={150}>
+            <Card>
               {portfolio.holdings.length === 0 ? (
-                <Text style={styles.noDataText}>
-                  No holdings set. Tap Edit Holdings to add tickers.
-                </Text>
+                <Text style={styles.noDataText}>No holdings set. Tap Edit holdings to add tickers.</Text>
               ) : (
-                portfolio.holdings.map((h) => (
-                  <View key={h.id} style={styles.holdingRow}>
+                portfolio.holdings.map((h, i) => (
+                  <View key={h.id} style={[styles.holdingRow, i > 0 && { marginTop: spacing.sm + 4 }]}>
                     <Text style={styles.holdingTicker}>{h.ticker}</Text>
                     <View style={styles.holdingBar}>
                       <View
@@ -353,35 +320,18 @@ export default function AdminPortfolioDetailScreen() {
                   </View>
                 ))
               )}
-            </View>
+            </Card>
+          </Reveal>
 
-            {/* Holding History */}
-            {portfolio.holding_history.length > 0 && (
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Holding History</Text>
+          {/* Holding history */}
+          {portfolio.holding_history.length > 0 && (
+            <>
+              <SectionLabel>Holding history</SectionLabel>
+              <ListGroup>
                 {portfolio.holding_history.map((h) => (
                   <View key={h.id} style={styles.historyRow}>
-                    <View style={styles.historyLeft}>
-                      <View
-                        style={[
-                          styles.changeTypePill,
-                          {
-                            backgroundColor: CHANGE_COLORS[h.change_type] + '22',
-                            borderColor: CHANGE_COLORS[h.change_type],
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.changeTypeText,
-                            { color: CHANGE_COLORS[h.change_type] },
-                          ]}
-                        >
-                          {h.change_type}
-                        </Text>
-                      </View>
-                      <Text style={styles.historyTicker}>{h.ticker}</Text>
-                    </View>
+                    <Badge label={h.change_type} tone={CHANGE_TONES[h.change_type] ?? 'neutral'} />
+                    <Text style={styles.historyTicker}>{h.ticker}</Text>
                     <View style={styles.historyRight}>
                       {h.change_type === 'changed' && h.old_target_pct != null ? (
                         <Text style={styles.historyPct}>
@@ -394,451 +344,337 @@ export default function AdminPortfolioDetailScreen() {
                     </View>
                   </View>
                 ))}
-              </View>
-            )}
+              </ListGroup>
+            </>
+          )}
 
-            {/* Danger Zone */}
-            <View style={[styles.section, styles.dangerSection]}>
-              <Text style={[styles.sectionTitle, { color: colors.danger }]}>Danger Zone</Text>
-              <Text style={styles.dangerHint}>
-                Deleting this portfolio removes all users from it and cannot be undone.
-              </Text>
-              <TouchableOpacity style={styles.deleteBtn} onPress={confirmDelete}>
-                <Text style={styles.deleteBtnText}>Delete Portfolio</Text>
-              </TouchableOpacity>
-            </View>
-          </>
-        ) : null}
-      </ScrollView>
+          {/* Danger zone */}
+          <SectionLabel>Danger zone</SectionLabel>
+          <ListGroup>
+            <ListRow
+              title="Delete portfolio"
+              subtitle="Removes all users from it and cannot be undone."
+              icon="trash-outline"
+              destructive
+              onPress={confirmDelete}
+            />
+          </ListGroup>
+        </>
+      )}
 
-      {/* Edit Metadata Modal */}
-      <Modal visible={showEditMeta} animationType="slide" transparent>
-        <View style={styles.modalBackdrop}>
-          <ScrollView
-            contentContainerStyle={styles.modalScroll}
-            keyboardShouldPersistTaps="handled"
-          >
-            <View style={styles.modal}>
-              <Text style={styles.modalTitle}>Edit Portfolio</Text>
+      {/* Edit details sheet */}
+      <Modal visible={showEditMeta} animationType="slide" transparent onRequestClose={() => setShowEditMeta(false)}>
+        <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={styles.backdrop} />
+          <View style={styles.sheet}>
+            <View style={styles.grabber} />
+            <ScrollView keyboardShouldPersistTaps="handled" bounces={false} showsVerticalScrollIndicator={false}>
+              <Text style={styles.sheetTitle}>Edit portfolio</Text>
 
-              <Text style={styles.label}>Name</Text>
-              <TextInput
-                style={styles.input}
+              <TextField
+                label="Name"
                 value={draftName}
                 onChangeText={setDraftName}
                 placeholder="Portfolio name"
-                placeholderTextColor={colors.textMuted}
                 maxLength={200}
               />
-
-              <Text style={styles.label}>Description</Text>
-              <TextInput
-                style={[styles.input, styles.multiline]}
+              <TextField
+                label="Description"
                 value={draftDescription}
                 onChangeText={setDraftDescription}
                 placeholder="Optional description"
-                placeholderTextColor={colors.textMuted}
                 multiline
                 numberOfLines={3}
+                style={styles.multiline}
               />
-
-              <Text style={styles.label}>Icon URL</Text>
-              <TextInput
-                style={styles.input}
+              <TextField
+                label="Icon URL"
                 value={draftIconUrl}
                 onChangeText={setDraftIconUrl}
                 placeholder="https://…"
-                placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 keyboardType="url"
               />
               {draftIconUrl.trim() ? (
-                <Image
-                  source={{ uri: draftIconUrl.trim() }}
-                  style={styles.iconPreview}
-                  resizeMode="cover"
-                />
+                <Image source={{ uri: draftIconUrl.trim() }} style={styles.iconPreview} resizeMode="cover" />
               ) : null}
 
               <View style={styles.modalActions}>
-                <TouchableOpacity
-                  style={styles.cancelBtn}
-                  onPress={() => setShowEditMeta(false)}
-                >
-                  <Text style={styles.cancelText}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.confirmBtn, { opacity: draftName.trim() ? 1 : 0.45 }]}
-                  onPress={() => { if (draftName.trim()) updateMeta.mutate(); }}
+                <PrimaryButton title="Cancel" variant="secondary" style={{ flex: 1 }} onPress={() => setShowEditMeta(false)} />
+                <PrimaryButton
+                  title="Save"
+                  style={{ flex: 1 }}
+                  loading={updateMeta.isPending}
                   disabled={!draftName.trim() || updateMeta.isPending}
-                >
-                  <Text style={styles.confirmText}>Save</Text>
-                </TouchableOpacity>
+                  onPress={() => {
+                    if (draftName.trim()) updateMeta.mutate();
+                  }}
+                />
               </View>
-            </View>
-          </ScrollView>
-        </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* Edit Holdings Modal */}
-      <Modal visible={showEditHoldings} animationType="slide" transparent>
-        <KeyboardAvoidingView
-          style={styles.modalBackdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <View style={styles.holdingsModal}>
-            {/* Title + running total */}
+      {/* Edit holdings sheet */}
+      <Modal visible={showEditHoldings} animationType="slide" transparent onRequestClose={() => setShowEditHoldings(false)}>
+        <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={styles.backdrop} />
+          <View style={[styles.sheet, styles.holdingsSheet]}>
+            <View style={styles.grabber} />
             <View style={styles.holdingsTitleRow}>
-              <Text style={styles.modalTitle}>Edit Holdings</Text>
-              <Text
-                style={[
-                  styles.totalPctLabel,
-                  { color: Math.abs(totalPct - 100) < 0.01 ? colors.success : colors.danger },
-                ]}
-              >
-                {totalPct.toFixed(2)}% / 100%
-              </Text>
+              <Text style={styles.sheetTitleInline}>Edit holdings</Text>
+              <Badge label={`${totalPct.toFixed(2)}% / 100%`} tone={totalOk ? 'success' : 'danger'} />
             </View>
             <Text style={styles.holdingsHint}>All allocations must sum to exactly 100%.</Text>
 
-            {/* Column labels */}
             <View style={styles.holdingColRow}>
               <Text style={[styles.holdingColLabel, { flex: 2 }]}>Ticker</Text>
-              <Text style={[styles.holdingColLabel, { flex: 1.5, textAlign: 'right' as const }]}>Allocation</Text>
+              <Text style={[styles.holdingColLabel, { flex: 1.5, textAlign: 'right' }]}>Allocation</Text>
               <View style={{ width: 28 }} />
             </View>
 
-            {/* Scrollable rows */}
-            <ScrollView
-              style={styles.holdingsScroll}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
+            <ScrollView style={styles.holdingsScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {draftHoldings.map((h, idx) => (
                 <View key={idx} style={styles.holdingEditRow}>
                   <TextInput
                     style={styles.tickerInput}
                     value={h.ticker}
                     onChangeText={(v) =>
-                      setDraftHoldings((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, ticker: v.toUpperCase() } : x)),
-                      )
+                      setDraftHoldings((prev) => prev.map((x, i) => (i === idx ? { ...x, ticker: v.toUpperCase() } : x)))
                     }
                     placeholder="AAPL"
-                    placeholderTextColor={colors.textMuted}
+                    placeholderTextColor={colors.textFaint}
+                    selectionColor={colors.accent}
+                    keyboardAppearance="dark"
                     autoCapitalize="characters"
                     maxLength={10}
+                    accessibilityLabel={`Ticker ${idx + 1}`}
                   />
                   <View style={styles.pctContainer}>
                     <TextInput
                       style={styles.pctInput}
                       value={h.target_pct}
                       onChangeText={(v) =>
-                        setDraftHoldings((prev) =>
-                          prev.map((x, i) => (i === idx ? { ...x, target_pct: v } : x)),
-                        )
+                        setDraftHoldings((prev) => prev.map((x, i) => (i === idx ? { ...x, target_pct: v } : x)))
                       }
                       placeholder="25.00"
-                      placeholderTextColor={colors.textMuted}
+                      placeholderTextColor={colors.textFaint}
+                      selectionColor={colors.accent}
+                      keyboardAppearance="dark"
                       keyboardType="decimal-pad"
                       maxLength={6}
+                      accessibilityLabel={`Allocation ${idx + 1}`}
                     />
                     <Text style={styles.pctSymbol}>%</Text>
                   </View>
-                  <TouchableOpacity
-                    onPress={() =>
-                      setDraftHoldings((prev) => prev.filter((_, i) => i !== idx))
-                    }
+                  <Pressable
+                    onPress={() => setDraftHoldings((prev) => prev.filter((_, i) => i !== idx))}
                     hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel="Remove holding"
+                    style={styles.removeBtn}
                   >
-                    <Text style={styles.removeText}>✕</Text>
-                  </TouchableOpacity>
+                    <Ionicons name="close" size={16} color={colors.danger} />
+                  </Pressable>
                 </View>
               ))}
 
-              <TouchableOpacity
+              <Pressable
                 style={styles.addHoldingBtn}
-                onPress={() =>
-                  setDraftHoldings((prev) => [...prev, { ticker: '', target_pct: '' }])
-                }
+                onPress={() => setDraftHoldings((prev) => [...prev, { ticker: '', target_pct: '' }])}
+                accessibilityRole="button"
               >
-                <Text style={styles.addHoldingText}>+ Add Holding</Text>
-              </TouchableOpacity>
+                <Ionicons name="add" size={16} color={colors.accent} />
+                <Text style={styles.addHoldingText}>Add holding</Text>
+              </Pressable>
             </ScrollView>
 
-            {/* Actions */}
-            <View style={[styles.modalActions, { marginTop: spacing.sm }]}>
-              <TouchableOpacity
-                style={styles.cancelBtn}
+            <View style={[styles.modalActions, { marginTop: spacing.md }]}>
+              <PrimaryButton
+                title="Cancel"
+                variant="secondary"
+                style={{ flex: 1 }}
                 onPress={() => setShowEditHoldings(false)}
-              >
-                <Text style={styles.cancelText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.confirmBtn}
-                onPress={saveHoldings}
+              />
+              <PrimaryButton
+                title="Save holdings"
+                style={{ flex: 1 }}
+                loading={updateHoldingsMutation.isPending}
                 disabled={updateHoldingsMutation.isPending}
-              >
-                <Text style={styles.confirmText}>Save Holdings</Text>
-              </TouchableOpacity>
+                onPress={saveHoldings}
+              />
             </View>
           </View>
         </KeyboardAvoidingView>
+        {toast && showEditHoldings && (
+          <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
+        )}
       </Modal>
-    </SafeAreaView>
+
+      {isBusy && <LoadingOverlay />}
+      {toast && !showEditHoldings && (
+        <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
+      )}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  header: {
+  identity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  portfolioImage: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.surfaceRaised },
+  imageFallback: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: colors.surfaceRaised,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  imageLetter: { ...typography.title, color: colors.textSecondary },
+  descriptionText: { ...typography.callout, color: colors.textSecondary, lineHeight: 21 },
+  noDataText: { ...typography.callout, color: colors.textMuted, fontStyle: 'italic' },
+  visibility: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderStrong,
   },
-  backText: { ...typography.body, color: colors.accent },
-  headerTitle: { ...typography.headline, color: colors.textPrimary, flex: 1, textAlign: 'center' as const },
-  editBtn: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 5,
-  },
-  editBtnText: { ...typography.caption, color: colors.textPrimary, fontWeight: '600' as const },
-  scroll: { padding: spacing.md, paddingBottom: spacing.xl },
-  errorText: { ...typography.body, color: colors.textMuted, textAlign: 'center' as const, marginTop: spacing.xl },
-  section: {
+  visibilityTitle: { ...typography.body, color: colors.textPrimary },
+
+  statsRow: { flexDirection: 'row', gap: spacing.sm },
+  stat: {
+    flex: 1,
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
+    padding: spacing.sm + 4,
   },
-  sectionTitle: { ...typography.headline, color: colors.textPrimary, marginBottom: spacing.sm },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  statusBadge: {
-    flexDirection: 'row',
+  statLabel: { ...typography.overline, color: colors.textMuted },
+  statValue: { ...typography.callout, ...typography.number, fontWeight: '600', color: colors.textPrimary, marginTop: 6 },
+
+  returnsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  returnCell: {
+    width: '31.5%',
+    flexGrow: 1,
     alignItems: 'center',
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 5,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-  },
-  statusBadgeText: { ...typography.caption, fontWeight: '700' as const },
-  statusToggleHint: { ...typography.caption, color: colors.textMuted },
-  descriptionText: { ...typography.body, color: colors.textMuted, marginTop: spacing.xs },
-  noDataText: { ...typography.caption, color: colors.textMuted, fontStyle: 'italic' as const },
-  statsGrid: { flexDirection: 'row', gap: spacing.sm },
-  statCell: {
-    flex: 1,
-    backgroundColor: colors.card,
-    borderRadius: radius.sm,
+    paddingVertical: spacing.sm + 2,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing.sm,
   },
-  statLabel: { ...typography.caption, color: colors.textMuted },
-  statValue: { ...typography.body, color: colors.textPrimary, fontWeight: '600' as const, marginTop: 2 },
-  returnsGrid: { flexDirection: 'row', flexWrap: 'wrap' as const, gap: spacing.xs },
-  sectionAction: {
-    backgroundColor: colors.accent + '22',
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.accent,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-  },
-  sectionActionText: { ...typography.caption, color: colors.accent, fontWeight: '600' as const },
-  holdingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  holdingTicker: { ...typography.body, color: colors.textPrimary, fontWeight: '700' as const, width: 60 },
-  holdingBar: {
-    flex: 1,
-    height: 6,
-    backgroundColor: colors.border,
-    borderRadius: 3,
-    overflow: 'hidden' as const,
-  },
+  returnLabel: { ...typography.overline, color: colors.textMuted, marginBottom: 4 },
+  returnValue: { fontSize: 14, fontWeight: '700', ...typography.number },
+  returnNone: { fontSize: 14, color: colors.textFaint },
+
+  sectionAction: { ...typography.caption, color: colors.accent, fontWeight: '600' },
+  holdingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 4 },
+  holdingTicker: { ...typography.callout, fontWeight: '700', color: colors.textPrimary, width: 64 },
+  holdingBar: { flex: 1, height: 6, backgroundColor: colors.surfaceRaised, borderRadius: 3, overflow: 'hidden' },
   holdingBarFill: { height: '100%', backgroundColor: colors.accent, borderRadius: 3 },
-  holdingPct: { ...typography.body, color: colors.textMuted, width: 52, textAlign: 'right' as const },
+  holdingPct: { ...typography.caption, ...typography.number, color: colors.textSecondary, width: 56, textAlign: 'right' },
+
   historyRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.xs,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  historyLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  changeTypePill: {
-    paddingHorizontal: spacing.xs,
-    paddingVertical: 2,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-  },
-  changeTypeText: { ...typography.caption, fontWeight: '600' as const },
-  historyTicker: { ...typography.body, color: colors.textPrimary, fontWeight: '600' as const },
-  historyRight: { alignItems: 'flex-end' as const },
-  historyPct: { ...typography.caption, color: colors.textPrimary },
-  historyDate: { ...typography.caption, color: colors.textMuted },
-  dangerSection: { borderColor: colors.danger + '44' },
-  dangerHint: { ...typography.caption, color: colors.textMuted, marginBottom: spacing.sm },
-  deleteBtn: {
-    borderWidth: 1,
-    borderColor: colors.danger,
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    alignItems: 'center' as const,
-  },
-  deleteBtnText: { ...typography.body, color: colors.danger, fontWeight: '600' as const },
-  // Modal
-  modalBackdrop: { flex: 1, backgroundColor: '#00000080', justifyContent: 'flex-end' as const },
-  modalScroll: { justifyContent: 'flex-end' as const, flexGrow: 1 },
-  modal: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    padding: spacing.lg,
-    paddingBottom: spacing.xl,
-    maxHeight: '88%',
-  },
-  modalTitle: { ...typography.headline, color: colors.textPrimary, marginBottom: spacing.sm },
-  // Holdings modal — dedicated styles
-  holdingsModal: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    paddingTop: spacing.md,
+    gap: spacing.sm + 4,
     paddingHorizontal: spacing.md,
-    paddingBottom: spacing.xl,
-    maxHeight: '82%' as any,
+    paddingVertical: spacing.sm + 4,
   },
-  holdingsTitleRow: {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    justifyContent: 'space-between' as const,
-    marginBottom: spacing.xs,
-  },
-  totalPctLabel: { ...typography.body, fontWeight: '700' as const },
-  holdingsHint: { ...typography.caption, color: colors.textMuted, marginBottom: spacing.sm },
-  holdingColRow: {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    gap: spacing.xs,
-    paddingBottom: spacing.xs,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    marginBottom: spacing.xs,
-  },
-  holdingColLabel: {
-    ...typography.caption,
-    color: colors.textMuted,
-    fontWeight: '600' as const,
-  },
-  holdingsScroll: { maxHeight: 240 },
-  holdingEditRow: {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    gap: spacing.xs,
-    marginBottom: spacing.xs,
-  },
-  tickerInput: {
-    flex: 2,
-    backgroundColor: colors.card,
-    borderRadius: radius.sm,
+  historyTicker: { ...typography.callout, fontWeight: '600', color: colors.textPrimary, flex: 1 },
+  historyRight: { alignItems: 'flex-end' },
+  historyPct: { ...typography.caption, ...typography.number, color: colors.textPrimary },
+  historyDate: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+
+  // Sheets
+  modalRoot: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.overlay },
+  sheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    color: colors.textPrimary,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 10,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xl,
+    maxHeight: '90%',
+  },
+  holdingsSheet: { maxHeight: '88%' },
+  grabber: {
+    alignSelf: 'center',
+    width: 36,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: colors.borderStrong,
+    marginBottom: spacing.md,
+  },
+  sheetTitle: { ...typography.headline, color: colors.textPrimary, marginBottom: spacing.md },
+  sheetTitleInline: { ...typography.headline, color: colors.textPrimary },
+  multiline: { minHeight: 80, textAlignVertical: 'top' },
+  iconPreview: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignSelf: 'center',
+    marginBottom: spacing.sm,
+    backgroundColor: colors.surfaceRaised,
+  },
+  modalActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+
+  holdingsTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  holdingsHint: { ...typography.caption, color: colors.textMuted, marginTop: spacing.xs, marginBottom: spacing.md },
+  holdingColRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.xs },
+  holdingColLabel: { ...typography.overline, color: colors.textMuted },
+  holdingsScroll: { flexGrow: 0 },
+  holdingEditRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  tickerInput: {
+    flex: 2,
     ...typography.body,
-    fontWeight: '700' as const,
+    fontWeight: '600',
+    color: colors.textPrimary,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm + 4,
+    paddingVertical: 10,
   },
   pctContainer: {
     flex: 1.5,
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    backgroundColor: colors.card,
-    borderRadius: radius.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.background,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingRight: spacing.xs,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm + 4,
   },
-  pctInput: {
-    flex: 1,
-    color: colors.textPrimary,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 10,
-    ...typography.body,
-    textAlign: 'right' as const,
+  pctInput: { flex: 1, ...typography.body, ...typography.number, color: colors.textPrimary, paddingVertical: 10, textAlign: 'right' },
+  pctSymbol: { ...typography.body, color: colors.textMuted, marginLeft: 4 },
+  removeBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.dangerSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  pctSymbol: { ...typography.caption, color: colors.textMuted },
-  removeText: { ...typography.body, color: colors.danger, paddingHorizontal: spacing.xs },
   addHoldingBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
     borderWidth: 1,
-    borderColor: colors.accent,
+    borderStyle: 'dashed',
+    borderColor: colors.borderStrong,
     borderRadius: radius.sm,
-    borderStyle: 'dashed' as const,
-    padding: spacing.sm,
-    alignItems: 'center' as const,
+    paddingVertical: spacing.sm + 4,
     marginTop: spacing.xs,
-    marginBottom: spacing.sm,
   },
-  addHoldingText: { ...typography.body, color: colors.accent },
-  label: { ...typography.caption, color: colors.textMuted, marginBottom: spacing.xs },
-  input: {
-    backgroundColor: colors.card,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    color: colors.textPrimary,
-    padding: spacing.sm,
-    ...typography.body,
-    marginBottom: spacing.sm,
-  },
-  multiline: { height: 80, textAlignVertical: 'top' as const },
-  modalActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
-  cancelBtn: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    alignItems: 'center' as const,
-  },
-  cancelText: { ...typography.body, color: colors.textMuted },
-  confirmBtn: {
-    flex: 1,
-    backgroundColor: colors.accent,
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    alignItems: 'center' as const,
-  },
-  confirmText: { ...typography.body, color: '#fff', fontWeight: '600' as const },
-  portfolioImage: {
-    width: '100%',
-    height: 200,
-    borderRadius: radius.md,
-    marginBottom: spacing.sm,
-  },
-  iconPreview: {
-    width: '100%',
-    height: 140,
-    borderRadius: radius.sm,
-    marginBottom: spacing.sm,
-    backgroundColor: colors.border,
-  },
+  addHoldingText: { ...typography.callout, color: colors.accent, fontWeight: '600' },
 });

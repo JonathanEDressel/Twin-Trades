@@ -1,62 +1,30 @@
 import React, { useState } from 'react';
-import {
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { useMutation } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { logout } from '@/services/auth';
 import { disconnectIAP } from '@/services/iap';
+import { fetchEntitlement } from '@/services/subscription';
 import { useAuthStore } from '@/stores/authStore';
-import { clearTokens } from '@/services/keychain';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
-import { Toast } from '@/components/ui/Toast';
-import { colors, spacing, typography, radius, shadow } from '@/helpers/designTokens';
+import { Screen, SectionLabel } from '@/components/ui/Screen';
+import { ListGroup, ListRow } from '@/components/ui/ListRow';
+import { Badge } from '@/components/ui/Card';
+import { Reveal } from '@/components/ui/Reveal';
+import { colors, spacing, typography } from '@/helpers/designTokens';
 
-type SectionRow = {
-  icon: keyof typeof Ionicons.glyphMap;
-  label: string;
-  onPress: () => void;
-  adminOnly?: boolean;
-};
-
-function UserAvatar({ name, email }: { name: string; email: string }) {
-  const initials = name.charAt(0).toUpperCase();
-  return (
-    <View style={avatarStyles.container}>
-      <View style={avatarStyles.circle}>
-        <Text style={avatarStyles.initials}>{initials}</Text>
-      </View>
-      <Text style={avatarStyles.name}>{name}</Text>
-      <Text style={avatarStyles.email}>{email}</Text>
-    </View>
-  );
-}
-
-function MenuRow({ icon, label, onPress }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void }) {
-  return (
-    <TouchableOpacity style={menuStyles.row} onPress={onPress} activeOpacity={0.75}>
-      <View style={menuStyles.iconWrap}>
-        <Ionicons name={icon} size={20} color={colors.accent} />
-      </View>
-      <Text style={menuStyles.label}>{label}</Text>
-      <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-    </TouchableOpacity>
-  );
-}
-
-export default function SettingsScreen() {
+export default function AccountTab() {
   const { user, clearAuth } = useAuthStore();
   const [loading, setLoading] = useState(false);
-  const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
+  const { data: entitlement } = useQuery({ queryKey: ['entitlement'], queryFn: fetchEntitlement });
 
   const isAdmin = user?.role === 'admin' || user?.role === 'ultimate_admin';
   const displayName = user?.display_name ?? user?.username ?? '';
+  const planLabel = entitlement?.exempt
+    ? 'Complimentary'
+    : entitlement?.active
+      ? entitlement.tier_name ?? 'Active'
+      : 'No plan';
 
   async function handleLogout() {
     setLoading(true);
@@ -72,133 +40,111 @@ export default function SettingsScreen() {
     }
   }
 
-  const sections: SectionRow[] = [
-    {
-      icon: 'person-circle-outline',
-      label: 'Profile',
-      onPress: () => router.push('/(app)/settings/profile'),
-    },
-    {
-      icon: 'card-outline',
-      label: 'Subscription',
-      onPress: () => router.push('/(app)/settings/subscription'),
-    },
-    {
-      icon: 'link-outline',
-      label: 'Brokerage Connections',
-      onPress: () => router.push('/(app)/settings/brokerages'),
-    },
-    {
-      icon: 'swap-horizontal-outline',
-      label: 'Trading',
-      onPress: () => router.push('/(app)/settings/trading'),
-    },
-    {
-      icon: 'shield-checkmark-outline',
-      label: 'Admin Dashboard',
-      onPress: () => router.push('/(app)/admin'),
-      adminOnly: true,
-    },
-    {
-      icon: 'trash-outline',
-      label: 'Account',
-      onPress: () => router.push('/(app)/settings/account'),
-    },
-  ];
-
-  const visibleSections = sections.filter((s) => !s.adminOnly || isAdmin);
-
   return (
-    <SafeAreaView style={styles.safe}>
-      {loading && <LoadingOverlay />}
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <UserAvatar name={displayName} email={user?.email ?? ''} />
-
-        <View style={styles.card}>
-          {visibleSections.map((s, i) => (
-            <View key={s.label}>
-              <MenuRow icon={s.icon} label={s.label} onPress={s.onPress} />
-              {i < visibleSections.length - 1 && <View style={styles.divider} />}
+    <>
+      <Screen tab title="Account">
+        <Reveal delay={40}>
+          <View style={styles.profile}>
+            <View style={styles.avatar}>
+              <Text style={styles.initial}>{displayName.charAt(0).toUpperCase() || '?'}</Text>
             </View>
-          ))}
-        </View>
+            <View style={styles.profileText}>
+              <Text style={styles.name} numberOfLines={1}>
+                {displayName}
+              </Text>
+              <Text style={styles.email} numberOfLines={1}>
+                {user?.email ?? ''}
+              </Text>
+            </View>
+            {entitlement ? (
+              <Badge
+                label={planLabel}
+                tone={entitlement.active || entitlement.exempt ? (entitlement.over_limit > 0 ? 'warning' : 'success') : 'neutral'}
+              />
+            ) : null}
+          </View>
+        </Reveal>
 
-        <TouchableOpacity style={styles.signOutBtn} onPress={handleLogout} activeOpacity={0.8}>
-          <Ionicons name="log-out-outline" size={20} color={colors.danger} />
-          <Text style={styles.signOutText}>Sign Out</Text>
-        </TouchableOpacity>
-      </ScrollView>
+        <Reveal delay={90}>
+          <SectionLabel>Portfolio & plan</SectionLabel>
+          <ListGroup>
+            <ListRow
+              icon="card-outline"
+              title="Subscription"
+              value={planLabel}
+              onPress={() => router.push('/(app)/settings/subscription')}
+            />
+          </ListGroup>
+        </Reveal>
 
-      {toast && (
-        <Toast
-          message={toast.message}
-          variant={toast.variant}
-          visible
-          onHide={() => setToast(null)}
-        />
-      )}
-    </SafeAreaView>
+        <Reveal delay={140}>
+          <SectionLabel>Brokerages & trading</SectionLabel>
+          <ListGroup>
+            <ListRow
+              icon="link-outline"
+              title="Brokerage accounts"
+              onPress={() => router.push('/(app)/settings/brokerages')}
+            />
+            <ListRow
+              icon="speedometer-outline"
+              title="Trading limits"
+              subtitle="Live trading switch and order limits"
+              onPress={() => router.push('/(app)/settings/trading')}
+            />
+          </ListGroup>
+        </Reveal>
+
+        <Reveal delay={190}>
+          <SectionLabel>Security</SectionLabel>
+          <ListGroup>
+            <ListRow icon="person-outline" title="Profile" onPress={() => router.push('/(app)/settings/profile')} />
+            <ListRow icon="key-outline" title="Change password" onPress={() => router.push('/change-password')} />
+          </ListGroup>
+        </Reveal>
+
+        {isAdmin && (
+          <Reveal delay={240}>
+            <SectionLabel>Admin</SectionLabel>
+            <ListGroup>
+              <ListRow
+                icon="shield-checkmark-outline"
+                iconColor={colors.accent}
+                title="Admin dashboard"
+                onPress={() => router.push('/(app)/admin')}
+              />
+            </ListGroup>
+          </Reveal>
+        )}
+
+        <Reveal delay={290} style={{ marginTop: spacing.lg }}>
+          <ListGroup>
+            <ListRow icon="log-out-outline" title="Sign out" destructive chevron={false} onPress={handleLogout} />
+            <ListRow
+              icon="trash-outline"
+              title="Delete account"
+              destructive
+              onPress={() => router.push('/(app)/settings/account')}
+            />
+          </ListGroup>
+        </Reveal>
+      </Screen>
+      {loading && <LoadingOverlay />}
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  scroll: { padding: spacing.md, paddingBottom: spacing.xl },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-    ...shadow.card,
-  },
-  divider: { height: 1, backgroundColor: colors.border, marginLeft: 56 },
-  signOutBtn: {
-    flexDirection: 'row',
+  profile: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: spacing.sm },
+  avatar: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.lg,
-    paddingVertical: spacing.sm + 4,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.danger + '44',
-    backgroundColor: colors.danger + '10',
   },
-  signOutText: { ...typography.headline, color: colors.danger },
-});
-
-const avatarStyles = StyleSheet.create({
-  container: { alignItems: 'center', paddingVertical: spacing.lg, marginBottom: spacing.md },
-  circle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: colors.accent + '22',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.sm,
-  },
-  initials: { fontSize: 32, fontWeight: '700', color: colors.accent },
+  initial: { fontSize: 22, fontWeight: '700', color: colors.accent },
+  profileText: { flex: 1 },
   name: { ...typography.headline, color: colors.textPrimary },
   email: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
-});
-
-const menuStyles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.md,
-  },
-  iconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: colors.accent + '15',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: spacing.sm,
-  },
-  label: { flex: 1, ...typography.body, color: colors.textPrimary },
 });

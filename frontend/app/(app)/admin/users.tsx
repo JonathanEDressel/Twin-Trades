@@ -1,19 +1,21 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { router } from 'expo-router';
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
+  Pressable,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   adminFetchUsers as listUsers,
@@ -22,10 +24,17 @@ import {
 } from '@/services/admin';
 import { AdminUser, AdminUserUpdate } from '@/models/Admin';
 import { useAuthStore } from '@/stores/authStore';
-import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
 import { Toast } from '@/components/ui/Toast';
+import { Screen } from '@/components/ui/Screen';
+import { Badge } from '@/components/ui/Card';
+import { TextField } from '@/components/ui/TextField';
+import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
+import { PressableScale } from '@/components/ui/PressableScale';
+import { EmptyState, SkeletonCard } from '@/components/ui/Skeleton';
 import { ApiError } from '@/services/api/errors';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { haptic } from '@/helpers/motion';
 
 const PAGE_SIZE = 20;
 
@@ -44,17 +53,17 @@ const ROLE_LABELS: Record<string, string> = {
   ultimate_admin: 'Site Admin',
 };
 
-const ROLE_COLORS: Record<string, string> = {
-  user: colors.textMuted,
-  admin: colors.accent,
-  ultimate_admin: colors.danger,
+const ROLE_TONES: Record<string, 'neutral' | 'accent' | 'danger'> = {
+  user: 'neutral',
+  admin: 'accent',
+  ultimate_admin: 'danger',
 };
 
-const SUB_COLORS: Record<string, string> = {
-  active: colors.success,
-  grace_period: colors.warning,
-  expired: colors.textMuted,
-  cancelled: colors.danger,
+const SUB_TONES: Record<string, 'success' | 'warning' | 'neutral' | 'danger'> = {
+  active: 'success',
+  grace_period: 'warning',
+  expired: 'neutral',
+  cancelled: 'danger',
 };
 
 const PLAN_LABELS: Record<string, string> = {
@@ -63,15 +72,16 @@ const PLAN_LABELS: Record<string, string> = {
   lifetime: 'Lifetime',
 };
 
-function Pill({ label, color }: { label: string; color: string }) {
-  return (
-    <View style={[styles.pill, { borderColor: color, backgroundColor: color + '1A' }]}>
-      <Text style={[styles.pillText, { color }]}>{label}</Text>
-    </View>
-  );
-}
+const SORTS: { col: string; label: string }[] = [
+  { col: 'created_at', label: 'Joined' },
+  { col: 'username', label: 'User' },
+  { col: 'role', label: 'Role' },
+  { col: 'subscription_plan', label: 'Plan' },
+  { col: 'subscription_status', label: 'Status' },
+  { col: 'is_active', label: 'Active' },
+];
 
-function TableHeader({
+function SortChips({
   sortBy,
   sortOrder,
   onSort,
@@ -80,31 +90,54 @@ function TableHeader({
   sortOrder: 'asc' | 'desc';
   onSort: (col: string) => void;
 }) {
-  function SortIcon({ col }: { col: string }) {
-    const active = sortBy === col;
-    return (
-      <Text style={[styles.sortIcon, active && styles.sortIconActive]}>
-        {active ? (sortOrder === 'asc' ? ' ↑' : ' ↓') : ' ⇅'}
-      </Text>
-    );
-  }
   return (
-    <View style={styles.tableHeader}>
-      <TouchableOpacity style={{ flex: 2.5, flexDirection: 'row', alignItems: 'center' }} onPress={() => onSort('username')}>
-        <Text style={styles.headerCell}>User</Text><SortIcon col="username" />
-      </TouchableOpacity>
-      <TouchableOpacity style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }} onPress={() => onSort('role')}>
-        <Text style={styles.headerCell}>Role</Text><SortIcon col="role" />
-      </TouchableOpacity>
-      <TouchableOpacity style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }} onPress={() => onSort('subscription_plan')}>
-        <Text style={styles.headerCell}>Plan</Text><SortIcon col="subscription_plan" />
-      </TouchableOpacity>
-      <TouchableOpacity style={{ flex: 1.2, flexDirection: 'row', alignItems: 'center' }} onPress={() => onSort('subscription_status')}>
-        <Text style={styles.headerCell}>Status</Text><SortIcon col="subscription_status" />
-      </TouchableOpacity>
-      <TouchableOpacity style={{ flex: 0.5, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }} onPress={() => onSort('is_active')}>
-        <Text style={[styles.headerCell, { textAlign: 'center' }]}>On</Text><SortIcon col="is_active" />
-      </TouchableOpacity>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+      {SORTS.map((s) => {
+        const active = sortBy === s.col;
+        return (
+          <Pressable
+            key={s.col}
+            onPress={() => {
+              haptic.select();
+              onSort(s.col);
+            }}
+            style={[styles.chip, active && styles.chipActive]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            accessibilityLabel={`Sort by ${s.label}`}
+          >
+            <Text style={[styles.chipText, active && styles.chipTextActive]}>{s.label}</Text>
+            {active && (
+              <Ionicons name={sortOrder === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} color={colors.textPrimary} />
+            )}
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+function SwitchRow({
+  label,
+  value,
+  onValueChange,
+  tint,
+}: {
+  label: string;
+  value: boolean;
+  onValueChange: (v: boolean) => void;
+  tint: string;
+}) {
+  return (
+    <View style={styles.switchRow}>
+      <Text style={styles.switchLabel}>{label}</Text>
+      <Switch
+        value={value}
+        onValueChange={onValueChange}
+        trackColor={{ false: colors.borderStrong, true: tint }}
+        thumbColor={colors.textPrimary}
+        ios_backgroundColor={colors.borderStrong}
+      />
     </View>
   );
 }
@@ -146,23 +179,23 @@ export default function AdminUsersScreen() {
   useEffect(() => {
     if (searchTimer.current) clearTimeout(searchTimer.current);
     searchTimer.current = setTimeout(() => setSearch(searchInput.trim()), 500);
-    return () => { if (searchTimer.current) clearTimeout(searchTimer.current); };
+    return () => {
+      if (searchTimer.current) clearTimeout(searchTimer.current);
+    };
   }, [searchInput]);
 
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, refetch } =
+  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, isRefetching, refetch } =
     useInfiniteQuery({
       queryKey: ['admin-users', search, sortBy, sortOrder],
       queryFn: ({ pageParam = 1 }) => listUsers(pageParam as number, PAGE_SIZE, search || undefined, sortBy, sortOrder),
       initialPageParam: 1,
-      getNextPageParam: (last, all) =>
-        last.users.length === PAGE_SIZE ? all.length + 1 : undefined,
+      getNextPageParam: (last, all) => (last.users.length === PAGE_SIZE ? all.length + 1 : undefined),
     });
 
   const users = data?.pages.flatMap((p) => p.users) ?? [];
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, payload }: { id: number; payload: AdminUserUpdate }) =>
-      updateUser(id, payload),
+    mutationFn: ({ id, payload }: { id: number; payload: AdminUserUpdate }) => updateUser(id, payload),
     onSuccess: () => {
       setToast({ message: 'User updated.', variant: 'success' });
       setEditing(null);
@@ -227,361 +260,286 @@ export default function AdminUsersScreen() {
   const roleOptions = isSiteAdmin ? ['user', 'admin', 'ultimate_admin'] : ['user', 'admin'];
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.backBar}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Text style={styles.backText}>‹ Back</Text>
-        </TouchableOpacity>
+    <Screen title="Users" scroll={false}>
+      <View style={styles.search}>
+        <Ionicons name="search" size={17} color={colors.textMuted} />
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search by username or email…"
+          placeholderTextColor={colors.textFaint}
+          selectionColor={colors.accent}
+          keyboardAppearance="dark"
+          value={searchInput}
+          onChangeText={setSearchInput}
+          autoCapitalize="none"
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+          accessibilityLabel="Search users"
+        />
       </View>
-      {isLoading && <LoadingOverlay />}
+      <SortChips sortBy={sortBy} sortOrder={sortOrder} onSort={handleSort} />
 
       <FlatList
         data={users}
         keyExtractor={(u) => String(u.id)}
         refreshControl={
-          <RefreshControl refreshing={false} onRefresh={() => refetch()} tintColor={colors.accent} />
+          <RefreshControl refreshing={isRefetching && !isFetchingNextPage} onRefresh={() => refetch()} tintColor={colors.textMuted} />
         }
         onEndReached={() => hasNextPage && !isFetchingNextPage && fetchNextPage()}
         onEndReachedThreshold={0.4}
-        stickyHeaderIndices={[0]}
-        ListHeaderComponent={
-          <View style={styles.listHeader}>
-            <Text style={styles.title}>Users</Text>
-            <View style={styles.searchBar}>
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Search by username or email…"
-                placeholderTextColor={colors.textMuted}
-                value={searchInput}
-                onChangeText={setSearchInput}
-                autoCapitalize="none"
-                autoCorrect={false}
-                clearButtonMode="while-editing"
-              />
-            </View>
-            <TableHeader sortBy={sortBy} sortOrder={sortOrder} onSort={handleSort} />
-          </View>
-        }
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
         renderItem={({ item }: { item: AdminUser }) => {
           const canEdit = isSiteAdmin || item.role !== 'ultimate_admin';
           const subStatus = item.subscription_status;
           const subPlan = item.subscription_plan;
-          return (
-            <TouchableOpacity
-              style={styles.tableRow}
-              onPress={() => canEdit ? openEdit(item) : undefined}
-              activeOpacity={canEdit ? 0.7 : 1}
-            >
-              {/* User column */}
-              <View style={{ flex: 2.5 }}>
-                <Text style={styles.username} numberOfLines={1}>@{item.username}</Text>
-                <Text style={styles.emailCell} numberOfLines={1}>{item.email}</Text>
-                {item.subscription_exempt && (
-                  <Text style={styles.exemptBadge}>Exempt</Text>
-                )}
-              </View>
-
-              {/* Role column */}
-              <View style={{ flex: 1, alignItems: 'flex-start', justifyContent: 'center' }}>
-                <Pill
-                  label={ROLE_LABELS[item.role] ?? item.role}
-                  color={ROLE_COLORS[item.role] ?? colors.textMuted}
+          const row = (
+            <View style={styles.row}>
+              <View style={styles.avatar}>
+                <Text style={styles.avatarText}>{item.username.charAt(0).toUpperCase()}</Text>
+                <View
+                  style={[styles.activeDot, { backgroundColor: item.is_active ? colors.success : colors.danger }]}
+                  accessibilityLabel={item.is_active ? 'Active' : 'Inactive'}
                 />
               </View>
-
-              {/* Plan column */}
-              <View style={{ flex: 1, alignItems: 'flex-start', justifyContent: 'center' }}>
-                <Text style={styles.planText}>
-                  {subPlan ? (PLAN_LABELS[subPlan] ?? subPlan) : '—'}
+              <View style={styles.rowBody}>
+                <Text style={styles.username} numberOfLines={1}>
+                  @{item.username}
                 </Text>
+                <Text style={styles.email} numberOfLines={1}>
+                  {item.email}
+                </Text>
+                <View style={styles.badges}>
+                  <Badge label={ROLE_LABELS[item.role] ?? item.role} tone={ROLE_TONES[item.role] ?? 'neutral'} />
+                  {subPlan ? <Badge label={PLAN_LABELS[subPlan] ?? subPlan} /> : null}
+                  {subStatus ? (
+                    <Badge label={subStatus.replace('_', ' ')} tone={SUB_TONES[subStatus] ?? 'neutral'} />
+                  ) : (
+                    <Badge label="No plan" />
+                  )}
+                  {item.subscription_exempt && <Badge label="Exempt" tone="accent" />}
+                </View>
               </View>
-
-              {/* Status column */}
-              <View style={{ flex: 1.2, alignItems: 'flex-start', justifyContent: 'center' }}>
-                {subStatus ? (
-                  <Pill
-                    label={subStatus.replace('_', ' ')}
-                    color={SUB_COLORS[subStatus] ?? colors.textMuted}
-                  />
-                ) : (
-                  <Text style={styles.noSubText}>—</Text>
-                )}
-              </View>
-
-              {/* Active indicator */}
-              <View style={{ flex: 0.5, alignItems: 'center', justifyContent: 'center' }}>
-                <View style={[styles.activeDot, { backgroundColor: item.is_active ? colors.success : colors.danger }]} />
-              </View>
-            </TouchableOpacity>
+              {canEdit ? (
+                <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
+              ) : (
+                <Ionicons name="lock-closed-outline" size={15} color={colors.textFaint} />
+              )}
+            </View>
+          );
+          return canEdit ? (
+            <PressableScale onPress={() => openEdit(item)} scaleTo={0.985} accessibilityRole="button" accessibilityLabel={`Edit @${item.username}`}>
+              {row}
+            </PressableScale>
+          ) : (
+            row
           );
         }}
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
         ListEmptyComponent={
-          !isLoading ? (
-            <Text style={styles.empty}>
-              {search ? `No users found for "${search}".` : 'No users found.'}
-            </Text>
-          ) : null
+          isLoading ? (
+            <View>
+              {[0, 1, 2, 3, 4].map((i) => (
+                <SkeletonCard key={i} />
+              ))}
+            </View>
+          ) : (
+            <EmptyState
+              icon="people-outline"
+              title="No users found"
+              message={search ? `Nothing matches "${search}".` : undefined}
+            />
+          )
         }
+        ListFooterComponent={isFetchingNextPage ? <ActivityIndicator color={colors.textMuted} style={styles.more} /> : null}
         contentContainerStyle={styles.list}
       />
 
-      {/* Edit bottom sheet */}
+      {/* Edit sheet */}
       <Modal visible={!!editing} animationType="slide" transparent onRequestClose={() => setEditing(null)}>
-        <TouchableOpacity style={styles.overlay} activeOpacity={1} onPress={() => setEditing(null)} />
-        <View style={styles.sheet}>
-          {editing && (
-            <ScrollView bounces={false} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              <Text style={styles.sheetTitle}>Edit User</Text>
+        <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable style={styles.overlay} onPress={() => setEditing(null)} accessibilityLabel="Close" />
+          <View style={styles.sheet}>
+            <View style={styles.grabber} />
+            {editing && (
+              <ScrollView bounces={false} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                <Text style={styles.sheetTitle}>Edit @{editing.username}</Text>
 
-              <Text style={styles.fieldLabel}>Username</Text>
-              <TextInput
-                style={styles.textInput}
-                value={draftUsername}
-                onChangeText={setDraftUsername}
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholderTextColor={colors.textMuted}
-              />
-
-              <Text style={styles.fieldLabel}>Email</Text>
-              <TextInput
-                style={styles.textInput}
-                value={draftEmail}
-                onChangeText={setDraftEmail}
-                autoCapitalize="none"
-                keyboardType="email-address"
-                autoCorrect={false}
-                placeholderTextColor={colors.textMuted}
-              />
-
-              <Text style={styles.fieldLabel}>Display Name</Text>
-              <TextInput
-                style={styles.textInput}
-                value={draftDisplayName}
-                onChangeText={setDraftDisplayName}
-                placeholder="(none)"
-                placeholderTextColor={colors.textMuted}
-              />
-
-              <Text style={styles.fieldLabel}>New Password</Text>
-              <TextInput
-                style={styles.textInput}
-                value={draftPassword}
-                onChangeText={setDraftPassword}
-                secureTextEntry
-                placeholder="Leave blank to keep unchanged"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              {draftPassword.length > 0 && (
-                <Text style={styles.fieldHint}>
-                  They'll be signed out everywhere and must choose a new password when they next sign in.
-                </Text>
-              )}
-
-              <Text style={styles.fieldLabel}>Role</Text>
-              <View style={styles.segmented}>
-                {roleOptions.map((r) => (
-                  <TouchableOpacity
-                    key={r}
-                    style={[styles.segment, draftRole === r && styles.segmentActive]}
-                    onPress={() => setDraftRole(r)}
-                  >
-                    <Text style={[styles.segmentText, draftRole === r && styles.segmentTextActive]}>
-                      {ROLE_LABELS[r]}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <View style={styles.toggleRow}>
-                <Text style={styles.fieldLabel}>Active</Text>
-                <Switch
-                  value={draftActive}
-                  onValueChange={setDraftActive}
-                  trackColor={{ false: colors.border, true: colors.success }}
-                  thumbColor={colors.textPrimary}
+                <TextField
+                  label="Username"
+                  value={draftUsername}
+                  onChangeText={setDraftUsername}
+                  autoCapitalize="none"
+                  autoCorrect={false}
                 />
-              </View>
-
-              <View style={styles.toggleRow}>
-                <Text style={styles.fieldLabel}>Subscription Exempt</Text>
-                <Switch
-                  value={draftExempt}
-                  onValueChange={setDraftExempt}
-                  trackColor={{ false: colors.border, true: colors.accent }}
-                  thumbColor={colors.textPrimary}
+                <TextField
+                  label="Email"
+                  value={draftEmail}
+                  onChangeText={setDraftEmail}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  autoCorrect={false}
                 />
-              </View>
+                <TextField
+                  label="Display name"
+                  value={draftDisplayName}
+                  onChangeText={setDraftDisplayName}
+                  placeholder="(none)"
+                />
+                <TextField
+                  label="New password"
+                  value={draftPassword}
+                  onChangeText={setDraftPassword}
+                  secure
+                  placeholder="Leave blank to keep unchanged"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  hint={
+                    draftPassword.length > 0
+                      ? "They'll be signed out everywhere and must choose a new password when they next sign in."
+                      : undefined
+                  }
+                />
 
-              <TouchableOpacity
-                style={styles.saveBtn}
-                onPress={handleSave}
-                disabled={updateMutation.isPending}
-              >
-                <Text style={styles.saveBtnText}>
-                  {updateMutation.isPending ? 'Saving…' : 'Save Changes'}
-                </Text>
-              </TouchableOpacity>
+                <Text style={styles.fieldLabel}>Role</Text>
+                <SegmentedControl
+                  options={roleOptions.map((r) => ({ value: r, label: ROLE_LABELS[r] }))}
+                  value={draftRole}
+                  onChange={setDraftRole}
+                />
 
-              {isSiteAdmin && editing.id !== currentUser?.id && (
-                <TouchableOpacity
-                  style={styles.deleteBtn}
-                  onPress={confirmDelete}
-                  disabled={deleteMutation.isPending}
-                >
-                  <Text style={styles.deleteBtnText}>Delete User</Text>
-                </TouchableOpacity>
-              )}
-            </ScrollView>
-          )}
-        </View>
+                <View style={styles.switches}>
+                  <SwitchRow label="Active" value={draftActive} onValueChange={setDraftActive} tint={colors.success} />
+                  <View style={styles.hairline} />
+                  <SwitchRow
+                    label="Subscription exempt"
+                    value={draftExempt}
+                    onValueChange={setDraftExempt}
+                    tint={colors.accent}
+                  />
+                </View>
+
+                <PrimaryButton
+                  title={updateMutation.isPending ? 'Saving…' : 'Save changes'}
+                  onPress={handleSave}
+                  disabled={updateMutation.isPending}
+                  style={{ marginTop: spacing.lg }}
+                />
+
+                {isSiteAdmin && editing.id !== currentUser?.id && (
+                  <PrimaryButton
+                    title="Delete user"
+                    variant="danger"
+                    onPress={confirmDelete}
+                    disabled={deleteMutation.isPending}
+                    style={{ marginTop: spacing.sm }}
+                  />
+                )}
+              </ScrollView>
+            )}
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {toast && (
-        <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
-      )}
-    </SafeAreaView>
+      {toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
+    </Screen>
   );
 }
 
-
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
   list: { paddingBottom: spacing.xl },
-  listHeader: {
-    backgroundColor: colors.background,
+  search: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.surface,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
     paddingHorizontal: spacing.md,
-    paddingTop: spacing.md,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 5,
   },
-  title: { ...typography.title, color: colors.textPrimary, marginBottom: spacing.md },
+  searchInput: { flex: 1, ...typography.callout, color: colors.textPrimary, paddingVertical: 11 },
+  chips: { gap: spacing.xs + 2, paddingVertical: spacing.sm + 4 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  chipActive: { backgroundColor: colors.surfaceRaised, borderColor: colors.borderStrong },
+  chipText: { ...typography.caption, fontWeight: '600', color: colors.textMuted },
+  chipTextActive: { color: colors.textPrimary },
 
-  // Search
-  searchBar: {
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm + 4,
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
-    marginBottom: spacing.md,
-    overflow: 'hidden',
+    padding: spacing.sm + 6,
+    marginBottom: spacing.sm,
   },
-  searchInput: {
-    ...typography.body,
-    color: colors.textPrimary,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 11,
-  },
-
-  // Table header — marginHorizontal breaks out of listHeader padding so columns
-  // align with row cells (both end up with spacing.md from the screen edge)
-  tableHeader: {
-    flexDirection: 'row',
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    marginHorizontal: -spacing.md,
-    backgroundColor: colors.surface,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  headerCell: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-  },
-
-  // Table rows
-  tableRow: {
-    flexDirection: 'row',
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.surfaceRaised,
     alignItems: 'center',
-    paddingHorizontal: spacing.md,
-    paddingVertical: 14,
-    backgroundColor: colors.card,
+    justifyContent: 'center',
   },
-  username: { fontSize: 13, fontWeight: '600', color: colors.textPrimary },
-  emailCell: { fontSize: 11, color: colors.textMuted, marginTop: 2 },
-  exemptBadge: { ...typography.caption, color: colors.accent, fontWeight: '600', marginTop: 2 },
-  planText: { ...typography.caption, color: colors.textPrimary },
-  noSubText: { ...typography.caption, color: colors.textMuted },
-  activeDot: { width: 10, height: 10, borderRadius: 5 },
-  separator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
+  avatarText: { ...typography.headline, color: colors.textSecondary },
+  activeDot: {
+    position: 'absolute',
+    right: -1,
+    bottom: -1,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: colors.surface,
+  },
+  rowBody: { flex: 1 },
+  username: { ...typography.callout, fontWeight: '600', color: colors.textPrimary },
+  email: { ...typography.caption, color: colors.textMuted, marginTop: 1 },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: spacing.sm },
+  more: { marginVertical: spacing.md },
 
-  // Shared
-  pill: { borderWidth: 1, borderRadius: 99, paddingHorizontal: 8, paddingVertical: 3 },
-  pillText: { fontSize: 11, fontWeight: '600', letterSpacing: 0.2 },
-  empty: { ...typography.body, color: colors.textMuted, textAlign: 'center', marginTop: spacing.xl, paddingHorizontal: spacing.md },
-  backBar: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  backText: { ...typography.body, color: colors.accent },
-
-  // Sort icons
-  sortIcon: { fontSize: 10, color: colors.textMuted },
-  sortIconActive: { color: colors.accent },
-
-  // Modal
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
+  // Sheet
+  modalRoot: { flex: 1, justifyContent: 'flex-end' },
+  overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.overlay },
   sheet: {
     backgroundColor: colors.surface,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
-    padding: spacing.lg,
-    maxHeight: '80%',
-  },
-  sheetTitle: { ...typography.headline, color: colors.textPrimary, marginBottom: spacing.md },
-  fieldLabel: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm, marginBottom: spacing.xs },
-  fieldHint: { ...typography.caption, color: colors.textMuted, marginTop: spacing.xs },
-  textInput: {
-    ...typography.body,
-    color: colors.textPrimary,
-    backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xl,
+    maxHeight: '88%',
   },
-  segmented: { flexDirection: 'row', gap: spacing.xs },
-  segment: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    paddingVertical: spacing.xs,
-    alignItems: 'center',
-  },
-  segmentActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  segmentText: { ...typography.caption, color: colors.textMuted },
-  segmentTextActive: { ...typography.caption, color: colors.primary, fontWeight: '700' },
-  toggleRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: spacing.sm,
-  },
-  saveBtn: {
-    backgroundColor: colors.accent,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    alignItems: 'center',
-    marginTop: spacing.md,
-  },
-  saveBtnText: { ...typography.headline, color: colors.primary },
-  deleteBtn: {
-    borderWidth: 1,
-    borderColor: colors.danger,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    alignItems: 'center',
-    marginTop: spacing.sm,
+  grabber: {
+    alignSelf: 'center',
+    width: 36,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: colors.borderStrong,
     marginBottom: spacing.md,
   },
-  deleteBtnText: { ...typography.headline, color: colors.danger },
+  sheetTitle: { ...typography.headline, color: colors.textPrimary, marginBottom: spacing.md },
+  fieldLabel: { ...typography.caption, color: colors.textMuted, marginBottom: 6, fontWeight: '500' },
+  switches: {
+    marginTop: spacing.md,
+    backgroundColor: colors.surfaceRaised,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+  },
+  switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: spacing.sm + 2 },
+  switchLabel: { ...typography.body, color: colors.textPrimary },
+  hairline: { height: StyleSheet.hairlineWidth, backgroundColor: colors.borderStrong },
 });

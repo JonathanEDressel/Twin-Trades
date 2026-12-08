@@ -3,13 +3,14 @@ import { Image, StyleSheet, Text, View } from 'react-native';
 import { apiAssetUrl } from '@/services/api/client';
 import { colors } from '@/helpers/designTokens';
 
-const PARTY_COLORS: Record<string, string> = { D: '#2F6FED', R: '#E0463C', I: '#8A63D2' };
+// Muted party tones that sit well on the dark theme.
+const PARTY_COLORS: Record<string, string> = { D: '#5B8DEF', R: '#EF6A5B', I: '#A78BEA' };
 
 export function partyColor(party: string | null | undefined): string {
   return (party && PARTY_COLORS[party]) || colors.textMuted;
 }
 
-/** Official portrait (served by our API) with a party-colored ring; initials as fallback. */
+/** Official portrait (served by our API) with a thin party-coloured ring; initials as fallback. */
 export function MemberAvatar({
   name,
   party,
@@ -24,6 +25,7 @@ export function MemberAvatar({
   const [failed, setFailed] = useState(false);
   const uri = apiAssetUrl(photoUrl);
   const ring = partyColor(party);
+  const outer = size + 6;
   const initials = name
     .split(/\s+/)
     .filter(Boolean)
@@ -32,18 +34,18 @@ export function MemberAvatar({
     .join('');
   return (
     <View
-      style={[styles.ring, { width: size + 6, height: size + 6, borderRadius: (size + 6) / 2, borderColor: ring }]}
+      style={[styles.ring, { width: outer, height: outer, borderRadius: outer / 2, borderColor: ring }]}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
       {uri && !failed ? (
         <Image
           source={{ uri }}
-          style={{ width: size, height: size, borderRadius: size / 2 }}
+          style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: colors.surfaceRaised }}
           onError={() => setFailed(true)}
         />
       ) : (
-        <View style={[styles.fallback, { width: size, height: size, borderRadius: size / 2, backgroundColor: ring + '22' }]}>
+        <View style={[styles.fallback, { width: size, height: size, borderRadius: size / 2, backgroundColor: ring + '26' }]}>
           <Text style={[styles.initials, { color: ring, fontSize: size * 0.36 }]}>{initials}</Text>
         </View>
       )}
@@ -52,7 +54,7 @@ export function MemberAvatar({
 }
 
 const styles = StyleSheet.create({
-  ring: { borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  ring: { borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   fallback: { alignItems: 'center', justifyContent: 'center' },
   initials: { fontWeight: '700' },
 });

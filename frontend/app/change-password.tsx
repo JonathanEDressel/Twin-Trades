@@ -1,43 +1,36 @@
-import React, { useState } from 'react';
-import {
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-} from 'react-native';
+import React, { useRef, useState } from 'react';
+import { TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { changePassword } from '@/services/auth';
 import { fetchMe } from '@/services/user';
 import { useAuthStore } from '@/stores/authStore';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { TextField } from '@/components/ui/TextField';
 import { Toast } from '@/components/ui/Toast';
-import { colors, spacing, typography, radius } from '@/helpers/designTokens';
+import { AuthScaffold, Step, authStyles } from '@/components/auth/AuthScaffold';
+import { PasswordRules } from '@/components/auth/PasswordRules';
 import { validatePassword } from '@/helpers/validators';
 import { ApiError } from '@/services/api/errors';
 
+type Errors = { current?: string; next?: string };
+
+/** Shown when the account must change its password before anything else (restricted token). */
 export default function ChangePasswordScreen() {
   const { setUser, setForceChangePassword } = useAuthStore();
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [errors, setErrors] = useState<Errors>({});
   const [loading, setLoading] = useState(false);
-  const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(
-    null
-  );
+  const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
+  const newRef = useRef<TextInput>(null);
 
   async function handleChange() {
-    if (!currentPassword) {
-      setToast({ message: 'Current password is required.', variant: 'error' });
-      return;
-    }
-    const pw = validatePassword(newPassword);
-    if (!pw.isValid) {
-      setToast({ message: pw.errors.join(', '), variant: 'error' });
-      return;
-    }
+    const next: Errors = {};
+    if (!currentPassword) next.current = 'Enter your current password.';
+    if (!validatePassword(newPassword).isValid) next.next = 'Your new password needs everything below.';
+    setErrors(next);
+    if (next.current || next.next) return;
 
     setLoading(true);
     try {
@@ -55,74 +48,56 @@ export default function ChangePasswordScreen() {
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <AuthScaffold
+      back={false}
+      mark
+      title="Set a new password"
+      subtitle="Your account needs a new password before you continue."
+      overlay={toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
     >
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <Image
-          source={require('@/assets/twin-trades-logo.png')}
-          style={styles.logo}
-          resizeMode="contain"
-        />
-        <Text style={styles.title}>Change password</Text>
-        <Text style={styles.subtitle}>
-          Your account requires a password change before continuing.
-        </Text>
-
-        <TextInput
-          style={styles.input}
-          placeholder="Current password"
-          placeholderTextColor={colors.authTextMuted}
-          secureTextEntry
+      <Step index={0}>
+        <TextField
+          label="Current password"
           value={currentPassword}
-          onChangeText={setCurrentPassword}
+          onChangeText={(v) => {
+            setCurrentPassword(v);
+            if (errors.current) setErrors((e) => ({ ...e, current: undefined }));
+          }}
+          error={errors.current}
+          secure
+          autoCapitalize="none"
+          autoCorrect={false}
+          textContentType="password"
+          autoComplete="password"
+          returnKeyType="next"
+          onSubmitEditing={() => newRef.current?.focus()}
         />
-        <TextInput
-          style={styles.input}
-          placeholder="New password"
-          placeholderTextColor={colors.authTextMuted}
-          secureTextEntry
+      </Step>
+      <Step index={1}>
+        <TextField
+          ref={newRef}
+          label="New password"
           value={newPassword}
-          onChangeText={setNewPassword}
+          onChangeText={(v) => {
+            setNewPassword(v);
+            if (errors.next) setErrors((e) => ({ ...e, next: undefined }));
+          }}
+          error={errors.next}
+          secure
+          autoCapitalize="none"
+          autoCorrect={false}
+          textContentType="newPassword"
+          autoComplete="password-new"
+          returnKeyType="go"
+          onSubmitEditing={handleChange}
         />
-
-        <PrimaryButton
-          title="Change Password"
-          loading={loading}
-          onPress={handleChange}
-          style={styles.btn}
-        />
-      </ScrollView>
-
-      {toast && (
-        <Toast
-          message={toast.message}
-          variant={toast.variant}
-          visible
-          onHide={() => setToast(null)}
-        />
-      )}
-    </KeyboardAvoidingView>
+        <PasswordRules value={newPassword} showErrors={!!errors.next} />
+      </Step>
+      <Step index={2}>
+        <View style={authStyles.actions}>
+          <PrimaryButton title="Save and continue" loading={loading} onPress={handleChange} />
+        </View>
+      </Step>
+    </AuthScaffold>
   );
 }
-
-const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.primary },
-  container: { flexGrow: 1, padding: spacing.lg, justifyContent: 'center' },
-  logo: { width: 120, height: 120, alignSelf: 'center', marginBottom: spacing.lg },
-  title: { ...typography.title, color: colors.authTextPrimary, marginBottom: spacing.xs },
-  subtitle: { ...typography.body, color: colors.authTextMuted, marginBottom: spacing.xl },
-  input: {
-    backgroundColor: colors.authSurface,
-    color: colors.authTextPrimary,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.authBorder,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 4,
-    marginBottom: spacing.sm,
-    fontSize: 16,
-  },
-  btn: { marginTop: spacing.sm },
-});

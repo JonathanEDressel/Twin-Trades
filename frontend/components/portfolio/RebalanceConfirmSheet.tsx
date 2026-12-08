@@ -1,9 +1,10 @@
-﻿import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { PendingRebalance } from '@/models/RebalanceEvent';
 import { PreviewRequest, TradeReceipt } from '@/models/TradeBatch';
 import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
+import { PressableScale } from '@/components/ui/PressableScale';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { formatTimeLeft } from '@/helpers/formatters';
 
@@ -63,25 +64,47 @@ export function RebalanceConfirmSheet({
       onComplete={onComplete}
       header={
         <View style={styles.changes}>
-          <Text style={styles.changesTitle}>
-            {diffs.length === 0
-              ? 'The source data changed.'
-              : `${diffs.length} ${diffs.length === 1 ? 'holding' : 'holdings'} changed`}
-            <Text style={styles.expiry}> · {formatTimeLeft(rebalance.expires_at)}</Text>
-          </Text>
-          {diffs.map((d) => (
-            <DiffRow key={d.ticker} diff={d} />
+          <View style={styles.changesHead}>
+            <Text style={styles.changesTitle}>
+              {diffs.length === 0
+                ? 'The source data changed'
+                : `${diffs.length} ${diffs.length === 1 ? 'holding' : 'holdings'} changed`}
+            </Text>
+            <View style={styles.expiryPill}>
+              <Ionicons name="time-outline" size={12} color={colors.textMuted} />
+              <Text style={styles.expiry}>{formatTimeLeft(rebalance.expires_at)}</Text>
+            </View>
+          </View>
+          {diffs.map((d, i) => (
+            <View key={d.ticker}>
+              {i > 0 && <View style={styles.hairline} />}
+              <DiffRow diff={d} />
+            </View>
           ))}
         </View>
       }
       footer={
         <View style={styles.footer}>
-          <TouchableOpacity onPress={() => onSnooze(rebalance.id)} disabled={ignoring} hitSlop={8}>
+          <PressableScale
+            onPress={() => onSnooze(rebalance.id)}
+            disabled={ignoring}
+            hitSlop={8}
+            style={styles.footerBtn}
+            accessibilityRole="button"
+          >
+            <Ionicons name="alarm-outline" size={16} color={colors.textSecondary} />
             <Text style={styles.snooze}>Remind me later</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={handleIgnore} disabled={ignoring} hitSlop={8}>
-            <Text style={[styles.ignore, ignoring && styles.dim]}>{ignoring ? 'Skipping…' : 'Skip this change'}</Text>
-          </TouchableOpacity>
+          </PressableScale>
+          <PressableScale
+            onPress={handleIgnore}
+            disabled={ignoring}
+            hitSlop={8}
+            style={styles.footerBtn}
+            accessibilityRole="button"
+          >
+            <Ionicons name="close-circle-outline" size={16} color={colors.danger} />
+            <Text style={styles.ignore}>{ignoring ? 'Skipping…' : 'Skip this change'}</Text>
+          </PressableScale>
         </View>
       }
     />
@@ -108,43 +131,70 @@ function DiffRow({ diff }: { diff: HoldingDiff }) {
   const up = diff.newPct > diff.oldPct;
   const tone = diff.type === 'removed' ? colors.danger : up ? colors.success : colors.danger;
   const icon: keyof typeof Ionicons.glyphMap =
-    diff.type === 'added' ? 'add-circle' : diff.type === 'removed' ? 'remove-circle' : up ? 'arrow-up' : 'arrow-down';
+    diff.type === 'added' ? 'add' : diff.type === 'removed' ? 'remove' : up ? 'arrow-up' : 'arrow-down';
+  const label =
+    diff.type === 'added'
+      ? `New · ${diff.newPct.toFixed(1)}%`
+      : diff.type === 'removed'
+        ? `${diff.oldPct.toFixed(1)}% → removed`
+        : `${diff.oldPct.toFixed(1)}% → ${diff.newPct.toFixed(1)}%`;
   return (
-    <View style={styles.diffRow}>
-      <Ionicons name={icon} size={14} color={tone} />
+    <View style={styles.diffRow} accessible accessibilityLabel={`${diff.ticker}: ${label}`}>
+      <View style={[styles.diffIcon, { backgroundColor: tone === colors.success ? colors.tealSoft : colors.dangerSoft }]}>
+        <Ionicons name={icon} size={13} color={tone} />
+      </View>
       <Text style={[styles.diffTicker, diff.type === 'removed' && styles.struck]}>{diff.ticker}</Text>
-      <Text style={[styles.diffPct, { color: tone }]}>
-        {diff.type === 'added'
-          ? `new · ${diff.newPct.toFixed(1)}%`
-          : diff.type === 'removed'
-            ? `${diff.oldPct.toFixed(1)}% → removed`
-            : `${diff.oldPct.toFixed(1)}% → ${diff.newPct.toFixed(1)}%`}
-      </Text>
+      <Text style={[styles.diffPct, typography.number, { color: tone }]}>{label}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   changes: {
-    backgroundColor: colors.background,
+    backgroundColor: colors.surfaceRaised,
     borderRadius: radius.md,
-    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 4,
     marginBottom: spacing.md,
-    gap: 6,
   },
-  changesTitle: { ...typography.caption, color: colors.textPrimary, fontWeight: '600' },
-  expiry: { fontWeight: '400', color: colors.textMuted },
-  diffRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  diffTicker: { ...typography.caption, fontWeight: '600', color: colors.textPrimary, width: 64 },
+  changesHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.xs,
+  },
+  changesTitle: { ...typography.callout, color: colors.textPrimary, fontWeight: '600' },
+  expiryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.surface,
+    borderRadius: radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  expiry: { ...typography.caption, fontSize: 12, color: colors.textMuted },
+  hairline: { height: StyleSheet.hairlineWidth, backgroundColor: colors.borderStrong, marginLeft: 32 },
+  diffRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 2, paddingVertical: 9 },
+  diffIcon: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  diffTicker: { ...typography.callout, fontWeight: '600', color: colors.textPrimary, flex: 1 },
   struck: { textDecorationLine: 'line-through', color: colors.textMuted },
-  diffPct: { ...typography.caption, fontWeight: '500' },
+  diffPct: { ...typography.caption, fontWeight: '600' },
   footer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginTop: spacing.md,
+    gap: spacing.sm,
+  },
+  footerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: spacing.sm,
     paddingHorizontal: spacing.xs,
   },
-  snooze: { ...typography.caption, color: colors.textMuted, fontWeight: '500' },
-  ignore: { ...typography.caption, color: colors.danger, fontWeight: '500' },
-  dim: { opacity: 0.4 },
+  snooze: { ...typography.caption, color: colors.textSecondary, fontWeight: '600' },
+  ignore: { ...typography.caption, color: colors.danger, fontWeight: '600' },
 });

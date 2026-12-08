@@ -156,8 +156,8 @@ Subscription-exempt users pass these checks unconditionally.
 |---|---|---|
 | Dashboard | `(tabs)/index.tsx` | Shows the user's followed portfolios as cards. Also surfaces pending rebalance events that require the user's confirm/reject action. Pull-to-refresh syncs both lists. |
 | Marketplace | `(tabs)/marketplace.tsx` | Paginated list of all active (public) portfolios not yet joined by the user. Requires an active subscription to view and join. Shows a "Join" button per portfolio. |
-| Trades | `(tabs)/trades.tsx` | Paginated, infinite-scroll trade history for the authenticated user. Shows ticker, action (BUY/SELL), quantity, price, status badge, and date. |
-| Settings | `(tabs)/settings.tsx` | Profile management, subscription status and purchase flow (iOS IAP), brokerage connections (connect/disconnect via OAuth), biometric auth toggle, change password, delete account, and logout. |
+| Activity | `(tabs)/trades.tsx` | Paginated, infinite-scroll trade history grouped by day. Shows ticker, action (BUY/SELL), quantity, price, status badge, and time. |
+| Account | `(tabs)/settings.tsx` | Profile management, subscription status and purchase flow (iOS IAP), brokerage connections (connect/disconnect via OAuth), biometric auth toggle, change password, delete account, and logout. |
 
 #### Portfolio Detail
 
@@ -187,6 +187,13 @@ Subscription-exempt users pass these checks unconditionally.
 | Changelog | `admin/changelog.tsx` | Paginated audit log of all admin actions (create/update/delete events on users and portfolios). Each entry shows actor, entity type/ID, action, detail string, and timestamp. |
 | Error Logs | `admin/logs.tsx` | Paginated server-side error log entries with severity level, message, optional detail, and timestamp. |
 | Trackers | `admin/congress.tsx` | Congress and 13F fetch status and "Fetch now", create a tracker from a member, a group or a fund (CIK or preset), review drafts (diff, warnings, method) and publish (step-up) or discard. |
+
+### Design system
+- Dark theme from the logo (`helpers/designTokens.ts`): near-black background, quiet surfaces, blue (`accent`) for actions, teal (`success`) for gains, red for losses. Use tokens, never hex values in screens.
+- Motion (`helpers/motion.ts`): shared durations and curves, `prefersReducedMotion()` / `useReducedMotion()` (every animation must have a still fallback), and `haptic.tap/select/success/error`.
+- Building blocks in `components/ui/`: `Screen` (title, back, `tab`, `keyboard`, pinned `footer`), `Card`, `Badge`, `Callout`, `ListGroup`/`ListRow`, `TextField`, `PrimaryButton` (`primary` | `secondary` | `ghost` | `danger`), `SegmentedControl`, `Skeleton`/`SkeletonCard`/`EmptyState`, `Reveal`, `PressableScale`, and the floating `TabBar` (Home, Explore, Activity, Account). Auth screens share `components/auth/AuthScaffold.tsx`.
+- `components/brand/LogoMark.tsx` draws the mark as vector art; `AnimatedLogoMark` is the sign-in intro (full once per launch, tap to skip).
+- One primary action per screen; validation errors show under the field, server errors as a `Toast`.
 
 ---
 

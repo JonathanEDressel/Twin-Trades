@@ -1,19 +1,21 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
+  Pressable,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   adminFetchPortfolios,
@@ -24,6 +26,12 @@ import {
 import { AdminPortfolio } from '@/models/Portfolio';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
 import { Toast } from '@/components/ui/Toast';
+import { IconButton, Screen } from '@/components/ui/Screen';
+import { Badge } from '@/components/ui/Card';
+import { TextField } from '@/components/ui/TextField';
+import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { PressableScale } from '@/components/ui/PressableScale';
+import { EmptyState, SkeletonCard } from '@/components/ui/Skeleton';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { formatCurrency, formatPercent } from '@/helpers/formatters';
 
@@ -37,13 +45,12 @@ export default function AdminPortfoliosScreen() {
   const [draftDescription, setDraftDescription] = useState('');
   const [draftIconUrl, setDraftIconUrl] = useState('');
 
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, refetch } =
+  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, isRefetching, refetch } =
     useInfiniteQuery({
       queryKey: ['admin-portfolios'],
       queryFn: ({ pageParam = 1 }) => adminFetchPortfolios(pageParam as number, PAGE_SIZE),
       initialPageParam: 1,
-      getNextPageParam: (last, all) =>
-        last.portfolios.length === PAGE_SIZE ? all.length + 1 : undefined,
+      getNextPageParam: (last, all) => (last.portfolios.length === PAGE_SIZE ? all.length + 1 : undefined),
     });
 
   const portfolios = data?.pages.flatMap((p) => p.portfolios) ?? [];
@@ -102,50 +109,39 @@ export default function AdminPortfoliosScreen() {
       .map((h) => `${h.ticker} ${h.target_pct}%`)
       .join(' · ');
     const moreCount = p.holdings.length > 4 ? p.holdings.length - 4 : 0;
+    const ret = p.return_1m != null ? parseFloat(p.return_1m) : null;
 
     return (
-      <TouchableOpacity
-        style={styles.card}
-        onPress={() => router.push(`/(app)/admin/portfolios/${p.id}` as any)}
-        activeOpacity={0.8}
-      >
-        {p.icon_url ? (
-          <Image
-            source={{ uri: p.icon_url }}
-            style={styles.cardImage}
-            resizeMode="cover"
-          />
-        ) : null}
-        <View style={styles.cardTop}>
-          <View style={styles.cardTitleRow}>
-            <Text style={styles.portfolioName} numberOfLines={1}>
-              {p.name}
-            </Text>
-            <View
-              style={[
-                styles.badge,
-                {
-                  borderColor: p.is_active ? colors.success : colors.textMuted,
-                  backgroundColor: (p.is_active ? colors.success : colors.textMuted) + '22',
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.badgeText,
-                  { color: p.is_active ? colors.success : colors.textMuted },
-                ]}
-              >
-                {p.is_active ? 'Active' : 'Inactive'}
-              </Text>
+      <View style={styles.card}>
+        <PressableScale
+          onPress={() => router.push(`/(app)/admin/portfolios/${p.id}` as any)}
+          scaleTo={0.985}
+          accessibilityRole="button"
+          accessibilityLabel={`Edit ${p.name}`}
+        >
+          <View style={styles.cardTop}>
+            {p.icon_url ? (
+              <Image source={{ uri: p.icon_url }} style={styles.icon} resizeMode="cover" />
+            ) : (
+              <View style={styles.iconFallback}>
+                <Text style={styles.iconLetter}>{p.name.charAt(0).toUpperCase()}</Text>
+              </View>
+            )}
+            <View style={{ flex: 1 }}>
+              <View style={styles.titleRow}>
+                <Text style={styles.portfolioName} numberOfLines={1}>
+                  {p.name}
+                </Text>
+                <Badge label={p.is_active ? 'Active' : 'Inactive'} tone={p.is_active ? 'success' : 'neutral'} />
+              </View>
+              {p.description ? (
+                <Text style={styles.description} numberOfLines={2}>
+                  {p.description}
+                </Text>
+              ) : null}
             </View>
+            <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
           </View>
-
-          {p.description ? (
-            <Text style={styles.description} numberOfLines={2}>
-              {p.description}
-            </Text>
-          ) : null}
 
           {topHoldings ? (
             <Text style={styles.holdingsSummary} numberOfLines={1}>
@@ -155,298 +151,231 @@ export default function AdminPortfoliosScreen() {
           ) : (
             <Text style={styles.noHoldings}>No holdings set</Text>
           )}
-        </View>
 
-        <View style={styles.statsRow}>
-          <View style={styles.stat}>
-            <Text style={styles.statLabel}>Users</Text>
-            <Text style={styles.statValue}>{p.user_count}</Text>
-          </View>
-          <View style={styles.stat}>
-            <Text style={styles.statLabel}>Invested</Text>
-            <Text style={styles.statValue}>{formatCurrency(p.total_invested)}</Text>
-          </View>
-          {p.return_1m != null ? (
+          <View style={styles.statsRow}>
             <View style={styles.stat}>
-              <Text style={styles.statLabel}>1M Return</Text>
-              <Text
-                style={[
-                  styles.statValue,
-                  { color: parseFloat(p.return_1m) >= 0 ? colors.success : colors.danger },
-                ]}
-              >
-                {formatPercent(p.return_1m)}
-              </Text>
+              <Text style={styles.statLabel}>Users</Text>
+              <Text style={styles.statValue}>{p.user_count}</Text>
             </View>
-          ) : null}
-        </View>
+            <View style={styles.stat}>
+              <Text style={styles.statLabel}>Invested</Text>
+              <Text style={styles.statValue}>{formatCurrency(p.total_invested)}</Text>
+            </View>
+            {ret !== null ? (
+              <View style={styles.stat}>
+                <Text style={styles.statLabel}>1M Return</Text>
+                <Text style={[styles.statValue, { color: ret >= 0 ? colors.success : colors.danger }]}>
+                  {formatPercent(p.return_1m!)}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </PressableScale>
 
         <View style={styles.cardActions}>
-          <TouchableOpacity
+          <Pressable
             style={styles.actionBtn}
             onPress={() => toggleMutation.mutate(p.id)}
+            accessibilityRole="button"
+            hitSlop={4}
           >
-            <Text
-              style={[
-                styles.actionText,
-                { color: p.is_active ? colors.warning : colors.success },
-              ]}
-            >
+            <Ionicons
+              name={p.is_active ? 'eye-off-outline' : 'eye-outline'}
+              size={15}
+              color={p.is_active ? colors.warning : colors.success}
+            />
+            <Text style={[styles.actionText, { color: p.is_active ? colors.warning : colors.success }]}>
               {p.is_active ? 'Deactivate' : 'Activate'}
             </Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.actionBtn} onPress={() => confirmDelete(p)}>
+          </Pressable>
+          <View style={styles.actionDivider} />
+          <Pressable style={styles.actionBtn} onPress={() => confirmDelete(p)} accessibilityRole="button" hitSlop={4}>
+            <Ionicons name="trash-outline" size={15} color={colors.danger} />
             <Text style={[styles.actionText, { color: colors.danger }]}>Delete</Text>
-          </TouchableOpacity>
+          </Pressable>
         </View>
-      </TouchableOpacity>
+      </View>
     );
   }
 
-  const isBusy =
-    isLoading ||
-    createMutation.isPending ||
-    toggleMutation.isPending ||
-    deleteMutation.isPending;
+  const isBusy = createMutation.isPending || toggleMutation.isPending || deleteMutation.isPending;
 
   return (
-    <SafeAreaView style={styles.safe}>
-      {isBusy && <LoadingOverlay />}
-      {toast && (
-        <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
-      )}
-
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={8}>
-          <Text style={styles.backText}>← Back</Text>
-        </TouchableOpacity>
-        <Text style={styles.title}>Portfolios</Text>
-        <TouchableOpacity onPress={() => setShowCreate(true)} style={styles.newBtn}>
-          <Text style={styles.newBtnText}>+ New</Text>
-        </TouchableOpacity>
-      </View>
-
+    <Screen
+      title="Portfolios"
+      scroll={false}
+      right={<IconButton name="add" label="New portfolio" onPress={() => setShowCreate(true)} />}
+    >
       <FlatList
         data={portfolios}
         keyExtractor={(p) => String(p.id)}
         renderItem={renderItem}
         contentContainerStyle={styles.list}
+        showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={false} onRefresh={refetch} tintColor={colors.accent} />
+          <RefreshControl refreshing={isRefetching && !isFetchingNextPage} onRefresh={refetch} tintColor={colors.textMuted} />
         }
         onEndReached={() => {
           if (hasNextPage && !isFetchingNextPage) fetchNextPage();
         }}
         onEndReachedThreshold={0.3}
         ListEmptyComponent={
-          !isLoading ? (
-            <Text style={styles.emptyText}>No portfolios yet. Tap + New to create one.</Text>
-          ) : null
+          isLoading ? (
+            <View>
+              {[0, 1, 2].map((i) => (
+                <SkeletonCard key={i} lines={3} />
+              ))}
+            </View>
+          ) : (
+            <EmptyState
+              icon="briefcase-outline"
+              title="No portfolios yet"
+              message="Create one to start building its holdings."
+              action={<PrimaryButton title="New portfolio" onPress={() => setShowCreate(true)} />}
+            />
+          )
         }
-        ListFooterComponent={
-          isFetchingNextPage ? (
-            <Text style={styles.loadingMore}>Loading more…</Text>
-          ) : null
-        }
+        ListFooterComponent={isFetchingNextPage ? <ActivityIndicator color={colors.textMuted} style={styles.more} /> : null}
       />
 
-      {/* Create Portfolio Modal */}
-      <Modal visible={showCreate} animationType="slide" transparent>
-        <View style={styles.modalBackdrop}>
-          <ScrollView
-            contentContainerStyle={styles.modalScroll}
-            keyboardShouldPersistTaps="handled"
-          >
-            <View style={styles.modal}>
-              <Text style={styles.modalTitle}>New Portfolio</Text>
+      {/* Create sheet */}
+      <Modal visible={showCreate} animationType="slide" transparent onRequestClose={() => setShowCreate(false)}>
+        <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <View style={styles.backdrop} />
+          <View style={styles.sheet}>
+            <View style={styles.grabber} />
+            <ScrollView keyboardShouldPersistTaps="handled" bounces={false} showsVerticalScrollIndicator={false}>
+              <Text style={styles.sheetTitle}>New portfolio</Text>
 
-              <Text style={styles.label}>Name *</Text>
-              <TextInput
-                style={styles.input}
+              <TextField
+                label="Name *"
                 value={draftName}
                 onChangeText={setDraftName}
                 placeholder="e.g. Tech Growth"
-                placeholderTextColor={colors.textMuted}
                 maxLength={200}
               />
-
-              <Text style={styles.label}>Description</Text>
-              <TextInput
-                style={[styles.input, styles.multiline]}
+              <TextField
+                label="Description"
                 value={draftDescription}
                 onChangeText={setDraftDescription}
                 placeholder="Optional description"
-                placeholderTextColor={colors.textMuted}
                 multiline
                 numberOfLines={3}
+                style={styles.multiline}
               />
-
-              <Text style={styles.label}>Icon URL</Text>
-              <TextInput
-                style={styles.input}
+              <TextField
+                label="Icon URL"
                 value={draftIconUrl}
                 onChangeText={setDraftIconUrl}
                 placeholder="https://…"
-                placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 keyboardType="url"
               />
 
               <View style={styles.modalActions}>
-                <TouchableOpacity
-                  style={styles.cancelBtn}
+                <PrimaryButton
+                  title="Cancel"
+                  variant="secondary"
+                  style={{ flex: 1 }}
                   onPress={() => {
                     setShowCreate(false);
                     resetDraft();
                   }}
-                >
-                  <Text style={styles.cancelText}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.confirmBtn, { opacity: draftName.trim() ? 1 : 0.45 }]}
+                />
+                <PrimaryButton
+                  title="Create"
+                  style={{ flex: 1 }}
+                  loading={createMutation.isPending}
+                  disabled={!draftName.trim() || createMutation.isPending}
                   onPress={() => {
                     if (draftName.trim()) createMutation.mutate();
                   }}
-                  disabled={!draftName.trim() || createMutation.isPending}
-                >
-                  <Text style={styles.confirmText}>Create</Text>
-                </TouchableOpacity>
+                />
               </View>
-            </View>
-          </ScrollView>
-        </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
-    </SafeAreaView>
+
+      {isBusy && <LoadingOverlay />}
+      {toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  backText: { ...typography.body, color: colors.accent },
-  title: { ...typography.headline, color: colors.textPrimary },
-  newBtn: {
-    backgroundColor: colors.accent,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 6,
-  },
-  newBtnText: { ...typography.caption, color: '#fff', fontWeight: '600' as const },
-  list: { padding: spacing.md, gap: spacing.sm },
+  list: { paddingBottom: spacing.xl },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.md,
+    marginBottom: spacing.sm + 4,
   },
-  cardTop: { marginBottom: spacing.sm },
-  cardTitleRow: {
-    flexDirection: 'row',
+  cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm + 4 },
+  icon: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surfaceRaised },
+  iconFallback: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.surfaceRaised,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    marginBottom: spacing.xs,
+    justifyContent: 'center',
   },
-  portfolioName: { ...typography.headline, color: colors.textPrimary, flex: 1 },
-  badge: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-  },
-  badgeText: { ...typography.caption, fontWeight: '600' as const },
-  description: { ...typography.caption, color: colors.textMuted, marginBottom: spacing.xs },
-  holdingsSummary: { ...typography.caption, color: colors.accent },
-  noHoldings: { ...typography.caption, color: colors.textMuted, fontStyle: 'italic' as const },
+  iconLetter: { ...typography.headline, color: colors.textSecondary },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  portfolioName: { ...typography.headline, color: colors.textPrimary, flexShrink: 1 },
+  description: { ...typography.caption, color: colors.textMuted, marginTop: 4, lineHeight: 18 },
+  holdingsSummary: { ...typography.caption, color: colors.textSecondary, marginTop: spacing.sm + 4 },
+  noHoldings: { ...typography.caption, color: colors.textMuted, fontStyle: 'italic', marginTop: spacing.sm + 4 },
   statsRow: {
     flexDirection: 'row',
     gap: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: spacing.sm,
-    marginBottom: spacing.sm,
+    marginTop: spacing.sm + 4,
+    paddingTop: spacing.sm + 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderStrong,
   },
   stat: { flex: 1 },
-  statLabel: { ...typography.caption, color: colors.textMuted },
-  statValue: { ...typography.body, color: colors.textPrimary, fontWeight: '600' as const },
+  statLabel: { ...typography.overline, color: colors.textMuted },
+  statValue: { ...typography.callout, ...typography.number, color: colors.textPrimary, fontWeight: '600', marginTop: 3 },
   cardActions: {
     flexDirection: 'row',
-    gap: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
+    alignItems: 'center',
+    marginTop: spacing.sm + 4,
     paddingTop: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderStrong,
   },
-  actionBtn: { flex: 1, alignItems: 'center' as const, padding: spacing.xs },
-  actionText: { ...typography.caption, fontWeight: '600' as const },
-  cardImage: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    marginBottom: spacing.sm,
-    alignSelf: 'center' as const,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  emptyText: {
-    ...typography.body,
-    color: colors.textMuted,
-    textAlign: 'center' as const,
-    marginTop: spacing.xl,
-  },
-  loadingMore: {
-    ...typography.caption,
-    color: colors.textMuted,
-    textAlign: 'center' as const,
-    padding: spacing.md,
-  },
-  // Modal
-  modalBackdrop: { flex: 1, backgroundColor: '#00000080', justifyContent: 'flex-end' as const },
-  modalScroll: { justifyContent: 'flex-end' as const, flexGrow: 1 },
-  modal: {
+  actionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 6 },
+  actionDivider: { width: StyleSheet.hairlineWidth, alignSelf: 'stretch', backgroundColor: colors.borderStrong },
+  actionText: { ...typography.caption, fontWeight: '600' },
+  more: { marginVertical: spacing.md },
+
+  // Sheet
+  modalRoot: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.overlay },
+  sheet: {
     backgroundColor: colors.surface,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
-    padding: spacing.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
     paddingBottom: spacing.xl,
+    maxHeight: '90%',
   },
-  modalTitle: { ...typography.headline, color: colors.textPrimary, marginBottom: spacing.md },
-  label: { ...typography.caption, color: colors.textMuted, marginBottom: spacing.xs },
-  input: {
-    backgroundColor: colors.card,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    color: colors.textPrimary,
-    padding: spacing.sm,
-    ...typography.body,
-    marginBottom: spacing.sm,
+  grabber: {
+    alignSelf: 'center',
+    width: 36,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: colors.borderStrong,
+    marginBottom: spacing.md,
   },
-  multiline: { height: 80, textAlignVertical: 'top' as const },
+  sheetTitle: { ...typography.headline, color: colors.textPrimary, marginBottom: spacing.md },
+  multiline: { minHeight: 80, textAlignVertical: 'top' },
   modalActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
-  cancelBtn: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    alignItems: 'center' as const,
-  },
-  cancelText: { ...typography.body, color: colors.textMuted },
-  confirmBtn: {
-    flex: 1,
-    backgroundColor: colors.accent,
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    alignItems: 'center' as const,
-  },
-  confirmText: { ...typography.body, color: '#fff', fontWeight: '600' as const },
 });

@@ -1,39 +1,50 @@
 import React, { useEffect, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-} from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { requestOtp, verifyOtp } from '@/services/auth';
 import { useAuthStore } from '@/stores/authStore';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
-import { colors, spacing, typography, radius } from '@/helpers/designTokens';
+import { AuthScaffold, Step, authStyles } from '@/components/auth/AuthScaffold';
+import { CodeInput } from '@/components/auth/CodeInput';
+import { RequestOtpPayload } from '@/models/AuthToken';
+import { colors, spacing } from '@/helpers/designTokens';
 import { ApiError } from '@/services/api/errors';
 
+type OtpPurpose = 'login_2fa' | 'password_reset';
+const CODE_LENGTH = 6;
+const RESEND_SECONDS = 30;
+
 export default function VerifyOtpScreen() {
-  const { purpose } = useLocalSearchParams<{ purpose: string }>();
+  const params = useLocalSearchParams<{ purpose?: string }>();
+  // Only the two purposes the API knows; anything else is treated as sign-in 2FA.
+  const purpose: OtpPurpose = params.purpose === 'password_reset' ? 'password_reset' : 'login_2fa';
   const user = useAuthStore((s) => s.user);
 
   const [otp, setOtp] = useState('');
+  const [error, setError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
-  const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(
-    null
-  );
+  const [wait, setWait] = useState(RESEND_SECONDS);
+  const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
 
   useEffect(() => {
     sendCode();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (wait <= 0) return;
+    const t = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
+
+  // The API's request-otp accepts login_2fa and step_up only; password-reset codes come from /auth/forgot-password.
+  const requestPayload = { purpose } as RequestOtpPayload;
+
   async function sendCode() {
     try {
-      await requestOtp({ purpose: purpose ?? 'login_2fa' });
+      await requestOtp(requestPayload);
     } catch {
       setToast({ message: 'Failed to send verification code.', variant: 'error' });
     }
@@ -42,7 +53,10 @@ export default function VerifyOtpScreen() {
   async function handleResend() {
     setResending(true);
     try {
-      await requestOtp({ purpose: purpose ?? 'login_2fa' });
+      await requestOtp(requestPayload);
+      setOtp('');
+      setError(false);
+      setWait(RESEND_SECONDS);
       setToast({ message: 'A new code has been sent.', variant: 'success' });
     } catch (err) {
       const message = err instanceof ApiError ? err.userMessage : 'Failed to resend code.';
@@ -52,18 +66,23 @@ export default function VerifyOtpScreen() {
     }
   }
 
-  async function handleVerify() {
-    if (!otp.trim()) {
+  async function handleVerify(code: string = otp) {
+    if (loading) return;
+    if (!code.trim()) {
+      setError(true);
       setToast({ message: 'Please enter the verification code.', variant: 'error' });
       return;
     }
 
     setLoading(true);
+    setError(false);
     try {
-      await verifyOtp({ otp: otp.trim(), purpose: purpose ?? 'login_2fa' });
+      await verifyOtp({ otp: code.trim(), purpose });
       setToast({ message: 'Verified successfully.', variant: 'success' });
       setTimeout(() => router.replace('/(app)/(tabs)/'), 1000);
     } catch (err) {
+      setError(true);
+      setOtp('');
       const message = err instanceof ApiError ? err.userMessage : 'Verification failed.';
       setToast({ message, variant: 'error' });
     } finally {
@@ -72,72 +91,52 @@ export default function VerifyOtpScreen() {
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <Text style={styles.title}>Verify your identity</Text>
-        <Text style={styles.subtitle}>
-          A 6-digit code was sent to {user?.email ?? 'your email'}. Enter it below.
+    <AuthScaffold
+      title="Enter your code"
+      subtitle={
+        <Text style={[authStyles.body, { marginTop: spacing.sm }]}>
+          We sent a 6-digit code to <Text style={authStyles.strong}>{user?.email ?? 'your email'}</Text>.
         </Text>
-
-        <TextInput
-          style={styles.input}
-          placeholder="6-digit code"
-          placeholderTextColor={colors.authTextMuted}
-          keyboardType="number-pad"
-          maxLength={6}
+      }
+      overlay={toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
+    >
+      <Step index={0}>
+        <CodeInput
           value={otp}
-          onChangeText={setOtp}
-          onSubmitEditing={handleVerify}
+          length={CODE_LENGTH}
+          onChange={(v) => {
+            setOtp(v);
+            if (error) setError(false);
+          }}
+          onComplete={(code) => handleVerify(code)}
+          error={error}
         />
-
-        <PrimaryButton
-          title="Verify"
-          loading={loading}
-          onPress={handleVerify}
-          style={styles.btn}
-        />
-
-        <PrimaryButton
-          title={resending ? 'Sending…' : 'Resend code'}
-          loading={resending}
-          onPress={handleResend}
-          style={styles.resendBtn}
-        />
-      </ScrollView>
-
-      {toast && (
-        <Toast
-          message={toast.message}
-          variant={toast.variant}
-          visible
-          onHide={() => setToast(null)}
-        />
-      )}
-    </KeyboardAvoidingView>
+      </Step>
+      <Step index={1}>
+        <View style={authStyles.actions}>
+          <PrimaryButton
+            title="Verify"
+            loading={loading}
+            disabled={otp.length < CODE_LENGTH}
+            onPress={() => handleVerify()}
+          />
+        </View>
+        <View style={styles.resend}>
+          {wait > 0 ? (
+            <Text style={authStyles.muted}>You can resend a code in {wait}s</Text>
+          ) : (
+            <Pressable onPress={handleResend} disabled={resending} hitSlop={8} accessibilityRole="button">
+              <Text style={[authStyles.link, resending && { color: colors.textMuted }]}>
+                {resending ? 'Sending…' : 'Resend code'}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      </Step>
+    </AuthScaffold>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.primary },
-  container: { flexGrow: 1, padding: spacing.lg, justifyContent: 'center' },
-  title: { ...typography.title, color: colors.authTextPrimary, marginBottom: spacing.xs },
-  subtitle: { ...typography.body, color: colors.authTextMuted, marginBottom: spacing.xl },
-  input: {
-    backgroundColor: colors.authSurface,
-    color: colors.authTextPrimary,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.authBorder,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 4,
-    marginBottom: spacing.sm,
-    fontSize: 16,
-    letterSpacing: 6,
-    textAlign: 'center',
-  },
-  btn: { marginTop: spacing.sm },
-  resendBtn: { marginTop: spacing.md, opacity: 0.7 },
+  resend: { alignItems: 'center', marginTop: spacing.lg, minHeight: 20 },
 });

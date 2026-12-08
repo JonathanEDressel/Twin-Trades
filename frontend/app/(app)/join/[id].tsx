@@ -1,18 +1,14 @@
+/**
+ * Start following a portfolio: plan (if needed) → brokerage account → amount → review.
+ *
+ * One question per step, with a thin progress bar on top. Nothing is bought here: the
+ * amount step opens TradeReviewSheet (preview, acknowledgement, Face ID, swipe), and the
+ * membership is created only when that batch is confirmed.
+ */
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchPortfolioDetail } from '@/services/portfolio';
 import { fetchEntitlement, fetchSubscriptionStatus } from '@/services/subscription';
@@ -23,8 +19,15 @@ import { fetchProducts, purchaseProduct, restorePurchases } from '@/services/iap
 import { setPendingJoin } from '@/services/joinContext';
 import { useAuthStore } from '@/stores/authStore';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { PressableScale } from '@/components/ui/PressableScale';
+import { Reveal } from '@/components/ui/Reveal';
+import { Screen, BackButton, SectionLabel } from '@/components/ui/Screen';
+import { Badge, Callout, Card } from '@/components/ui/Card';
+import { ListGroup, ListRow } from '@/components/ui/ListRow';
 import { Toast } from '@/components/ui/Toast';
-import { colors, radius, shadow, spacing, typography } from '@/helpers/designTokens';
+import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { duration, easing, haptic, prefersReducedMotion } from '@/helpers/motion';
+import { formatCurrency } from '@/helpers/formatters';
 import { BrokerageConnection } from '@/models/Brokerage';
 import { PortfolioHolding } from '@/models/Portfolio';
 import { PreviewRequest, TradeReceipt } from '@/models/TradeBatch';
@@ -37,10 +40,12 @@ const BROKERAGE_LABELS: Record<string, string> = {
   alpaca: 'Alpaca',
   schwab: 'Charles Schwab',
   webull: 'Webull',
+  fidelity: 'Fidelity',
   simulated: 'Simulated (Test)',
 };
 
 const DEFAULT_MIN_INVESTMENT = 100;
+const QUICK_AMOUNTS = [250, 500, 1000];
 
 export default function JoinFlowScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -239,13 +244,25 @@ export default function JoinFlowScreen() {
     return dollars.toFixed(2);
   }
 
-  // ── Render helpers ─────────────────────────────────────────────────────────
+  // ── Stepper ────────────────────────────────────────────────────────────────
 
-  if (loadingPortfolio || !portfolio) {
+  // Subscribed users skip the plan step, so their flow has two steps.
+  const flow: Step[] = hasAutoStepped.current ? ['brokerage', 'invest'] : ['subscription', 'brokerage', 'invest'];
+  const stepIndex = flow.indexOf(step);
+
+  // ── Render ─────────────────────────────────────────────────────────────────
+
+  const toastView = toast && (
+    <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
+  );
+
+  const deciding = step === 'subscription' && (loadingSub || loadingEntitlement) && !hasAutoStepped.current;
+
+  if (loadingPortfolio || !portfolio || deciding) {
     return (
-      <SafeAreaView style={styles.safe}>
-        <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.xl }} />
-      </SafeAreaView>
+      <Screen>
+        <ActivityIndicator color={colors.textPrimary} style={{ marginTop: spacing.xl }} />
+      </Screen>
     );
   }
 
@@ -253,58 +270,62 @@ export default function JoinFlowScreen() {
 
   if (step === 'subscription') {
     return (
-      <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.container}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Text style={styles.backText}>← Back</Text>
-          </TouchableOpacity>
+      <View style={styles.fill}>
+        <Screen back={false}>
+          <StepHeader index={stepIndex} total={flow.length} portfolioName={portfolio.name} />
+          <Reveal key="subscription">
+            <Text style={styles.stepTitle}>Choose a plan</Text>
+            <Text style={styles.stepSubtitle}>
+              An active subscription is needed to follow a portfolio's holdings.
+            </Text>
 
-          <Text style={styles.stepTitle}>Subscribe to Continue</Text>
-          <Text style={styles.stepSubtitle}>
-            An active subscription is required to clone a portfolio's holdings.
-          </Text>
+            {Platform.OS !== 'ios' ? (
+              <Callout tone="neutral" icon="phone-portrait-outline">
+                Subscriptions are available on iOS only, through the App Store.
+              </Callout>
+            ) : iapProducts.length === 0 ? (
+              <Card style={styles.centerCard}>
+                <ActivityIndicator color={colors.textPrimary} />
+                <Text style={styles.muted}>Loading plans…</Text>
+              </Card>
+            ) : (
+              <View style={{ gap: spacing.sm + 2 }}>
+                {iapProducts.map((product: any, i: number) => (
+                  <Reveal key={product.productId} delay={i * 60}>
+                    <PressableScale
+                      style={styles.planCard}
+                      onPress={() => handlePurchase(product.productId)}
+                      disabled={purchasing}
+                      haptics
+                      accessibilityRole="button"
+                      accessibilityLabel={`${product.title}, ${product.localizedPrice ?? product.price}`}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.planName}>{product.title}</Text>
+                        <Text style={styles.planPrice}>{product.localizedPrice ?? product.price}</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                    </PressableScale>
+                  </Reveal>
+                ))}
+              </View>
+            )}
 
-          {Platform.OS !== 'ios' ? (
-            <View style={styles.card}>
-              <Text style={styles.cardText}>
-                Subscriptions are available on iOS only via the App Store.
-              </Text>
-            </View>
-          ) : iapProducts.length === 0 ? (
-            <View style={styles.card}>
-              <Text style={styles.cardText}>Loading available plans…</Text>
-              <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.sm }} />
-            </View>
-          ) : (
-            iapProducts.map((product: any) => (
-              <TouchableOpacity
-                key={product.productId}
-                style={styles.planCard}
-                onPress={() => handlePurchase(product.productId)}
+            {Platform.OS === 'ios' && (
+              <PrimaryButton
+                title="Restore purchases"
+                variant="ghost"
+                onPress={handleRestore}
                 disabled={purchasing}
-              >
-                <View>
-                  <Text style={styles.planName}>{product.title}</Text>
-                  <Text style={styles.planPrice}>{product.localizedPrice ?? product.price}</Text>
-                </View>
-                <Text style={styles.planArrow}>→</Text>
-              </TouchableOpacity>
-            ))
-          )}
+                style={{ marginTop: spacing.md }}
+              />
+            )}
 
-          {Platform.OS === 'ios' && (
-            <TouchableOpacity style={styles.restoreBtn} onPress={handleRestore} disabled={purchasing}>
-              <Text style={styles.restoreText}>Restore Purchases</Text>
-            </TouchableOpacity>
-          )}
-
-          {purchasing && <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.md }} />}
-        </ScrollView>
-
-        {toast && (
-          <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
-        )}
-      </SafeAreaView>
+            {purchasing && <ActivityIndicator color={colors.textPrimary} style={{ marginTop: spacing.md }} />}
+          </Reveal>
+        </Screen>
+        {toastView}
+      </View>
     );
   }
 
@@ -313,216 +334,250 @@ export default function JoinFlowScreen() {
   if (step === 'plan-full') {
     const slots = entitlement?.slots ?? 0;
     return (
-      <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.container}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Text style={styles.backText}>← Back</Text>
-          </TouchableOpacity>
-          <Text style={styles.stepTitle}>Your plan is full</Text>
-          <Text style={styles.stepSubtitle}>
+      <Screen footer={<PrimaryButton title="See plans" onPress={() => router.push('/(app)/settings/subscription')} />}>
+        <Reveal key="plan-full" style={styles.centered}>
+          <View style={[styles.bigIcon, { backgroundColor: colors.warningSoft }]}>
+            <Ionicons name="albums-outline" size={30} color={colors.warning} />
+          </View>
+          <Text style={[styles.stepTitle, styles.centerText]}>Your plan is full</Text>
+          <Text style={[styles.stepSubtitle, styles.centerText]}>
             Your {entitlement?.tier_name} plan covers {slots} {slots === 1 ? 'portfolio' : 'portfolios'} and you
             follow {entitlement?.used}. Upgrade to follow {portfolio?.name ?? 'this one'} too, or leave a portfolio
             first.
           </Text>
-          <PrimaryButton title="See plans" onPress={() => router.push('/(app)/settings/subscription')} />
-        </ScrollView>
-      </SafeAreaView>
+        </Reveal>
+      </Screen>
     );
   }
 
   // ── STEP: brokerage ────────────────────────────────────────────────────────
 
   if (step === 'brokerage') {
+    const connectable = availableSlugs
+      // SnapTrade always stays available so users can link additional
+      // accounts (and mirror the same portfolio on different brokerages).
+      .filter((slug) => slug === 'snaptrade' || !brokerages.some((c: BrokerageConnection) => c.brokerage_slug === slug));
+
     return (
-      <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.container}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Text style={styles.backText}>← Back</Text>
-          </TouchableOpacity>
+      <View style={styles.fill}>
+        <Screen
+          back={false}
+          footer={
+            <PrimaryButton title="Continue" disabled={selectedConnectionId === null} onPress={() => setStep('invest')} />
+          }
+        >
+          <StepHeader index={stepIndex} total={flow.length} portfolioName={portfolio.name} />
+          <Reveal key="brokerage">
+            <Text style={styles.stepTitle}>Which account should buy?</Text>
+            <Text style={styles.stepSubtitle}>
+              Pick a connected brokerage account or link a new one. Each portfolio needs at least{' '}
+              {formatCurrency(MIN_INVESTMENT)}.
+            </Text>
 
-          <Text style={styles.stepTitle}>Connect a Brokerage</Text>
-          <Text style={styles.stepSubtitle}>
-            Select an existing connection or link a new brokerage account. A $
-            {MIN_INVESTMENT} minimum investment applies per portfolio.
-          </Text>
+            {brokerages.length > 0 && (
+              <View style={{ gap: spacing.sm }}>
+                {brokerages.map((conn: BrokerageConnection, i: number) => {
+                  const isSelected = selectedConnectionId === conn.id;
+                  return (
+                    <Reveal key={conn.id} delay={i * 50}>
+                      <PressableScale
+                        style={[styles.connRow, isSelected && styles.connRowSelected]}
+                        scaleTo={0.985}
+                        onPress={() => {
+                          if (!isSelected) haptic.select();
+                          setSelectedConnectionId(conn.id);
+                        }}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: isSelected }}
+                      >
+                        <View style={styles.connIcon}>
+                          <Ionicons name="business-outline" size={18} color={colors.textSecondary} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.connSlug}>
+                            {conn.brokerage_name ?? BROKERAGE_LABELS[conn.brokerage_slug] ?? conn.brokerage_slug}
+                          </Text>
+                          {(conn.account_name || conn.account_number_masked) && (
+                            <Text style={styles.connAccount}>
+                              {conn.account_name ?? 'Account'}
+                              {conn.account_number_masked ? ` ${conn.account_number_masked}` : ''}
+                            </Text>
+                          )}
+                          {conn.can_trade === false && (
+                            <Badge label="Read-only" tone="warning" style={{ marginTop: 6 }} />
+                          )}
+                        </View>
+                        <View style={[styles.radio, isSelected && styles.radioOn]}>
+                          {isSelected && <View style={styles.radioDot} />}
+                        </View>
+                      </PressableScale>
+                    </Reveal>
+                  );
+                })}
+              </View>
+            )}
 
-          {brokerages.length > 0 && (
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>Your Connections</Text>
-              {brokerages.map((conn: BrokerageConnection) => {
-                const isSelected = selectedConnectionId === conn.id;
-                return (
-                  <TouchableOpacity
-                    key={conn.id}
-                    style={[styles.connRow, isSelected && styles.connRowSelected]}
-                    onPress={() => setSelectedConnectionId(conn.id)}
-                  >
-                    <View>
-                      <Text style={styles.connSlug}>
-                        {conn.brokerage_name ?? BROKERAGE_LABELS[conn.brokerage_slug] ?? conn.brokerage_slug}
-                      </Text>
-                      {(conn.account_name || conn.account_number_masked) && (
-                        <Text style={styles.connAccount}>
-                          {conn.account_name ?? 'Account'}
-                          {conn.account_number_masked ? ` ${conn.account_number_masked}` : ''}
-                        </Text>
-                      )}
-                    </View>
-                    {isSelected && <Text style={styles.checkmark}>✓</Text>}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
-
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>Connect New Brokerage</Text>
-            {availableSlugs
-              // SnapTrade always stays available so users can link additional
-              // accounts (and mirror the same portfolio on different brokerages).
-              .filter((slug) => slug === 'snaptrade' || !brokerages.some((c: BrokerageConnection) => c.brokerage_slug === slug))
-              .map((slug) => {
-                const connectLabel =
-                  slug === 'snaptrade'
-                    ? brokerages.length > 0
-                      ? 'Connect Another Account'
-                      : 'Connect a Brokerage Account'
-                    : `Connect ${BROKERAGE_LABELS[slug] ?? slug}`;
-                return (
-                  <PrimaryButton
-                    key={slug}
-                    title={connectingSlug === slug ? 'Connecting…' : connectLabel}
-                    variant="ghost"
-                    loading={connectingSlug === slug}
-                    onPress={() => handleConnectBrokerage(slug)}
-                    style={styles.brokerageBtn}
-                  />
-                );
-              })}
-          </View>
-
-          <PrimaryButton
-            title="Continue"
-            disabled={selectedConnectionId === null}
-            onPress={() => setStep('invest')}
-            style={styles.actionBtn}
-          />
-        </ScrollView>
-
-        {toast && (
-          <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
-        )}
-      </SafeAreaView>
+            {connectable.length > 0 && (
+              <>
+                <SectionLabel>Link a new account</SectionLabel>
+                <ListGroup>
+                  {connectable.map((slug) => {
+                    const connectLabel =
+                      slug === 'snaptrade'
+                        ? brokerages.length > 0
+                          ? 'Connect another account'
+                          : 'Connect a brokerage account'
+                        : `Connect ${BROKERAGE_LABELS[slug] ?? slug}`;
+                    const busy = connectingSlug === slug;
+                    return (
+                      <ListRow
+                        key={slug}
+                        title={busy ? 'Connecting…' : connectLabel}
+                        icon="link-outline"
+                        iconColor={colors.accent}
+                        onPress={connectingSlug ? undefined : () => handleConnectBrokerage(slug)}
+                        trailing={busy ? <ActivityIndicator color={colors.textMuted} size="small" /> : undefined}
+                        chevron={!busy}
+                      />
+                    );
+                  })}
+                </ListGroup>
+              </>
+            )}
+          </Reveal>
+        </Screen>
+        {toastView}
+      </View>
     );
   }
 
   // ── STEP: invest ───────────────────────────────────────────────────────────
 
   if (step === 'invest') {
+    const chips = Array.from(new Set([MIN_INVESTMENT, ...QUICK_AMOUNTS])).filter((v) => v >= MIN_INVESTMENT);
+    const tooLow = investAmount !== '' && parsedAmount < MIN_INVESTMENT;
+
     return (
-      <SafeAreaView style={styles.safe}>
-        <KeyboardAvoidingView
-          style={{ flex: 1 }}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      <View style={styles.fill}>
+        <Screen
+          back={false}
+          keyboard
+          footer={
+            <>
+              <Text style={styles.reviewHint}>
+                Next you'll see the exact orders, live prices and safety checks. Nothing is sent until you approve.
+              </Text>
+              <PrimaryButton title="Review trades" disabled={!amountValid} onPress={openReview} />
+            </>
+          }
         >
-          <ScrollView contentContainerStyle={styles.container}>
-            <TouchableOpacity onPress={() => setStep('brokerage')} style={styles.backBtn}>
-              <Text style={styles.backText}>← Back</Text>
-            </TouchableOpacity>
-
-            <Text style={styles.stepTitle}>Investment Amount</Text>
+          <StepHeader
+            index={stepIndex}
+            total={flow.length}
+            portfolioName={portfolio.name}
+            onBack={() => setStep('brokerage')}
+          />
+          <Reveal key="invest">
+            <Text style={styles.stepTitle}>How much to invest?</Text>
             <Text style={styles.stepSubtitle}>
-              Minimum ${MIN_INVESTMENT}. Funds are split across holdings based on their target
-              allocations.
+              Minimum {formatCurrency(MIN_INVESTMENT)}. The money is split across the holdings by their target
+              weights.
             </Text>
 
-            {isSnapTrade && (
-              <View style={styles.balanceBox}>
-                {loadingBalance ? (
-                  <Text style={styles.balanceText}>Checking available cash…</Text>
-                ) : balanceError ? (
-                  <View>
-                    <Text style={styles.balanceError}>Couldn't retrieve your balance.</Text>
-                    <TouchableOpacity onPress={() => refetchBalance()}>
+            <View style={styles.amountWrap}>
+              <View style={styles.amountRow}>
+                <Text style={[styles.currency, !investAmount && { color: colors.textFaint }]}>$</Text>
+                <TextInput
+                  style={styles.amountInput}
+                  keyboardType="decimal-pad"
+                  keyboardAppearance="dark"
+                  placeholder={String(MIN_INVESTMENT)}
+                  placeholderTextColor={colors.textFaint}
+                  selectionColor={colors.accent}
+                  value={investAmount}
+                  onChangeText={setInvestAmount}
+                  returnKeyType="done"
+                  accessibilityLabel="Amount to invest, in dollars"
+                  autoFocus
+                />
+              </View>
+
+              <View style={styles.chips}>
+                {chips.map((v) => {
+                  const active = parsedAmount === v;
+                  return (
+                    <PressableScale
+                      key={v}
+                      onPress={() => {
+                        haptic.select();
+                        setInvestAmount(String(v));
+                      }}
+                      style={[styles.chip, active && styles.chipOn]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`${formatCurrency(v)}${v === MIN_INVESTMENT ? ', the minimum' : ''}`}
+                    >
+                      <Text style={[styles.chipText, active && styles.chipTextOn]}>
+                        {v === MIN_INVESTMENT ? `Min $${v.toLocaleString('en-US')}` : `$${v.toLocaleString('en-US')}`}
+                      </Text>
+                    </PressableScale>
+                  );
+                })}
+              </View>
+
+              {isSnapTrade && (
+                <View style={styles.cashLine}>
+                  {loadingBalance ? (
+                    <Text style={styles.muted}>Checking available cash…</Text>
+                  ) : balanceError ? (
+                    <Pressable onPress={() => refetchBalance()} accessibilityRole="button" style={styles.cashRow}>
+                      <Text style={styles.cashError}>Couldn't get your balance.</Text>
                       <Text style={styles.retryText}>Retry</Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : availableCash === 0 ? (
-                  <Text style={styles.balanceError}>
-                    No available cash in this account. Add funds at your brokerage before investing.
-                  </Text>
-                ) : (
-                  <Text style={styles.balanceText}>
-                    Available cash: ${availableCash?.toFixed(2)}
-                  </Text>
-                )}
-              </View>
-            )}
-
-            <View style={styles.inputRow}>
-              <Text style={styles.currencySymbol}>$</Text>
-              <TextInput
-                style={styles.amountInput}
-                keyboardType="decimal-pad"
-                placeholder="100.00"
-                placeholderTextColor={colors.textMuted}
-                value={investAmount}
-                onChangeText={setInvestAmount}
-                returnKeyType="done"
-              />
-            </View>
-            {investAmount !== '' && parsedAmount < MIN_INVESTMENT && (
-              <Text style={styles.validationError}>
-                Minimum investment is ${MIN_INVESTMENT}.
-              </Text>
-            )}
-            {exceedsBalance && (
-              <Text style={styles.validationError}>
-                Amount exceeds your available cash (${availableCash?.toFixed(2)}).
-              </Text>
-            )}
-
-            {/* Allocation table */}
-            {portfolio.holdings.length > 0 && (
-              <View style={styles.allocationTable}>
-                <View style={styles.tableHeader}>
-                  <Text style={[styles.tableCell, styles.tableCellTicker, styles.tableHeaderText]}>
-                    Ticker
-                  </Text>
-                  <Text style={[styles.tableCell, styles.tableCellPct, styles.tableHeaderText]}>
-                    Allocation
-                  </Text>
-                  <Text style={[styles.tableCell, styles.tableCellAmt, styles.tableHeaderText]}>
-                    Est. Amount
-                  </Text>
+                    </Pressable>
+                  ) : availableCash === 0 ? (
+                    <Text style={[styles.cashError, styles.centerText]}>
+                      No available cash in this account. Add funds at your brokerage before investing.
+                    </Text>
+                  ) : (
+                    <Text style={styles.muted}>
+                      Available cash{' '}
+                      <Text style={styles.cashValue}>{formatCurrency(availableCash ?? 0)}</Text>
+                    </Text>
+                  )}
                 </View>
-                {portfolio.holdings.map((h: PortfolioHolding) => (
-                  <View key={h.id} style={styles.tableRow}>
-                    <Text style={[styles.tableCell, styles.tableCellTicker, styles.tickerText]}>
-                      {h.ticker}
-                    </Text>
-                    <Text style={[styles.tableCell, styles.tableCellPct, styles.pctText]}>
-                      {parseFloat(h.target_pct).toFixed(1)}%
-                    </Text>
-                    <Text style={[styles.tableCell, styles.tableCellAmt, styles.amtText]}>
-                      ${getAllocation(h)}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            )}
+              )}
 
-            <Text style={styles.reviewHint}>
-              Next you'll see the exact orders, live prices and safety checks. Nothing is sent until you approve.
-            </Text>
-            <PrimaryButton
-              title="Review Trades"
-              disabled={!amountValid}
-              onPress={openReview}
-              style={styles.actionBtn}
-            />
-          </ScrollView>
-        </KeyboardAvoidingView>
+              {tooLow && (
+                <Text style={styles.validationError}>The minimum is {formatCurrency(MIN_INVESTMENT)}.</Text>
+              )}
+              {exceedsBalance && (
+                <Text style={styles.validationError}>
+                  That's more than your available cash ({formatCurrency(availableCash ?? 0)}).
+                </Text>
+              )}
+            </View>
+
+            {portfolio.holdings.length > 0 && (
+              <>
+                <SectionLabel>How it's split</SectionLabel>
+                <View style={styles.splitList}>
+                  {portfolio.holdings.map((h: PortfolioHolding, i: number) => (
+                    <View
+                      key={h.id}
+                      style={[styles.splitRow, i === portfolio.holdings.length - 1 && styles.splitRowLast]}
+                    >
+                      <Text style={styles.tickerText}>{h.ticker}</Text>
+                      <Text style={styles.pctText}>{parseFloat(h.target_pct).toFixed(1)}%</Text>
+                      <Text style={[styles.amtText, parsedAmount <= 0 && { color: colors.textFaint }]}>
+                        ${getAllocation(h)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </>
+            )}
+          </Reveal>
+        </Screen>
 
         <TradeReviewSheet
           request={reviewRequest}
@@ -531,10 +586,8 @@ export default function JoinFlowScreen() {
           onComplete={handleTradesDone}
         />
 
-        {toast && (
-          <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
-        )}
-      </SafeAreaView>
+        {toastView}
+      </View>
     );
   }
 
@@ -542,256 +595,272 @@ export default function JoinFlowScreen() {
 
   if (step === 'success') {
     return (
-      <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={[styles.container, styles.centeredContent]}>
-          {/* Portfolio icon / avatar */}
-          <View style={[styles.portfolioAvatar, { backgroundColor: colors.accent }]}>
-            <Text style={styles.portfolioAvatarLetter}>
-              {portfolio.name.charAt(0).toUpperCase()}
-            </Text>
-          </View>
-
-          <Text style={styles.successTitle}>{portfolio.name}</Text>
-          <Text style={styles.successSubtitle}>
+      <Screen
+        back={false}
+        footer={<PrimaryButton title="Continue" onPress={() => router.replace('/(app)/(tabs)/marketplace')} />}
+      >
+        <Reveal style={styles.centered}>
+          <SuccessBadge letter={portfolio.name.charAt(0).toUpperCase()} />
+          <Text style={[styles.stepTitle, styles.centerText]}>{portfolio.name}</Text>
+          <Text style={[styles.stepSubtitle, styles.centerText]}>
             {receipt?.message ?? 'Your orders were sent to your brokerage.'}
           </Text>
+        </Reveal>
 
-          {/* Holdings summary */}
-          <View style={styles.holdingsSummary}>
-            {portfolio.holdings.map((h: PortfolioHolding) => (
-              <View key={h.id} style={styles.holdingRow}>
-                <Text style={styles.holdingTicker}>{h.ticker}</Text>
-                <Text style={styles.holdingPct}>{parseFloat(h.target_pct).toFixed(1)}%</Text>
-              </View>
-            ))}
-          </View>
-
-          <PrimaryButton
-            title="Continue"
-            onPress={() => router.replace('/(app)/(tabs)/marketplace')}
-            style={styles.actionBtn}
-          />
-        </ScrollView>
-      </SafeAreaView>
+        {portfolio.holdings.length > 0 && (
+          <Reveal delay={180}>
+            <SectionLabel>Holdings</SectionLabel>
+            <View style={styles.splitList}>
+              {portfolio.holdings.map((h: PortfolioHolding, i: number) => (
+                <View key={h.id} style={[styles.splitRow, i === portfolio.holdings.length - 1 && styles.splitRowLast]}>
+                  <Text style={styles.tickerText}>{h.ticker}</Text>
+                  <Text style={styles.amtText}>{parseFloat(h.target_pct).toFixed(1)}%</Text>
+                </View>
+              ))}
+            </View>
+          </Reveal>
+        )}
+      </Screen>
     );
   }
 
   return null;
 }
 
+// ── Pieces ───────────────────────────────────────────────────────────────────
+
+/** Back button, "Step 2 of 3 · Portfolio", and a thin bar that glides to the current step. */
+function StepHeader({
+  index,
+  total,
+  portfolioName,
+  onBack,
+}: {
+  index: number;
+  total: number;
+  portfolioName: string;
+  onBack?: () => void;
+}) {
+  const target = total > 0 ? (Math.max(index, 0) + 1) / total : 0;
+  const progress = useRef(new Animated.Value(prefersReducedMotion() ? target : Math.max(0, target - 1 / Math.max(total, 1)))).current;
+
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      progress.setValue(target);
+      return;
+    }
+    Animated.timing(progress, {
+      toValue: target,
+      duration: duration.slow,
+      easing: easing.out,
+      useNativeDriver: false,
+    }).start();
+  }, [target]);
+
+  return (
+    <View style={styles.stepHeader}>
+      <View style={styles.stepTop}>
+        <BackButton onPress={onBack} />
+        <Text style={styles.stepCount} numberOfLines={1}>
+          Step {Math.max(index, 0) + 1} of {total} · {portfolioName}
+        </Text>
+        <View style={{ width: 40 }} />
+      </View>
+      <View
+        style={styles.progressTrack}
+        accessibilityRole="progressbar"
+        accessibilityValue={{ min: 0, max: total, now: Math.max(index, 0) + 1 }}
+      >
+        <Animated.View
+          style={[
+            styles.progressFill,
+            { width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) },
+          ]}
+        />
+      </View>
+    </View>
+  );
+}
+
+/** The portfolio's letter in a circle that pops in, with a small tick badge. */
+function SuccessBadge({ letter }: { letter: string }) {
+  const pop = useRef(new Animated.Value(prefersReducedMotion() ? 1 : 0)).current;
+  useEffect(() => {
+    haptic.success();
+    if (prefersReducedMotion()) return;
+    Animated.spring(pop, { toValue: 1, useNativeDriver: true, speed: 10, bounciness: 10 }).start();
+  }, []);
+  return (
+    <Animated.View style={[styles.successAvatar, { opacity: pop, transform: [{ scale: pop }] }]}>
+      <Text style={styles.successLetter}>{letter}</Text>
+      <View style={styles.successTick}>
+        <Ionicons name="checkmark" size={16} color={colors.onLight} />
+      </View>
+    </Animated.View>
+  );
+}
+
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  reviewHint: {
-    ...typography.caption,
-    color: colors.textMuted,
-    textAlign: 'center',
-    marginTop: spacing.lg,
-  },
-  container: { padding: spacing.md, paddingBottom: spacing.xl },
-  centeredContent: { alignItems: 'center' },
+  fill: { flex: 1, backgroundColor: colors.background },
+  centered: { alignItems: 'center', paddingTop: spacing.lg },
+  centerText: { textAlign: 'center' },
+  centerCard: { alignItems: 'center', gap: spacing.sm },
+  muted: { ...typography.callout, color: colors.textMuted },
 
-  backBtn: { marginBottom: spacing.md },
-  backText: { ...typography.body, color: colors.accent },
+  stepHeader: { marginBottom: spacing.lg },
+  stepTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  stepCount: { ...typography.caption, color: colors.textMuted, fontWeight: '600', flex: 1, textAlign: 'center' },
+  progressTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.surfaceRaised,
+    marginTop: spacing.md,
+    overflow: 'hidden',
+  },
+  progressFill: { height: '100%', borderRadius: 2, backgroundColor: colors.accent },
 
-  stepTitle: {
-    ...typography.title,
-    color: colors.textPrimary,
-    marginBottom: spacing.xs,
-  },
-  stepSubtitle: {
-    ...typography.body,
-    color: colors.textMuted,
-    marginBottom: spacing.lg,
-    lineHeight: 22,
-  },
-
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-  },
-  cardText: { ...typography.body, color: colors.textMuted },
+  stepTitle: { ...typography.title, color: colors.textPrimary, marginBottom: spacing.sm },
+  stepSubtitle: { ...typography.callout, color: colors.textMuted, marginBottom: spacing.lg, lineHeight: 22 },
 
   planCard: {
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing.md,
-    marginBottom: spacing.sm,
+    padding: spacing.md + 4,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    ...shadow.card,
+    gap: spacing.md,
   },
   planName: { ...typography.headline, color: colors.textPrimary },
-  planPrice: { ...typography.body, color: colors.textMuted, marginTop: 2 },
-  planArrow: { ...typography.headline, color: colors.accent },
+  planPrice: { ...typography.callout, color: colors.textMuted, marginTop: 2 },
 
-  restoreBtn: { alignItems: 'center', paddingVertical: spacing.md },
-  restoreText: { ...typography.body, color: colors.accent },
-
-  section: { marginBottom: spacing.lg },
-  sectionLabel: {
-    ...typography.caption,
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    marginBottom: spacing.sm,
+  bigIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.lg,
   },
 
   connRow: {
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.md,
-    marginBottom: spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: spacing.sm + 4,
   },
-  connRowSelected: { borderColor: colors.accent },
+  connRowSelected: { borderColor: colors.accent, backgroundColor: colors.surfaceRaised },
+  connIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceRaised,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   connSlug: { ...typography.headline, color: colors.textPrimary },
   connAccount: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
-  checkmark: { ...typography.headline, color: colors.accent },
-
-  brokerageBtn: { marginBottom: spacing.sm },
-  actionBtn: { marginTop: spacing.lg },
+  radio: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  radioOn: { borderColor: colors.accent },
+  radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.accent },
 
   // Invest step
-  inputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-    marginBottom: spacing.xs,
-  },
-  currencySymbol: { ...typography.headline, color: colors.textPrimary, marginRight: spacing.xs },
+  amountWrap: { alignItems: 'center', paddingVertical: spacing.md },
+  amountRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  currency: { fontSize: 40, fontWeight: '300', color: colors.textSecondary, marginRight: 4 },
   amountInput: {
-    flex: 1,
-    ...typography.headline,
+    ...typography.number,
+    fontSize: 52,
+    fontWeight: '700',
+    letterSpacing: -1.2,
     color: colors.textPrimary,
-    paddingVertical: spacing.md,
+    minWidth: 120,
+    paddingVertical: spacing.sm,
+    textAlign: 'left',
   },
-  validationError: { ...typography.caption, color: colors.danger, marginBottom: spacing.md },
-
-  balanceBox: {
+  chips: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md },
+  chip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: 9,
+    borderRadius: radius.pill,
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing.md,
-    marginBottom: spacing.md,
   },
-  balanceText: { ...typography.body, color: colors.textPrimary },
-  balanceError: { ...typography.body, color: colors.danger },
-  retryText: { ...typography.body, color: colors.accent, marginTop: spacing.xs },
+  chipOn: { backgroundColor: colors.textPrimary, borderColor: colors.textPrimary },
+  chipText: { ...typography.caption, ...typography.number, fontWeight: '600', color: colors.textSecondary },
+  chipTextOn: { color: colors.onLight },
+  cashLine: { marginTop: spacing.lg, alignItems: 'center' },
+  cashRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
+  cashValue: { ...typography.number, color: colors.textPrimary, fontWeight: '600' },
+  cashError: { ...typography.callout, color: colors.danger },
+  retryText: { ...typography.callout, color: colors.accent, fontWeight: '600' },
+  validationError: { ...typography.caption, color: colors.danger, marginTop: spacing.sm, textAlign: 'center' },
 
-  allocationTable: {
+  splitList: {
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    overflow: 'hidden',
-    marginTop: spacing.md,
-  },
-  tableHeader: {
-    flexDirection: 'row',
-    backgroundColor: colors.card,
-    paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
   },
-  tableHeaderText: { ...typography.caption, color: colors.textMuted, fontWeight: '600' },
-  tableRow: {
+  splitRow: {
     flexDirection: 'row',
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  tableCell: { flex: 1 },
-  tableCellTicker: { flex: 2 },
-  tableCellPct: { flex: 1.5, textAlign: 'center' },
-  tableCellAmt: { flex: 2, textAlign: 'right' },
-  tickerText: { ...typography.body, color: colors.textPrimary, fontWeight: '600' },
-  pctText: { ...typography.body, color: colors.textMuted, textAlign: 'center' },
-  amtText: { ...typography.body, color: colors.accent, textAlign: 'right' },
-
-  // Loading step
-  centeredFull: {
-    flex: 1,
-    justifyContent: 'center',
     alignItems: 'center',
-    padding: spacing.lg,
-    gap: spacing.sm,
+    paddingVertical: spacing.sm + 4,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.borderStrong,
   },
-  loadingText: { ...typography.headline, color: colors.textPrimary },
-  loadingSubtext: { ...typography.body, color: colors.textMuted },
+  splitRowLast: { borderBottomWidth: 0 },
+  tickerText: { ...typography.callout, fontWeight: '700', color: colors.textPrimary, flex: 2, letterSpacing: 0.3 },
+  pctText: { ...typography.callout, ...typography.number, color: colors.textMuted, flex: 1.5, textAlign: 'center' },
+  amtText: { ...typography.callout, ...typography.number, color: colors.textPrimary, flex: 2, textAlign: 'right' },
+
+  reviewHint: {
+    ...typography.caption,
+    color: colors.textMuted,
+    textAlign: 'center',
+    marginBottom: spacing.sm + 2,
+    lineHeight: 18,
+  },
 
   // Success step
-  portfolioAvatar: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
+  successAvatar: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: spacing.md,
-    marginTop: spacing.xl,
-  },
-  portfolioAvatarLetter: { fontSize: 36, fontWeight: '700', color: '#fff' },
-  successTitle: {
-    ...typography.title,
-    color: colors.textPrimary,
-    marginBottom: spacing.xs,
-    textAlign: 'center',
-  },
-  successSubtitle: {
-    ...typography.body,
-    color: colors.textMuted,
-    textAlign: 'center',
     marginBottom: spacing.lg,
-    lineHeight: 22,
   },
-  holdingsSummary: {
-    width: '100%',
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-    marginBottom: spacing.md,
-  },
-  holdingRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  successLetter: { fontSize: 38, fontWeight: '700', color: colors.textPrimary },
+  successTick: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.success,
+    borderWidth: 3,
+    borderColor: colors.background,
     alignItems: 'center',
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    justifyContent: 'center',
   },
-  holdingTicker: { ...typography.body, color: colors.textPrimary, fontWeight: '600' },
-  holdingPct: { ...typography.body, color: colors.accent },
-
-  // Failure step
-  failureIcon: { fontSize: 48, color: colors.danger, marginBottom: spacing.sm },
-  failureTitle: { ...typography.headline, color: colors.textPrimary },
-  failureMessage: {
-    ...typography.body,
-    color: colors.textMuted,
-    textAlign: 'center',
-    lineHeight: 22,
-    marginVertical: spacing.sm,
-  },
-  goBackLink: { marginTop: spacing.md, padding: spacing.sm },
-  goBackText: { ...typography.body, color: colors.textMuted },
 });

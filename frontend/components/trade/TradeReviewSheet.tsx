@@ -2,14 +2,17 @@ import React, { ReactNode, useCallback, useEffect, useRef, useState } from 'reac
 import {
   ActivityIndicator,
   Alert,
+  Animated,
+  Dimensions,
   Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { previewTrades, confirmTrades } from '@/services/trade';
 import { confirmDeviceOwner } from '@/services/biometrics';
@@ -18,7 +21,10 @@ import { ApiError } from '@/services/api/errors';
 import { PreviewRequest, TradePreview, TradeReceipt, PreviewOrder, ReceiptOrder } from '@/models/TradeBatch';
 import { SwipeToConfirm } from '@/components/ui/SwipeToConfirm';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { PressableScale } from '@/components/ui/PressableScale';
+import { Badge, Callout } from '@/components/ui/Card';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { duration, easing, haptic, prefersReducedMotion } from '@/helpers/motion';
 import { formatCurrency } from '@/helpers/formatters';
 
 type Phase =
@@ -73,6 +79,31 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
   const [now, setNow] = useState(Date.now());
   const requestRef = useRef(request);
   requestRef.current = request;
+  const insets = useSafeAreaInsets();
+  // 0 = off screen, 1 = in place. Native driver: opacity and translateY only.
+  const shown = useRef(new Animated.Value(0)).current;
+  const leaving = useRef(false);
+
+  useEffect(() => {
+    if (!request) return;
+    leaving.current = false;
+    shown.setValue(0);
+    if (prefersReducedMotion()) shown.setValue(1);
+    else Animated.spring(shown, { toValue: 1, useNativeDriver: true, speed: 14, bounciness: 4 }).start();
+  }, [request, shown]);
+
+  /** Slide the sheet away, then hand control back. */
+  function dismiss(after: () => void) {
+    if (leaving.current) return;
+    leaving.current = true;
+    if (prefersReducedMotion()) {
+      after();
+      return;
+    }
+    Animated.timing(shown, { toValue: 0, duration: duration.base, easing: easing.inOut, useNativeDriver: true }).start(
+      () => after(),
+    );
+  }
 
   const loadPreview = useCallback(async (note: string | null = null) => {
     const req = requestRef.current;
@@ -181,39 +212,48 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
   function close() {
     if (phase.name === 'placing') return; // don't hide an in-flight placement
     if (phase.name === 'receipt') {
-      onComplete(phase.receipt);
+      const receipt = phase.receipt;
+      dismiss(() => onComplete(receipt));
       return;
     }
-    onClose();
+    dismiss(onClose);
   }
 
+  const sheetHeight = Dimensions.get('window').height;
+  const backdropStyle = { opacity: shown };
+  const sheetStyle = {
+    transform: [{ translateY: shown.interpolate({ inputRange: [0, 1], outputRange: [sheetHeight * 0.6, 0] }) }],
+  };
+
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={close}>
-      <View style={styles.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={busy ? undefined : close} accessibilityLabel="Close" />
-        <View style={styles.sheet}>
+    <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={close}>
+      <View style={styles.root}>
+        <Animated.View style={[styles.backdrop, backdropStyle]}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={busy ? undefined : close} accessibilityLabel="Close" />
+        </Animated.View>
+        <Animated.View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.md) + spacing.sm }, sheetStyle]}>
           <View style={styles.handle} />
           <View style={styles.titleRow}>
-            <Text style={styles.title} numberOfLines={2}>
+            <Text style={styles.title} numberOfLines={2} accessibilityRole="header">
               {phase.name === 'receipt' ? 'Orders sent' : title}
             </Text>
             {phase.name !== 'placing' && (
-              <TouchableOpacity onPress={close} hitSlop={12} accessibilityLabel="Close">
-                <Ionicons name="close" size={24} color={colors.textMuted} />
-              </TouchableOpacity>
+              <PressableScale onPress={close} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close" style={styles.closeBtn}>
+                <Ionicons name="close" size={18} color={colors.textPrimary} />
+              </PressableScale>
             )}
           </View>
 
           {phase.name === 'loading' && (
             <View style={styles.center}>
-              <ActivityIndicator color={colors.accent} />
+              <ActivityIndicator color={colors.textPrimary} />
               <Text style={styles.muted}>Checking prices and your account…</Text>
             </View>
           )}
 
           {phase.name === 'error' && (
             <View style={styles.center}>
-              <Ionicons name="alert-circle-outline" size={36} color={colors.danger} />
+              <StateIcon name="alert-circle" tone={colors.danger} bg={colors.dangerSoft} />
               <Text style={styles.errorText}>{phase.message}</Text>
               {phase.canRetry && <PrimaryButton title="Try again" onPress={() => loadPreview()} style={styles.wide} />}
               {footer}
@@ -222,7 +262,7 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
 
           {phase.name === 'placing' && (
             <View style={styles.center}>
-              <ActivityIndicator size="large" color={colors.success} />
+              <ActivityIndicator size="large" color={colors.textPrimary} />
               <Text style={styles.headline}>Sending your orders…</Text>
               <Text style={styles.muted}>Keep the app open. This can take a few seconds.</Text>
             </View>
@@ -230,17 +270,19 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
 
           {phase.name === 'unknown' && (
             <View style={styles.center}>
-              <Ionicons name="help-circle-outline" size={36} color={colors.warning} />
+              <StateIcon name="help-circle" tone={colors.warning} bg={colors.warningSoft} />
               <Text style={styles.headline}>We couldn't confirm what happened</Text>
               <Text style={styles.mutedCenter}>
-                The connection dropped after you swiped, so some orders may have been sent. Check the Trades tab
+                The connection dropped after you swiped, so some orders may have been sent. Check the Activity tab
                 before trying again.
               </Text>
-              <PrimaryButton title="Close" onPress={onClose} style={styles.wide} />
+              <PrimaryButton title="Close" onPress={() => dismiss(onClose)} style={styles.wide} />
             </View>
           )}
 
-          {phase.name === 'receipt' && <ReceiptView receipt={phase.receipt} onDone={() => onComplete(phase.receipt)} />}
+          {phase.name === 'receipt' && (
+            <ReceiptView receipt={phase.receipt} onDone={() => { const r = phase.receipt; dismiss(() => onComplete(r)); }} />
+          )}
 
           {phase.name === 'review' && (
             <ReviewView
@@ -248,7 +290,10 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
               header={header}
               footer={footer}
               acknowledged={acknowledged}
-              onToggleAck={() => setAcknowledged((a) => !a)}
+              onToggleAck={() => {
+                haptic.select();
+                setAcknowledged((a) => !a);
+              }}
               secondsLeft={secondsLeft}
               expired={expired}
               notice={notice}
@@ -257,9 +302,17 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
               onRefresh={() => loadPreview()}
             />
           )}
-        </View>
+        </Animated.View>
       </View>
     </Modal>
+  );
+}
+
+function StateIcon({ name, tone, bg }: { name: keyof typeof Ionicons.glyphMap; tone: string; bg: string }) {
+  return (
+    <View style={[styles.stateIcon, { backgroundColor: bg }]}>
+      <Ionicons name={name} size={30} color={tone} />
+    </View>
   );
 }
 
@@ -299,16 +352,12 @@ function ReviewView({
   const canConfirm = preview.batch_token !== null;
   const accounts = new Set(preview.orders.map((o) => o.account_label));
   const count = preview.orders.length;
+  const lowTime = secondsLeft <= 20;
 
   return (
     <>
       <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: spacing.sm }} showsVerticalScrollIndicator={false}>
-        {notice && (
-          <View style={styles.notice}>
-            <Ionicons name="information-circle" size={16} color={colors.accent} />
-            <Text style={styles.noticeText}>{notice}</Text>
-          </View>
-        )}
+        {notice && <Callout tone="accent" icon="information-circle" style={styles.block}>{notice}</Callout>}
 
         {header}
 
@@ -326,19 +375,30 @@ function ReviewView({
         )}
 
         {/* Problems first: they decide whether the swipe is possible. */}
-        {blocking.map((c, i) => (
-          <CheckRow key={`b${i}`} icon="close-circle" tone={colors.danger} text={c.text} />
-        ))}
-        {warnings.map((c, i) => (
-          <CheckRow key={`w${i}`} icon="alert-circle" tone={colors.warning} text={c.text} />
-        ))}
+        {(blocking.length > 0 || warnings.length > 0) && (
+          <View style={styles.checkList}>
+            {blocking.map((c, i) => (
+              <CheckRow key={`b${i}`} icon="close-circle" tone={colors.danger} text={c.text} />
+            ))}
+            {warnings.map((c, i) => (
+              <CheckRow key={`w${i}`} icon="alert-circle" tone={colors.warning} text={c.text} />
+            ))}
+          </View>
+        )}
 
         {count > 0 && (
           <>
             <Text style={styles.section}>Orders</Text>
-            {preview.orders.map((o, i) => (
-              <OrderRow key={`${o.ticker}-${o.action}-${i}`} order={o} showAccount={accounts.size > 1} />
-            ))}
+            <View style={styles.orderList}>
+              {preview.orders.map((o, i) => (
+                <OrderRow
+                  key={`${o.ticker}-${o.action}-${i}`}
+                  order={o}
+                  showAccount={accounts.size > 1}
+                  last={i === preview.orders.length - 1}
+                />
+              ))}
+            </View>
             {accounts.size === 1 && <Text style={styles.account}>From {[...accounts][0]}</Text>}
           </>
         )}
@@ -355,27 +415,38 @@ function ReviewView({
         )}
 
         {passed.length > 0 && (
-          <TouchableOpacity onPress={() => setShowChecks((s) => !s)} style={styles.checksToggle} accessibilityRole="button">
-            <Ionicons name="shield-checkmark-outline" size={16} color={colors.success} />
+          <Pressable
+            onPress={() => setShowChecks((s) => !s)}
+            style={styles.checksToggle}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showChecks }}
+          >
+            <Ionicons name="shield-checkmark" size={16} color={colors.success} />
             <Text style={styles.checksToggleText}>
               {passed.length} safety {passed.length === 1 ? 'check' : 'checks'} passed
             </Text>
             <Ionicons name={showChecks ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
-          </TouchableOpacity>
+          </Pressable>
         )}
-        {showChecks && passed.map((c, i) => <CheckRow key={`p${i}`} icon="checkmark-circle" tone={colors.success} text={c.text} />)}
+        {showChecks && (
+          <View style={styles.checkList}>
+            {passed.map((c, i) => (
+              <CheckRow key={`p${i}`} icon="checkmark-circle" tone={colors.success} text={c.text} />
+            ))}
+          </View>
+        )}
 
         {canConfirm && (
           <>
             <Text style={styles.disclaimer}>{preview.disclaimer}</Text>
             <Pressable
               onPress={onToggleAck}
-              style={styles.ackRow}
+              style={[styles.ackRow, acknowledged && styles.ackRowOn]}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: acknowledged }}
             >
               <View style={[styles.box, acknowledged && styles.boxOn]}>
-                {acknowledged && <Ionicons name="checkmark" size={14} color="#fff" />}
+                {acknowledged && <Ionicons name="checkmark" size={14} color={colors.onLight} />}
               </View>
               <Text style={styles.ackText}>{preview.acknowledgement}</Text>
             </Pressable>
@@ -391,7 +462,7 @@ function ReviewView({
             onComplete={onSwipe}
             resetKey={swipeReset}
           />
-          <Text style={styles.timer}>
+          <Text style={[styles.timer, lowTime && { color: colors.warning }]}>
             Prices held for review · {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}
           </Text>
         </>
@@ -402,9 +473,7 @@ function ReviewView({
           <PrimaryButton title="Refresh prices" onPress={onRefresh} style={styles.wide} />
         </View>
       )}
-      {!canConfirm && count > 0 && (
-        <PrimaryButton title="Check again" onPress={onRefresh} style={styles.wide} />
-      )}
+      {!canConfirm && count > 0 && <PrimaryButton title="Check again" onPress={onRefresh} style={styles.wide} />}
       {footer}
     </>
   );
@@ -414,7 +483,9 @@ function Total({ label, value, tone }: { label: string; value: string; tone: str
   return (
     <View style={styles.total}>
       <Text style={styles.totalLabel}>{label}</Text>
-      <Text style={[styles.totalValue, { color: tone }]}>{value}</Text>
+      <Text style={[styles.totalValue, { color: tone }]} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
     </View>
   );
 }
@@ -439,21 +510,16 @@ function describeSize(order: { units: string | null; notional: string | null }):
 }
 
 function ActionTag({ action }: { action: 'buy' | 'sell' }) {
-  const tone = action === 'buy' ? colors.success : colors.danger;
-  return (
-    <View style={[styles.tag, { backgroundColor: tone + '1F' }]}>
-      <Text style={[styles.tagText, { color: tone }]}>{action.toUpperCase()}</Text>
-    </View>
-  );
+  return <Badge label={action.toUpperCase()} tone={action === 'buy' ? 'success' : 'danger'} style={styles.tag} />;
 }
 
-function OrderRow({ order, showAccount }: { order: PreviewOrder; showAccount: boolean }) {
+function OrderRow({ order, showAccount, last }: { order: PreviewOrder; showAccount: boolean; last: boolean }) {
   return (
-    <View style={styles.orderRow}>
+    <View style={[styles.orderRow, last && styles.orderRowLast]}>
       <ActionTag action={order.action} />
       <View style={{ flex: 1 }}>
         <Text style={styles.ticker}>{order.ticker}</Text>
-        <Text style={styles.orderMeta}>
+        <Text style={styles.orderMeta} numberOfLines={1}>
           {describeSize(order)}
           {order.est_price !== null ? ` · ~${formatCurrency(order.est_price)}/sh` : ''}
           {showAccount ? ` · ${order.account_label}` : ''}
@@ -477,30 +543,86 @@ const RECEIPT_STATUS: Record<string, { label: string; tone: string; icon: keyof 
   cancelled: { label: 'Cancelled', tone: colors.textMuted, icon: 'remove-circle' },
 };
 
+const AnimatedPath = Animated.createAnimatedComponent(Path);
+const CHECK_LENGTH = 40;
+
+/** A circle that pops in, then a tick that draws itself. */
+function SuccessCheck({ ok }: { ok: boolean }) {
+  const pop = useRef(new Animated.Value(0)).current;
+  const draw = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (ok) haptic.success();
+    else haptic.error();
+    if (prefersReducedMotion()) {
+      pop.setValue(1);
+      draw.setValue(1);
+      return;
+    }
+    Animated.sequence([
+      Animated.spring(pop, { toValue: 1, useNativeDriver: true, speed: 12, bounciness: 10 }),
+      Animated.timing(draw, { toValue: 1, duration: 320, easing: easing.out, useNativeDriver: false }),
+    ]).start();
+  }, []);
+
+  const tone = ok ? colors.success : colors.warning;
+  return (
+    <Animated.View
+      style={[
+        styles.successCircle,
+        { backgroundColor: ok ? colors.tealSoft : colors.warningSoft, opacity: pop, transform: [{ scale: pop }] },
+      ]}
+    >
+      {ok ? (
+        <Svg width={36} height={36} viewBox="0 0 36 36">
+          <AnimatedPath
+            d="M9 18.5 L15.5 25 L27.5 11.5"
+            stroke={tone}
+            strokeWidth={3.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
+            strokeDasharray={`${CHECK_LENGTH}`}
+            strokeDashoffset={draw.interpolate({ inputRange: [0, 1], outputRange: [CHECK_LENGTH, 0] })}
+          />
+        </Svg>
+      ) : (
+        <Ionicons name="alert" size={32} color={tone} />
+      )}
+    </Animated.View>
+  );
+}
+
 function ReceiptView({ receipt, onDone }: { receipt: TradeReceipt; onDone: () => void }) {
+  const ok = !receipt.orders.some((o) => o.status === 'failed' || o.status === 'blocked');
   return (
     <>
-      <Text style={styles.receiptMessage}>{receipt.message}</Text>
+      <View style={styles.receiptHead}>
+        <SuccessCheck ok={ok} />
+        <Text style={styles.receiptMessage}>{receipt.message}</Text>
+      </View>
       <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
-        {receipt.orders.map((o: ReceiptOrder, i) => {
-          const s = RECEIPT_STATUS[o.status] ?? RECEIPT_STATUS.planned;
-          return (
-            <View key={`${o.ticker}-${i}`} style={styles.orderRow}>
-              <ActionTag action={o.action} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.ticker}>{o.ticker}</Text>
-                <Text style={styles.orderMeta}>{o.reason ?? describeSize(o)}</Text>
+        <View style={styles.orderList}>
+          {receipt.orders.map((o: ReceiptOrder, i) => {
+            const s = RECEIPT_STATUS[o.status] ?? RECEIPT_STATUS.planned;
+            return (
+              <View key={`${o.ticker}-${i}`} style={[styles.orderRow, i === receipt.orders.length - 1 && styles.orderRowLast]}>
+                <ActionTag action={o.action} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.ticker}>{o.ticker}</Text>
+                  <Text style={styles.orderMeta}>{o.reason ?? describeSize(o)}</Text>
+                </View>
+                <View style={styles.statusPill}>
+                  <Ionicons name={s.icon} size={14} color={s.tone} />
+                  <Text style={[styles.statusText, { color: s.tone }]}>{s.label}</Text>
+                </View>
               </View>
-              <View style={styles.statusPill}>
-                <Ionicons name={s.icon} size={14} color={s.tone} />
-                <Text style={[styles.statusText, { color: s.tone }]}>{s.label}</Text>
-              </View>
-            </View>
-          );
-        })}
+            );
+          })}
+        </View>
         <Text style={styles.receiptNote}>
           Market orders fill at the brokerage's price, which may differ from these estimates. Final details appear
-          in the Trades tab.
+          in the Activity tab.
         </Text>
       </ScrollView>
       <PrimaryButton title="Done" onPress={onDone} style={styles.wide} />
@@ -509,109 +631,126 @@ function ReceiptView({ receipt, onDone }: { receipt: TradeReceipt; onDone: () =>
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(10,12,30,0.5)', justifyContent: 'flex-end' },
+  root: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.overlay },
   sheet: {
-    backgroundColor: colors.card,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    padding: spacing.lg,
-    paddingBottom: spacing.xl,
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.lg + 6,
+    borderTopRightRadius: radius.lg + 6,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: colors.borderStrong,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm + 2,
     maxHeight: '92%',
   },
   handle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.border,
+    width: 40,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: colors.borderStrong,
     alignSelf: 'center',
     marginBottom: spacing.md,
   },
-  titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, marginBottom: spacing.md },
-  title: { ...typography.headline, fontSize: 20, color: colors.textPrimary, flex: 1 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
+  title: { ...typography.headline, fontSize: 21, letterSpacing: -0.4, color: colors.textPrimary, flex: 1 },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.surfaceRaised,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   headline: { ...typography.headline, color: colors.textPrimary, textAlign: 'center' },
-  center: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.lg },
-  muted: { ...typography.caption, color: colors.textMuted },
+  center: { alignItems: 'center', gap: spacing.sm + 2, paddingVertical: spacing.lg },
+  stateIcon: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
+  muted: { ...typography.caption, color: colors.textMuted, textAlign: 'center' },
   mutedCenter: { ...typography.caption, color: colors.textMuted, textAlign: 'center', lineHeight: 19 },
-  errorText: { ...typography.body, color: colors.textPrimary, textAlign: 'center' },
+  errorText: { ...typography.body, color: colors.textPrimary, textAlign: 'center', lineHeight: 22 },
   wide: { alignSelf: 'stretch', marginTop: spacing.sm },
   scroll: { flexGrow: 0, marginBottom: spacing.md },
-
-  notice: {
-    flexDirection: 'row',
-    gap: spacing.xs,
-    backgroundColor: colors.accent + '14',
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  noticeText: { ...typography.caption, color: colors.textPrimary, flex: 1 },
+  block: { marginBottom: spacing.md },
 
   totals: {
     flexDirection: 'row',
-    backgroundColor: colors.background,
+    backgroundColor: colors.surfaceRaised,
     borderRadius: radius.md,
     padding: spacing.md,
     marginBottom: spacing.md,
+    gap: spacing.sm,
   },
   total: { flex: 1 },
   totalLabel: { ...typography.caption, color: colors.textMuted },
-  totalValue: { ...typography.headline, marginTop: 2 },
+  totalValue: { ...typography.headline, ...typography.number, fontSize: 19, marginTop: 2 },
 
-  section: {
-    ...typography.caption,
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-    marginTop: spacing.md,
-    marginBottom: spacing.xs,
+  section: { ...typography.overline, color: colors.textMuted, marginTop: spacing.md, marginBottom: spacing.sm },
+  orderList: {
+    backgroundColor: colors.surfaceRaised,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
   },
   orderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.sm + 2,
+    gap: spacing.sm + 4,
+    paddingVertical: spacing.sm + 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.borderStrong,
   },
-  tag: { paddingHorizontal: 6, paddingVertical: 3, borderRadius: 4, minWidth: 40, alignItems: 'center' },
-  tagText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
-  ticker: { ...typography.body, fontWeight: '600', color: colors.textPrimary },
+  orderRowLast: { borderBottomWidth: 0 },
+  tag: { minWidth: 48, alignItems: 'center' },
+  ticker: { ...typography.callout, fontWeight: '700', color: colors.textPrimary, letterSpacing: 0.3 },
   orderMeta: { ...typography.caption, color: colors.textMuted, marginTop: 1 },
-  amount: { ...typography.body, fontWeight: '600', color: colors.textPrimary },
-  account: { ...typography.caption, color: colors.textMuted, marginTop: spacing.xs },
+  amount: { ...typography.callout, ...typography.number, fontWeight: '600', color: colors.textPrimary },
+  account: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm },
 
   dropped: { ...typography.caption, color: colors.textMuted, paddingVertical: 2 },
   droppedTicker: { fontWeight: '600', color: colors.textPrimary },
 
-  checkRow: { flexDirection: 'row', gap: spacing.xs, paddingVertical: 4 },
-  checkText: { ...typography.caption, color: colors.textPrimary, flex: 1, lineHeight: 19 },
-  checksToggle: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.md, paddingVertical: 4 },
-  checksToggleText: { ...typography.caption, color: colors.textPrimary, flex: 1 },
+  checkList: { gap: 2, marginBottom: spacing.xs },
+  checkRow: { flexDirection: 'row', gap: spacing.sm, paddingVertical: 4 },
+  checkText: { ...typography.caption, color: colors.textSecondary, flex: 1, lineHeight: 19 },
+  checksToggle: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md, paddingVertical: 6 },
+  checksToggleText: { ...typography.caption, color: colors.textSecondary, flex: 1, fontWeight: '600' },
 
   disclaimer: {
     ...typography.caption,
-    color: colors.textPrimary,
+    color: colors.textSecondary,
     lineHeight: 19,
     marginTop: spacing.lg,
   },
-  ackRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md, alignItems: 'flex-start' },
+  ackRow: {
+    flexDirection: 'row',
+    gap: spacing.sm + 4,
+    marginTop: spacing.md,
+    alignItems: 'flex-start',
+    padding: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceRaised,
+  },
+  ackRowOn: { borderColor: colors.borderStrong },
   box: {
     width: 22,
     height: 22,
-    borderRadius: 6,
+    borderRadius: 7,
     borderWidth: 1.5,
     borderColor: colors.textMuted,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 1,
   },
-  boxOn: { backgroundColor: colors.success, borderColor: colors.success },
+  boxOn: { backgroundColor: colors.textPrimary, borderColor: colors.textPrimary },
   ackText: { ...typography.caption, color: colors.textPrimary, flex: 1, lineHeight: 19 },
 
-  timer: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginTop: spacing.sm },
+  timer: { ...typography.caption, ...typography.number, color: colors.textMuted, textAlign: 'center', marginTop: spacing.sm },
   expiredBox: { alignItems: 'center', gap: spacing.xs },
 
-  receiptMessage: { ...typography.body, color: colors.textPrimary, marginBottom: spacing.md },
+  receiptHead: { alignItems: 'center', gap: spacing.md, marginBottom: spacing.lg },
+  successCircle: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center' },
+  receiptMessage: { ...typography.body, color: colors.textPrimary, textAlign: 'center', lineHeight: 22 },
   statusPill: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   statusText: { ...typography.caption, fontWeight: '600' },
   receiptNote: { ...typography.caption, color: colors.textMuted, marginTop: spacing.md, lineHeight: 19 },

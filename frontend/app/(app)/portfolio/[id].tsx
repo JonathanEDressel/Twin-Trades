@@ -1,16 +1,5 @@
-import React, { useMemo } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  Image,
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Animated, Image, LayoutAnimation, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -22,19 +11,26 @@ import {
   fetchPendingRebalances,
   ignoreRebalance,
 } from '@/services/portfolio';
-import { PendingRebalance } from '@/models/RebalanceEvent';
 import { RebalanceConfirmSheet } from '@/components/portfolio/RebalanceConfirmSheet';
 import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
 import { CopyChange, MyCopies } from '@/components/portfolio/MyCopies';
 import { PerformanceChart } from '@/components/portfolio/PerformanceChart';
+import { PortfolioAvatar } from '@/components/portfolio/PortfolioCard';
 import { PreviewRequest, TradeReceipt } from '@/models/TradeBatch';
 import { Toast } from '@/components/ui/Toast';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
-import { colors, radius, spacing, typography, shadow } from '@/helpers/designTokens';
+import { Screen, SectionLabel } from '@/components/ui/Screen';
+import { Badge, Callout, Card } from '@/components/ui/Card';
+import { Reveal } from '@/components/ui/Reveal';
+import { Skeleton, SkeletonCard } from '@/components/ui/Skeleton';
+import { PressableScale } from '@/components/ui/PressableScale';
+import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { easing, prefersReducedMotion } from '@/helpers/motion';
 import { formatPercent, formatDate, formatQuarter } from '@/helpers/formatters';
 import { MemberAvatar } from '@/components/congress/MemberAvatar';
-import { TrackerInfo } from '@/models/Portfolio';
-import { useState } from 'react';
+import { Portfolio, TrackerInfo } from '@/models/Portfolio';
+
+const SOURCE_LABEL: Record<string, string> = { congress: 'Politician', sec13f: 'Hedge fund', curated: 'Curated' };
 
 export default function PortfolioDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -159,9 +155,16 @@ export default function PortfolioDetailScreen() {
 
   if (isLoading || !portfolio) {
     return (
-      <SafeAreaView style={styles.safe}>
-        <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.xl }} />
-      </SafeAreaView>
+      <Screen>
+        <View style={{ gap: spacing.md }}>
+          <Skeleton width={64} height={64} rounded={32} />
+          <Skeleton width="70%" height={28} />
+          <Skeleton width="90%" height={14} />
+          <View style={{ height: spacing.md }} />
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
+        </View>
+      </Screen>
     );
   }
 
@@ -169,97 +172,107 @@ export default function PortfolioDetailScreen() {
   const isPositive = returnPct !== null && returnPct >= 0;
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.container}>
-        {/* Back */}
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Text style={styles.backText}>← Back</Text>
-        </TouchableOpacity>
-
-        {/* Pending rebalance banner */}
+    <>
+      <Screen
+        footer={
+          !isFollowing ? (
+            <PrimaryButton title="Follow this portfolio" onPress={() => router.push(`/join/${portfolioId}`)} />
+          ) : undefined
+        }
+      >
+        {/* Pending rebalance */}
         {pendingRebalance && (
-          <TouchableOpacity
-            style={styles.rebalanceBanner}
-            onPress={() => setShowRebalanceSheet(true)}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="alert-circle-outline" size={16} color={colors.warning} />
-            <Text style={styles.rebalanceBannerText}>
-              A rebalance is pending — you&apos;re viewing pre-rebalance allocations. Tap to review.
-            </Text>
-          </TouchableOpacity>
+          <Reveal>
+            <Pressable onPress={() => setShowRebalanceSheet(true)} accessibilityRole="button">
+              <Callout
+                tone="warning"
+                icon="git-compare-outline"
+                title="Changes are waiting for you"
+                style={{ marginBottom: spacing.lg }}
+                action={<Text style={styles.calloutLink}>Review changes</Text>}
+              >
+                You&apos;re seeing the allocation from before this update. Nothing changes until you approve it.
+              </Callout>
+            </Pressable>
+          </Reveal>
         )}
 
-        {/* Portfolio Image */}
-        {portfolio.icon_url ? (
-          <Image
-            source={{ uri: portfolio.icon_url }}
-            style={styles.portfolioImage}
-            resizeMode="cover"
-          />
+        {/* Hero */}
+        <Reveal>
+          {portfolio.icon_url ? (
+            <Image
+              source={{ uri: portfolio.icon_url }}
+              style={styles.banner}
+              resizeMode="cover"
+              accessibilityIgnoresInvertColors
+            />
+          ) : null}
+          <View style={styles.heroRow}>
+            <PortfolioAvatar portfolio={portfolio} size={52} />
+            <View style={styles.heroBadges}>
+              <Badge label={SOURCE_LABEL[portfolio.source ?? 'curated'] ?? 'Curated'} tone={portfolio.source === 'sec13f' ? 'success' : 'accent'} />
+              {isFollowing ? <Badge label="Following" /> : null}
+            </View>
+          </View>
+          <Text style={styles.name} accessibilityRole="header">
+            {portfolio.name}
+          </Text>
+          {portfolio.description ? <Text style={styles.description}>{portfolio.description}</Text> : null}
+        </Reveal>
+
+        {/* Key figures */}
+        <Reveal delay={60}>
+          <View style={styles.stats}>
+            <Stat
+              label="Return"
+              value={returnPct !== null ? formatPercent(returnPct) : '—'}
+              color={returnPct === null ? colors.textMuted : isPositive ? colors.success : colors.danger}
+              caption="hypothetical"
+            />
+            <View style={styles.statDivider} />
+            <Stat label="Holdings" value={String(displayHoldings.length)} />
+            <View style={styles.statDivider} />
+            <Stat label="Since" value={formatDate(portfolio.created_at)} small />
+          </View>
+          {!performance && returnPct !== null ? (
+            <Text style={styles.fine}>Hypothetical. Past performance does not guarantee future results.</Text>
+          ) : null}
+        </Reveal>
+
+        {performance ? (
+          <Reveal delay={120}>
+            <PerformanceChart performance={performance} />
+          </Reveal>
         ) : null}
 
-        {/* Header */}
-        <Text style={styles.name}>{portfolio.name}</Text>
-        {portfolio.description ? (
-          <Text style={styles.description}>{portfolio.description}</Text>
+        {portfolio.my_copies?.length ? (
+          <Reveal delay={160}>
+            <MyCopies copies={portfolio.my_copies} onChange={setChange} />
+          </Reveal>
         ) : null}
-
-        {portfolio.tracker ? <TrackerNotes tracker={portfolio.tracker} /> : null}
-
-        {performance ? <PerformanceChart performance={performance} /> : null}
-
-        {portfolio.my_copies?.length ? <MyCopies copies={portfolio.my_copies} onChange={setChange} /> : null}
-
-        {/* Stats row */}
-        <View style={styles.statsRow}>
-          <View style={styles.statBox}>
-            <Text style={styles.statLabel}>Return</Text>
-            <Text
-              style={[
-                styles.statValue,
-                { color: returnPct === null ? colors.textMuted : isPositive ? colors.success : colors.danger },
-              ]}
-            >
-              {returnPct !== null ? formatPercent(returnPct) : '—'}
-            </Text>
-          </View>
-          <View style={styles.statBox}>
-            <Text style={styles.statLabel}>Holdings</Text>
-            <Text style={styles.statValue}>{displayHoldings.length}</Text>
-          </View>
-          <View style={styles.statBox}>
-            <Text style={styles.statLabel}>Created</Text>
-            <Text style={styles.statValue}>{formatDate(portfolio.created_at)}</Text>
-          </View>
-        </View>
 
         {/* Holdings */}
-        <Text style={styles.sectionTitle}>Holdings</Text>
-        {displayHoldings.map((h) => (
-          <View key={h.ticker} style={styles.holdingRow}>
-            <Text style={styles.holdingTicker}>{h.ticker}</Text>
-            <Text style={styles.holdingPct}>{parseFloat(h.target_pct).toFixed(1)}%</Text>
-          </View>
-        ))}
+        <Reveal delay={200}>
+          <SectionLabel right={<Text style={styles.sectionHint}>Target</Text>}>Holdings</SectionLabel>
+          <Holdings holdings={displayHoldings} />
+        </Reveal>
 
-        {/* Action buttons */}
+        {portfolio.tracker ? (
+          <Reveal delay={240}>
+            <TrackerNotes tracker={portfolio.tracker} />
+          </Reveal>
+        ) : null}
+
         {isFollowing ? (
           <PrimaryButton
-            title="Leave Portfolio"
+            title="Leave portfolio"
             variant="danger"
             loading={leaveMutation.isPending}
             onPress={askHowToLeave}
             style={styles.leaveBtn}
           />
-        ) : (
-          <PrimaryButton
-            title="Clone Holdings"
-            onPress={() => router.push(`/join/${portfolioId}`)}
-            style={styles.leaveBtn}
-          />
-        )}
-      </ScrollView>
+        ) : null}
+      </Screen>
 
       <TradeReviewSheet
         request={sellRequest}
@@ -267,26 +280,23 @@ export default function PortfolioDetailScreen() {
         onClose={() => setSellRequest(null)}
         onComplete={handleSellDone}
         footer={
-          <TouchableOpacity
+          <PressableScale
             onPress={() => {
               setSellRequest(null);
               leaveMutation.mutate();
             }}
             style={styles.keepShares}
             hitSlop={8}
+            accessibilityRole="button"
           >
             <Text style={styles.keepSharesText}>Leave without selling</Text>
-          </TouchableOpacity>
+          </PressableScale>
         }
       />
 
       <TradeReviewSheet
         request={changeRequest}
-        title={
-          change?.kind === 'withdraw'
-            ? `Withdraw from ${portfolio.name}`
-            : `Add to ${portfolio.name}`
-        }
+        title={change?.kind === 'withdraw' ? `Withdraw from ${portfolio.name}` : `Add to ${portfolio.name}`}
         onClose={() => setChange(null)}
         onComplete={handleChangeDone}
         footer={
@@ -301,21 +311,89 @@ export default function PortfolioDetailScreen() {
           rebalance={pendingRebalance}
           portfolioName={portfolio.name}
           onComplete={handleRebalanceDone}
-          onIgnore={async (id) => { await ignoreFromDetailMutation.mutateAsync(id); }}
-          onSnooze={() => { setShowRebalanceSheet(false); }}
+          onIgnore={async (id) => {
+            await ignoreFromDetailMutation.mutateAsync(id);
+          }}
+          onSnooze={() => {
+            setShowRebalanceSheet(false);
+          }}
           onDismiss={() => setShowRebalanceSheet(false)}
         />
       )}
 
-      {toast && (
-        <Toast
-          message={toast.message}
-          variant={toast.variant}
-          visible
-          onHide={() => setToast(null)}
-        />
-      )}
-    </SafeAreaView>
+      {toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
+    </>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  color,
+  caption,
+  small,
+}: {
+  label: string;
+  value: string;
+  color?: string;
+  caption?: string;
+  small?: boolean;
+}) {
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.statLabel}>{label}</Text>
+      <Text
+        style={[styles.statValue, small && styles.statSmall, color ? { color } : null]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+      >
+        {value}
+      </Text>
+      {caption ? <Text style={styles.statCaption}>{caption}</Text> : null}
+    </View>
+  );
+}
+
+/** Target weights as bars that grow in, scaled so the largest fills the row. */
+function Holdings({ holdings }: { holdings: Portfolio['holdings'] }) {
+  const grow = useRef(new Animated.Value(prefersReducedMotion() ? 1 : 0)).current;
+  const max = Math.max(1, ...holdings.map((h) => parseFloat(h.target_pct) || 0));
+
+  useEffect(() => {
+    if (prefersReducedMotion()) return;
+    const anim = Animated.timing(grow, { toValue: 1, duration: 700, delay: 250, easing: easing.out, useNativeDriver: true });
+    anim.start();
+    return () => anim.stop();
+  }, []);
+
+  if (holdings.length === 0) {
+    return (
+      <Card compact>
+        <Text style={styles.muted}>No holdings yet.</Text>
+      </Card>
+    );
+  }
+
+  return (
+    <View style={styles.holdings}>
+      {holdings.map((h, i) => {
+        const pct = parseFloat(h.target_pct) || 0;
+        return (
+          <View key={h.ticker} style={[styles.holdingRow, i > 0 && styles.holdingBorder]} accessibilityLabel={`${h.ticker}, ${pct.toFixed(1)} percent`}>
+            <Text style={styles.ticker}>{h.ticker}</Text>
+            <View style={styles.track}>
+              <Animated.View
+                style={[
+                  styles.bar,
+                  { width: `${(pct / max) * 100}%`, transformOrigin: 'left', transform: [{ scaleX: grow }] },
+                ]}
+              />
+            </View>
+            <Text style={styles.pct}>{pct.toFixed(1)}%</Text>
+          </View>
+        );
+      })}
+    </View>
   );
 }
 
@@ -356,105 +434,116 @@ function TrackerNotes({ tracker }: { tracker: TrackerInfo }) {
   if (tracker.updated_at) facts.push(`Allocation last updated ${formatDate(tracker.updated_at)}.`);
 
   return (
-    <View style={styles.tracker}>
-      <View style={styles.trackerHead}>
-        <MemberAvatar name={tracker.label} party={tracker.party} photoUrl={tracker.photo_url} size={40} />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.trackerLabel} numberOfLines={1}>{tracker.label}</Text>
-          <Text style={styles.trackerMeta}>
-            {meta}
-            {tracker.last_disclosed ? ` · last filing ${formatDate(tracker.last_disclosed)}` : ''}
-          </Text>
+    <View>
+      <SectionLabel>About the source</SectionLabel>
+      <Card>
+        <View style={styles.trackerHead}>
+          <MemberAvatar name={tracker.label} party={tracker.party} photoUrl={tracker.photo_url} size={40} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.trackerLabel} numberOfLines={1}>
+              {tracker.label}
+            </Text>
+            <Text style={styles.trackerMeta}>
+              {meta}
+              {tracker.last_disclosed ? ` · last filing ${formatDate(tracker.last_disclosed)}` : ''}
+            </Text>
+          </View>
         </View>
-      </View>
-      <TouchableOpacity onPress={() => setOpen((o) => !o)} style={styles.trackerToggle} accessibilityRole="button">
-        <Text style={styles.trackerToggleText}>How this portfolio is built</Text>
-        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} />
-      </TouchableOpacity>
-      {open && facts.map((f) => <Text key={f} style={styles.trackerFact}>• {f}</Text>)}
-      <Text style={styles.trackerFine}>{tracker.data_limits}</Text>
-      <Text style={styles.trackerFine}>{tracker.disclaimer}</Text>
+        <PressableScale
+          onPress={() => {
+            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+            setOpen((o) => !o);
+          }}
+          style={styles.trackerToggle}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+        >
+          <Text style={styles.trackerToggleText}>How this portfolio is built</Text>
+          <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} />
+        </PressableScale>
+        {open &&
+          facts.map((f) => (
+            <View key={f} style={styles.factRow}>
+              <View style={styles.dot} />
+              <Text style={styles.trackerFact}>{f}</Text>
+            </View>
+          ))}
+        <View style={styles.fineBox}>
+          <Text style={styles.trackerFine}>{tracker.data_limits}</Text>
+          <Text style={styles.trackerFine}>{tracker.disclaimer}</Text>
+        </View>
+      </Card>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  changeNote: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginTop: spacing.sm },
-  tracker: {
-    backgroundColor: colors.card,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-    ...shadow.card,
-  },
-  trackerHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  trackerLabel: { ...typography.body, fontWeight: '600', color: colors.textPrimary },
-  trackerMeta: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
-  trackerToggle: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: spacing.md },
-  trackerToggleText: { ...typography.caption, color: colors.accent, fontWeight: '600' },
-  trackerFact: { ...typography.caption, color: colors.textPrimary, marginTop: spacing.xs, lineHeight: 19 },
-  trackerFine: { ...typography.caption, color: colors.textMuted, fontSize: 11, lineHeight: 16, marginTop: spacing.sm },
-  keepShares: { alignItems: 'center', marginTop: spacing.md },
-  keepSharesText: { ...typography.caption, color: colors.textMuted, fontWeight: '500' },
-  safe: { flex: 1, backgroundColor: colors.background },
-  container: { padding: spacing.md, paddingBottom: spacing.xl },
-  backBtn: { marginBottom: spacing.md },
-  backText: { ...typography.body, color: colors.accent },
-  name: { ...typography.title, color: colors.textPrimary, marginBottom: spacing.xs },
-  description: { ...typography.body, color: colors.textMuted, marginBottom: spacing.md },
-  statsRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
+  calloutLink: { ...typography.caption, color: colors.warning, fontWeight: '700', marginTop: 4 },
+  banner: {
+    width: '100%',
+    height: 150,
+    borderRadius: radius.lg,
     marginBottom: spacing.lg,
+    backgroundColor: colors.surface,
   },
-  statBox: {
-    flex: 1,
-    backgroundColor: colors.card,
-    borderRadius: radius.md,
+  heroRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.md },
+  heroBadges: { flexDirection: 'row', gap: spacing.xs },
+  name: { ...typography.title, color: colors.textPrimary },
+  description: { ...typography.callout, color: colors.textMuted, marginTop: spacing.sm, lineHeight: 22 },
+
+  stats: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing.sm,
-    alignItems: 'center',
-    ...shadow.card,
-  },
-  statLabel: { ...typography.caption, color: colors.textMuted, marginBottom: 2 },
-  statValue: { ...typography.headline, color: colors.textPrimary },
-  sectionTitle: {
-    ...typography.headline,
-    color: colors.textPrimary,
-    marginBottom: spacing.sm,
-  },
-  holdingRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  holdingTicker: { ...typography.body, color: colors.textPrimary, fontWeight: '600' },
-  holdingPct: { ...typography.body, color: colors.accent },
-  leaveBtn: { marginTop: spacing.xl },
-  portfolioImage: {
-    width: '100%',
-    height: 200,
-    borderRadius: radius.md,
+    paddingVertical: spacing.md,
+    marginTop: spacing.lg,
     marginBottom: spacing.md,
   },
-  rebalanceBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: '#FFF8E7',
-    borderRadius: radius.md,
-    padding: spacing.sm + 2,
-    marginBottom: spacing.md,
+  stat: { flex: 1, alignItems: 'center', paddingHorizontal: spacing.xs },
+  statDivider: { width: StyleSheet.hairlineWidth, backgroundColor: colors.borderStrong },
+  statLabel: { ...typography.caption, color: colors.textMuted, fontSize: 12 },
+  statValue: { fontSize: 20, fontWeight: '700', letterSpacing: -0.3, color: colors.textPrimary, marginTop: 4, ...typography.number },
+  statSmall: { fontSize: 15, marginTop: 7 },
+  statCaption: { fontSize: 10, color: colors.textFaint, marginTop: 2 },
+  fine: { ...typography.caption, color: colors.textFaint, fontSize: 11, marginTop: -spacing.xs, marginBottom: spacing.md },
+
+  sectionHint: { ...typography.caption, color: colors.textFaint, fontSize: 12 },
+  holdings: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.warning,
-    gap: spacing.xs,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
   },
-  rebalanceBannerText: {
-    ...typography.caption,
-    color: colors.textPrimary,
-    flex: 1,
+  holdingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 4, paddingVertical: 13 },
+  holdingBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderStrong },
+  ticker: { ...typography.callout, fontWeight: '700', color: colors.textPrimary, width: 64 },
+  track: { flex: 1, height: 6, borderRadius: 3, backgroundColor: colors.surfaceRaised, overflow: 'hidden' },
+  bar: { height: 6, borderRadius: 3, backgroundColor: colors.accent },
+  pct: { ...typography.callout, ...typography.number, color: colors.textSecondary, width: 56, textAlign: 'right' },
+  muted: { ...typography.callout, color: colors.textMuted },
+
+  trackerHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 4 },
+  trackerLabel: { ...typography.body, fontWeight: '600', color: colors.textPrimary },
+  trackerMeta: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+  trackerToggle: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: spacing.md, alignSelf: 'flex-start' },
+  trackerToggleText: { ...typography.caption, color: colors.accent, fontWeight: '600' },
+  factRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+  dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: colors.textMuted, marginTop: 8 },
+  trackerFact: { ...typography.caption, color: colors.textSecondary, lineHeight: 19, flex: 1 },
+  fineBox: {
+    marginTop: spacing.md,
+    paddingTop: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderStrong,
   },
+  trackerFine: { ...typography.caption, color: colors.textMuted, fontSize: 11, lineHeight: 16, marginTop: spacing.sm },
+
+  leaveBtn: { marginTop: spacing.xl },
+  keepShares: { alignItems: 'center', marginTop: spacing.md, paddingVertical: spacing.xs },
+  keepSharesText: { ...typography.caption, color: colors.textMuted, fontWeight: '500' },
+  changeNote: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginTop: spacing.sm },
 });
