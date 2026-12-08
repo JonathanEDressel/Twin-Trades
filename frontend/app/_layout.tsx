@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Stack, router } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/authStore';
 import { getAccessToken, clearTokens } from '@/services/keychain';
@@ -43,13 +44,14 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-        <Stack.Screen name="(auth)" />
-        <Stack.Screen name="(app)" />
+        <Stack.Screen name="(auth)" options={{ animation: 'fade' }} />
+        <Stack.Screen name="(app)" options={{ animation: 'fade' }} />
         <Stack.Screen name="change-password" />
         <Stack.Screen name="oauth/callback" />
         <Stack.Screen name="rebalance/[id]" />
       </Stack>
       <StepUpModal />
+      <StatusBar style="light" />
     </QueryClientProvider>
   );
 }

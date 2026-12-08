@@ -1,97 +1,80 @@
 import React from 'react';
-import {
-  TouchableOpacity,
-  Text,
-  ActivityIndicator,
-  StyleSheet,
-  TouchableOpacityProps,
-  ViewStyle,
-} from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { accentGradient, colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacityProps, View, ViewStyle } from 'react-native';
+import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { PressableScale } from '@/components/ui/PressableScale';
 
-interface PrimaryButtonProps extends TouchableOpacityProps {
+interface PrimaryButtonProps extends Omit<TouchableOpacityProps, 'style'> {
   title: string;
   loading?: boolean;
-  variant?: 'primary' | 'danger' | 'ghost';
+  /**
+   * primary: the one main action on a screen (light, high contrast).
+   * secondary: other actions. ghost: low-emphasis text action. danger: destructive.
+   */
+  variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+  icon?: React.ReactNode;
   style?: ViewStyle;
 }
+
+const LOOK = {
+  primary: { bg: colors.textPrimary, fg: colors.onLight, border: 'transparent' },
+  secondary: { bg: colors.surfaceRaised, fg: colors.textPrimary, border: colors.border },
+  danger: { bg: colors.dangerSoft, fg: colors.danger, border: 'transparent' },
+  ghost: { bg: 'transparent', fg: colors.accent, border: 'transparent' },
+} as const;
 
 export function PrimaryButton({
   title,
   loading = false,
   variant = 'primary',
+  icon,
   style,
   disabled,
-  ...rest
+  onPress,
+  accessibilityLabel,
+  testID,
 }: PrimaryButtonProps) {
-  const isDanger = variant === 'danger';
-  const isGhost = variant === 'ghost';
-
-  const textColor = isGhost ? colors.accent : '#FFFFFF';
-
-  if (variant === 'primary') {
-    return (
-      <TouchableOpacity
-        style={[styles.button, style]}
-        disabled={disabled || loading}
-        activeOpacity={0.85}
-        {...rest}
-      >
-        <LinearGradient
-          colors={accentGradient}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          style={styles.gradient}
-        >
-          {loading ? (
-            <ActivityIndicator color="#FFFFFF" size="small" />
-          ) : (
-            <Text style={[styles.label, { color: '#FFFFFF' }]}>{title}</Text>
-          )}
-        </LinearGradient>
-      </TouchableOpacity>
-    );
-  }
-
+  const look = LOOK[variant];
+  const inactive = disabled || loading;
   return (
-    <TouchableOpacity
+    <PressableScale
+      onPress={onPress as never}
+      disabled={inactive}
+      haptics={variant === 'primary'}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityState={{ disabled: !!inactive, busy: loading }}
+      testID={testID}
       style={[
         styles.button,
-        isDanger && { backgroundColor: colors.danger },
-        isGhost && { backgroundColor: 'transparent' },
+        { backgroundColor: look.bg, borderColor: look.border },
+        variant === 'ghost' && styles.ghost,
         style,
       ]}
-      disabled={disabled || loading}
-      activeOpacity={0.8}
-      {...rest}
     >
       {loading ? (
-        <ActivityIndicator color={textColor} size="small" />
+        <ActivityIndicator color={look.fg} size="small" />
       ) : (
-        <Text style={[styles.label, { color: textColor }]}>{title}</Text>
+        <View style={styles.row}>
+          {icon}
+          <Text style={[styles.label, { color: look.fg }]} numberOfLines={1}>
+            {title}
+          </Text>
+        </View>
       )}
-    </TouchableOpacity>
+    </PressableScale>
   );
 }
 
 const styles = StyleSheet.create({
   button: {
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 48,
-    overflow: 'hidden',
-  },
-  gradient: {
-    width: '100%',
-    paddingVertical: spacing.sm + 4,
+    minHeight: 52,
+    borderRadius: radius.pill,
+    borderWidth: 1,
     paddingHorizontal: spacing.lg,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 48,
   },
-  label: {
-    ...typography.headline,
-  },
+  ghost: { minHeight: 44 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  label: { ...typography.headline },
 });
