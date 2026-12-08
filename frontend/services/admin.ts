@@ -15,6 +15,7 @@ import {
   UpdateHoldingsPayload,
   PaginatedAdminPortfolios,
 } from '@/models/Portfolio';
+import { withSafeIcon } from '@/helpers/safeUrl';
 
 export async function adminFetchUsers(page = 1, pageSize = 20, search?: string, sortBy = 'created_at', sortOrder = 'desc'): Promise<PaginatedUsers> {
   const { data } = await apiClient.get<PaginatedUsers>(endpoints.adminUsers(page, pageSize, search, sortBy, sortOrder));
@@ -34,12 +35,12 @@ export async function adminFetchPortfolios(page = 1, pageSize = 20): Promise<Pag
   const { data } = await apiClient.get<PaginatedAdminPortfolios>(endpoints.adminPortfolios(), {
     params: { page, page_size: pageSize },
   });
-  return data;
+  return { ...data, portfolios: data.portfolios.map(withSafeIcon) };
 }
 
 export async function adminFetchPortfolio(id: number): Promise<AdminPortfolio> {
   const { data } = await apiClient.get<AdminPortfolio>(endpoints.adminPortfolio(id));
-  return data;
+  return withSafeIcon(data);
 }
 
 export async function adminCreatePortfolio(payload: CreatePortfolioPayload): Promise<AdminPortfolio> {

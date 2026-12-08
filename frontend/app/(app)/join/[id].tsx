@@ -14,12 +14,13 @@ import {
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import * as Linking from 'expo-linking';
 import { fetchPortfolioDetail } from '@/services/portfolio';
 import { fetchSubscriptionStatus } from '@/services/subscription';
-import { fetchBrokerageConnections, fetchAvailableBrokerages, initiateOAuth, handleOAuthCallback, openSnapTradePortal, fetchBrokerageBalance } from '@/services/brokerage';
+import { fetchBrokerageConnections, fetchAvailableBrokerages, fetchBrokerageBalance } from '@/services/brokerage';
+import { connectBrokerage, ConnectError } from '@/services/brokerageConnect';
+import { ApiError } from '@/services/api/errors';
 import { fetchProducts, purchaseProduct, restorePurchases } from '@/services/iap';
-import { setPendingJoin, setPendingSlug } from '@/services/joinContext';
+import { setPendingJoin } from '@/services/joinContext';
 import { useAuthStore } from '@/stores/authStore';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
@@ -179,36 +180,23 @@ export default function JoinFlowScreen() {
 
   async function handleConnectBrokerage(slug: string) {
     setConnectingSlug(slug);
+    // If the redirect comes back as a deep link, oauth/callback returns here.
+    setPendingJoin(portfolioId);
     try {
-      // SnapTrade: open the hosted connection portal. On return, the OAuth
-      // callback syncs the newly linked account(s) — a user can link several.
-      if (slug === 'snaptrade') {
-        const { portal_url } = await openSnapTradePortal();
-        setPendingJoin(portfolioId);
-        setPendingSlug('snaptrade');
-        await Linking.openURL(portal_url);
-        return;
+      const outcome = await connectBrokerage(slug);
+      // 'cancelled' may still finish through the deep-link route, which needs to know to come back here.
+      if (outcome === 'connected') setPendingJoin(null);
+      const { data } = await refetchBrokerages();
+      // Select the account that was just linked.
+      const newest = data?.reduce<BrokerageConnection | null>((a, c) => (!a || c.id > a.id ? c : a), null);
+      if (newest) setSelectedConnectionId(newest.id);
+    } catch (e) {
+      setPendingJoin(null);
+      if (!(e instanceof ApiError && e.code === 'STEP_UP_CANCELLED')) {
+        const message =
+          e instanceof ConnectError || e instanceof ApiError ? e.message : 'Could not connect the brokerage.';
+        setToast({ message, variant: 'error' });
       }
-
-      const { auth_url } = await initiateOAuth(slug);
-
-      // Simulated adapter returns a twintrades:// deep link directly —
-      // parse it and complete the OAuth handshake in-app without a browser.
-      if (auth_url.startsWith('twintrades://')) {
-        const parsed = new URL(auth_url);
-        const code = parsed.searchParams.get('code') ?? '';
-        const state = parsed.searchParams.get('state') ?? '';
-        const urlSlug = parsed.searchParams.get('slug') ?? slug;
-        await handleOAuthCallback({ code, state, brokerage_slug: urlSlug });
-        refetchBrokerages();
-        return;
-      }
-
-      setPendingJoin(portfolioId);
-      setPendingSlug(slug);
-      await Linking.openURL(auth_url);
-    } catch {
-      setToast({ message: 'Failed to initiate brokerage connection.', variant: 'error' });
     } finally {
       setConnectingSlug(null);
     }

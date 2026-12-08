@@ -4,19 +4,40 @@ import { Platform } from 'react-native';
 const ACCESS_TOKEN_KEY = 'twintrades_access_token';
 const REFRESH_TOKEN_KEY = 'twintrades_refresh_token';
 
+// Readable only while the phone is unlocked, and never copied into backups or
+// onto another device.
+const NATIVE_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
+// The web build is for development and admin use. Outside development, keep
+// tokens only for the life of the tab.
+function webStore(): Storage {
+  return __DEV__ ? localStorage : sessionStorage;
+}
+
 async function getItem(key: string): Promise<string | null> {
-  if (Platform.OS === 'web') return localStorage.getItem(key);
-  return SecureStore.getItemAsync(key);
+  if (Platform.OS === 'web') return webStore().getItem(key);
+  return SecureStore.getItemAsync(key, NATIVE_OPTIONS);
 }
 
 async function setItem(key: string, value: string): Promise<void> {
-  if (Platform.OS === 'web') { localStorage.setItem(key, value); return; }
-  await SecureStore.setItemAsync(key, value);
+  if (Platform.OS === 'web') {
+    webStore().setItem(key, value);
+    return;
+  }
+  // Delete first: an existing item keeps its old accessibility class on update.
+  await SecureStore.deleteItemAsync(key, NATIVE_OPTIONS);
+  await SecureStore.setItemAsync(key, value, NATIVE_OPTIONS);
 }
 
 async function deleteItem(key: string): Promise<void> {
-  if (Platform.OS === 'web') { localStorage.removeItem(key); return; }
-  await SecureStore.deleteItemAsync(key);
+  if (Platform.OS === 'web') {
+    localStorage.removeItem(key);
+    sessionStorage.removeItem(key);
+    return;
+  }
+  await SecureStore.deleteItemAsync(key, NATIVE_OPTIONS);
 }
 
 export async function getAccessToken(): Promise<string | null> {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   FlatList,
   Image,
@@ -9,7 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -120,6 +120,15 @@ export default function DashboardScreen() {
     },
     onError: () => setToast({ message: 'Failed to ignore rebalance.', variant: 'error' }),
   });
+
+  // Opened from a twintrades://rebalance/{id} link: show that rebalance once it loads.
+  const { rebalance: linkedRebalance } = useLocalSearchParams<{ rebalance?: string }>();
+  useEffect(() => {
+    if (!linkedRebalance || rebalances.length === 0) return;
+    const match = rebalances.find((r) => String(r.id) === linkedRebalance);
+    if (match) setActiveRebalance(match);
+    router.setParams({ rebalance: undefined });
+  }, [linkedRebalance, rebalances]);
 
   const isLoading = loadingRebalances || loadingPortfolios;
   const firstName = (user?.display_name ?? user?.username ?? '').split(' ')[0];

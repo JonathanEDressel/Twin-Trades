@@ -6,7 +6,6 @@ import { getAccessToken, clearTokens } from '@/services/keychain';
 import { fetchMe } from '@/services/user';
 import { requestPushPermission, registerDeviceToken } from '@/services/push';
 import { colors } from '@/helpers/designTokens';
-import * as Linking from 'expo-linking';
 import { StepUpModal } from '@/components/ui/StepUpModal';
 
 const queryClient = new QueryClient({
@@ -20,13 +19,7 @@ export default function RootLayout() {
     resolveInitialRoot();
   }, []);
 
-  // Deep link handling
-  useEffect(() => {
-    const sub = Linking.addEventListener('url', ({ url }) => {
-      handleDeepLink(url);
-    });
-    return () => sub.remove();
-  }, []);
+  // Deep links are routes (app/oauth/callback.tsx, app/rebalance/[id].tsx); no extra handler.
 
   async function resolveInitialRoot() {
     try {
@@ -47,16 +40,6 @@ export default function RootLayout() {
     }
   }
 
-  function handleDeepLink(url: string) {
-    const parsed = Linking.parse(url);
-    if (parsed.path?.startsWith('rebalance/')) {
-      router.push('/(app)/(tabs)/');
-    } else if (parsed.path?.startsWith('oauth/callback')) {
-      const { code, state, slug } = parsed.queryParams as Record<string, string>;
-      router.push(`/oauth/callback?code=${code}&state=${state}&slug=${slug}`);
-    }
-  }
-
   return (
     <QueryClientProvider client={queryClient}>
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
@@ -64,6 +47,7 @@ export default function RootLayout() {
         <Stack.Screen name="(app)" />
         <Stack.Screen name="change-password" />
         <Stack.Screen name="oauth/callback" />
+        <Stack.Screen name="rebalance/[id]" />
       </Stack>
       <StepUpModal />
     </QueryClientProvider>

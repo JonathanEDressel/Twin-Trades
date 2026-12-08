@@ -62,6 +62,8 @@ export default function SettingsScreen() {
     setLoading(true);
     try {
       await logout();
+    } catch {
+      // Tokens are already cleared on this device; the server session expires on its own.
     } finally {
       await disconnectIAP();
       clearAuth();

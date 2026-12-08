@@ -16,7 +16,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.twintrades.app",
       "infoPlist": {
-        "NSFaceIDUsageDescription": "Use Face ID to sign in quickly and securely."
+        "NSFaceIDUsageDescription": "Use Face ID to sign in and to approve trades."
       },
       "entitlements": {
         "aps-environment": "development"

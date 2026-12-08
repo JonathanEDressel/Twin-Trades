@@ -1,6 +1,22 @@
 from pydantic import BaseModel, field_validator
 from datetime import datetime
 from decimal import Decimal
+from urllib.parse import urlsplit
+
+
+def _https_icon_url(value: str | None) -> str | None:
+    """Portfolio images load straight into the app, so only plain https URLs."""
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    if len(value) > 500 or any(c.isspace() for c in value):
+        raise ValueError("Image URL is not valid")
+    parts = urlsplit(value)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise ValueError("Image URL must start with https://")
+    return value
 
 
 class PortfolioHoldingResponse(BaseModel):
@@ -59,11 +75,21 @@ class CreatePortfolioPayload(BaseModel):
     description: str | None = None
     icon_url: str | None = None
 
+    @field_validator("icon_url")
+    @classmethod
+    def _icon_url_https(cls, v: str | None) -> str | None:
+        return _https_icon_url(v)
+
 
 class UpdatePortfolioPayload(BaseModel):
     name: str | None = None
     description: str | None = None
     icon_url: str | None = None
+
+    @field_validator("icon_url")
+    @classmethod
+    def _icon_url_https(cls, v: str | None) -> str | None:
+        return _https_icon_url(v)
 
 
 class UpdateHoldingsPayload(BaseModel):

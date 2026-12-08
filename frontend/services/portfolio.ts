@@ -7,22 +7,23 @@ import {
   PaginatedPortfolios,
 } from '@/models/Portfolio';
 import { PendingRebalance } from '@/models/RebalanceEvent';
+import { withSafeIcon } from '@/helpers/safeUrl';
 
 export async function fetchMyPortfolios(): Promise<Portfolio[]> {
   const { data } = await apiClient.get<Portfolio[]>(endpoints.myPortfolios());
-  return data;
+  return data.map(withSafeIcon);
 }
 
 export async function fetchMarketplace(page = 1, pageSize = 20): Promise<PaginatedPortfolios> {
   const { data } = await apiClient.get<PaginatedPortfolios>(
     `${endpoints.marketplace()}?page=${page}&page_size=${pageSize}`
   );
-  return data;
+  return { ...data, portfolios: data.portfolios.map(withSafeIcon) };
 }
 
 export async function fetchPortfolioDetail(id: number): Promise<Portfolio> {
   const { data } = await apiClient.get<Portfolio>(endpoints.portfolioDetail(id));
-  return data;
+  return withSafeIcon(data);
 }
 
 export async function joinPortfolio(payload: JoinPortfolioPayload): Promise<void> {

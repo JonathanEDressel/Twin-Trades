@@ -11,14 +11,14 @@ import {
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
-import { fetchBrokerageConnections, initiateOAuth, handleOAuthCallback, disconnectBrokerage, fetchAvailableBrokerages, openSnapTradePortal } from '@/services/brokerage';
+import { fetchBrokerageConnections, disconnectBrokerage, fetchAvailableBrokerages } from '@/services/brokerage';
+import { connectBrokerage, ConnectError } from '@/services/brokerageConnect';
+import { ApiError } from '@/services/api/errors';
 import { BrokerageConnection } from '@/models/Brokerage';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
 import { colors, spacing, typography, radius, shadow } from '@/helpers/designTokens';
-import * as Linking from 'expo-linking';
-import { setPendingSlug } from '@/services/joinContext';
 
 function ScreenHeader({ title }: { title: string }) {
   return (
@@ -49,33 +49,14 @@ export default function BrokeragesScreen() {
   async function handleConnect(slug: string) {
     setLoading(true);
     try {
-      // SnapTrade: open the hosted connection portal (supports linking many accounts).
-      if (slug === 'snaptrade') {
-        const { portal_url } = await openSnapTradePortal();
-        setPendingSlug('snaptrade');
-        await Linking.openURL(portal_url);
-        return;
-      }
-
-      const { auth_url } = await initiateOAuth(slug);
-
-      // Simulated adapter returns a twintrades:// deep link directly —
-      // parse it and complete the OAuth handshake in-app without a browser.
-      if (auth_url.startsWith('twintrades://')) {
-        const parsed = new URL(auth_url);
-        const code = parsed.searchParams.get('code') ?? '';
-        const state = parsed.searchParams.get('state') ?? '';
-        const urlSlug = parsed.searchParams.get('slug') ?? slug;
-        await handleOAuthCallback({ code, state, brokerage_slug: urlSlug });
-        refetchBrokerages();
-        setToast({ message: 'Simulated account connected.', variant: 'success' });
-        return;
-      }
-
-      setPendingSlug(slug);
-      await Linking.openURL(auth_url);
-    } catch {
-      setToast({ message: 'Failed to initiate connection.', variant: 'error' });
+      const outcome = await connectBrokerage(slug);
+      await refetchBrokerages();
+      if (outcome === 'connected') setToast({ message: 'Brokerage accounts updated.', variant: 'success' });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') return;
+      const message =
+        e instanceof ConnectError || e instanceof ApiError ? e.message : 'Could not connect the brokerage.';
+      setToast({ message, variant: 'error' });
     } finally {
       setLoading(false);
     }
@@ -91,7 +72,8 @@ export default function BrokeragesScreen() {
           try {
             await disconnectBrokerage(connection.id);
             refetchBrokerages();
-          } catch {
+          } catch (e) {
+            if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') return;
             setToast({ message: 'Failed to disconnect brokerage.', variant: 'error' });
           }
         },

@@ -365,6 +365,12 @@ When `must_change_password = true` the access token is issued with `scope: "chan
 - `StorekitService.verify_transaction` verifies Apple's signature on the transaction (root certs in `APPLE_ROOT_CERTS_DIR`; fails closed without them) and rejects revoked or mismatched transactions.
 - The plan comes from the signed `productId`; the `product_id` the app sends is ignored. An original transaction can belong to one account only.
 
+### Mobile app
+- Tokens live in the iOS Keychain as `WHEN_UNLOCKED_THIS_DEVICE_ONLY` (`services/keychain.ts`). The web build is for development and admin use; outside development it keeps tokens in `sessionStorage`.
+- Brokerage linking goes through `services/brokerageConnect.ts` only: an in-app auth session (`openAuthSessionAsync`), and a redirect is used only if it answers a connection started on this device in the last 10 minutes with the same `state`. The brokerage comes from what was started, never from the URL. Deep links are plain routes (`app/oauth/callback.tsx`, `app/rebalance/[id].tsx`); there is no global URL handler.
+- Every order batch goes through `components/trade/TradeReviewSheet.tsx`: preview, unticked acknowledgement, Face ID / passcode, swipe, password step-up, receipt.
+- Portfolio images must be https (validated by the API schema and again in the app by `helpers/safeUrl.ts`).
+
 ### Login Auditing
 Every login attempt (success or failure) is written to `login_audits` with IP address and user agent.
 
