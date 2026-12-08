@@ -92,6 +92,16 @@ class Settings(BaseSettings):
     SCHWAB_CLIENT_SECRET: str = ""
     SCHWAB_REDIRECT_URI: str = ""
 
+    # Congressional disclosure trackers (app/congress). Fetching is off unless
+    # enabled, so development and tests never hit the House Clerk by accident.
+    CONGRESS_FETCH_ENABLED: bool = False
+    CONGRESS_FETCH_HOURS: int = 6
+    # The Senate eFD site makes the requester accept its terms; keep it off until
+    # legal review of 5 U.S.C. 13107(c) (commercial use of disclosures).
+    CONGRESS_SENATE_ENABLED: bool = False
+    CONGRESS_LOOKBACK_MONTHS: int = 24
+    CONGRESS_MAX_POSITIONS: int = 15
+
     # AWS S3
     S3_BUCKET: str = ""
     AWS_ACCESS_KEY_ID: str = ""

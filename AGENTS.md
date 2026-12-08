@@ -176,6 +176,7 @@ Subscription-exempt users pass these checks unconditionally.
 | Portfolios | `admin/portfolios.tsx` | Paginated portfolio list. Admins can toggle a portfolio public/private (`is_active`) or delete it. |
 | Changelog | `admin/changelog.tsx` | Paginated audit log of all admin actions (create/update/delete events on users and portfolios). Each entry shows actor, entity type/ID, action, detail string, and timestamp. |
 | Error Logs | `admin/logs.tsx` | Paginated server-side error log entries with severity level, message, optional detail, and timestamp. |
+| Congress | `admin/congress.tsx` | Disclosure fetch status and "Fetch now", create a tracker from a member or group, review drafts (diff, warnings, method) and publish (step-up) or discard. |
 
 ---
 
@@ -201,6 +202,8 @@ Primary user record. Soft-deleted via `deleted_at`. The `must_change_password` f
 
 #### `portfolios`
 Created and managed exclusively by admins. `is_active = true` means the portfolio is visible in the Marketplace. `total_return_pct` is a cached value updated hourly by the `PortfolioSync` job. `created_by_id` references the admin who created it (nullable on cascade delete).
+
+Tracker portfolios have `source` = `congress` (or `sec13f`), with `source_type` (`member` | `group`), `source_key` (a `congress_members.id` or a group key such as `party:D`), `max_positions` and `allocation_hash` (the hash of the published allocation). `curated` portfolios leave these empty.
 
 #### `portfolio_holdings`
 Each row is one ticker allocation for a portfolio. `target_pct` values across all holdings for a given portfolio **must sum to 100**. This constraint is enforced at the service layer.
@@ -246,6 +249,15 @@ The per-copy position book: the units and cost basis each `user_portfolios` memb
 
 #### `brokerage_connections`
 OAuth tokens stored sealed with the owner's data key (see `DataKeyService`). `brokerage_slug` is one of: `alpaca`, `schwab`, `webull`. A user can have multiple connections; (`user_id`, `brokerage_slug`, `account_id`) is unique. Disconnecting sets `revoked_at` (and removes the SnapTrade authorization when no other active account shares `brokerage_authorization_id`); an account sync never reactivates a revoked row.
+
+#### `congress_members` / `congress_filings` / `congress_trades` / `congress_holdings`
+Parsed STOCK Act disclosures. A filing is unique on (`source`, `source_id`) and keeps its parse `status`; trades are unique on (`filing_id`, `row_no`). Holdings come from annual reports and seed each member's starting positions.
+
+#### `congress_photos` / `app_settings`
+Member portraits fetched from the public bioguide images (JPEG checked, ≤300 KB) and served by `/congress/photos/{bioguide_id}`. `app_settings` is a key/value store (fetch state, legislator cache).
+
+#### `portfolio_allocation_drafts`
+A proposed allocation for a tracker portfolio: holdings (JSON), hash, method, warnings, `status` (`draft` → `published` | `discarded`), reviewer. Users never see a draft. A hash an admin discarded is never proposed again.
 
 #### `otp_tokens`
 Short-lived 6-digit codes. `purpose` is either `"login_2fa"` or `"password_reset"`. Hashed with bcrypt.
@@ -303,6 +315,14 @@ No order is ever placed without the user approving that exact batch.
 
 Per-user trading settings: `live_trading_enabled` (off by default), `per_order_limit` (default $5,000, max $100,000) and `daily_limit` (default $25,000, max $250,000). `GET/PUT /users/me/trading`; the PUT needs step-up. Adapters return `{ broker_order_id, status, filled_price }` and receive decrypted credentials from `build_creds`.
 
+### Congress Trackers (`app/congress`)
+1. `CongressFetch.fetch_congress` (every `CONGRESS_FETCH_HOURS`, only when `CONGRESS_FETCH_ENABLED`; Senate only when `CONGRESS_SENATE_ENABLED`) pulls new House (and Senate) filings, parses them, then `TrackerService.refresh_all` re-estimates every congress portfolio.
+2. When the rounded allocation's hash changes, a draft is created and admins get a push.
+3. An admin reviews it in `admin/congress.tsx` and publishes (step-up). Publishing goes through `AdminService.update_holdings`, which triggers the normal rebalance, so every follower must swipe-approve. Nothing trades automatically.
+- All parsing of downloaded PDFs and XML runs in a separate process (`app/congress/Isolated.py`) with a timeout (plus memory and CPU limits on POSIX). XML uses `defusedxml`. Size and page caps from `Common.py` stay on. Never call the `_pdf_text` / `_parse_index` implementations directly.
+- Weights are estimates (`Allocation.estimate`); `pcts_from_weights` turns them into targets that sum to exactly 100.00.
+- Every tracker screen shows `TrackerInfo.disclaimer` and `data_limits` (the 45-day lag and dollar ranges). Never present a tracker as advice.
+
 ### Rebalance Notifications
 Controlled by the user's `rebalance_confirmation` preference:
 - `push` — Apple APNS push notification to the device identified by `apns_device_token`.
@@ -324,6 +344,7 @@ All jobs are scheduled via APScheduler and run server-side.
 | `RefreshBrokerageTokens.refresh_expiring_tokens` | Every 6 hours | Finds brokerage connections with tokens expiring within 1 hour and refreshes them via the adapter. |
 | `SubscriptionSync.sync_subscriptions` | Daily at midnight UTC | Queries the App Store Server API for all subscriptions and reconciles renewals, expirations, and cancellations with the local DB. |
 | `MonthlyReports.send_monthly_reports` | 1st of each month at 08:00 UTC | Compiles the previous month's portfolio performance and trades for each active subscriber and sends a report email. |
+| `CongressFetch.fetch_congress` | Every `CONGRESS_FETCH_HOURS` (default 6) | Fetches new disclosures, refreshes tracker drafts and member photos. Single-flight (`JobLock`); off unless `CONGRESS_FETCH_ENABLED`. |
 
 ---
 
@@ -454,6 +475,24 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | GET | `/admin/logs` | admin | Paginated server error logs |
 | GET | `/admin/revenue` | admin | Revenue stats (MRR, total, active subscriptions) |
 | GET | `/admin/changelog` | admin | Paginated admin action changelog |
+
+### Admin congress — `/admin/congress` (role: `admin` or `ultimate_admin`)
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/admin/congress/status` | Fetch switches, last fetch, open drafts |
+| POST | `/admin/congress/fetch` | Start a fetch in the background (202) |
+| GET | `/admin/congress/members?search=` | Members with disclosed trades |
+| GET | `/admin/congress/groups` | Group trackers (party, chamber, all) |
+| POST | `/admin/congress/trackers` | Create a private tracker portfolio and its first draft |
+| GET | `/admin/congress/drafts?status=` | Drafts by status |
+| GET | `/admin/congress/drafts/{id}` | Draft detail with diff, warnings and method |
+| POST | `/admin/congress/drafts/{id}/publish` | Publish (step-up); triggers followers' rebalance |
+| POST | `/admin/congress/drafts/{id}/discard` | Discard |
+
+### Congress — `/congress`
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/congress/photos/{bioguide_id}` | — (public-domain images, rate limited) | Member portrait (JPEG) |
 
 ### Webhooks — `/webhooks`
 Used for server-to-server callbacks (e.g., App Store Server Notifications).

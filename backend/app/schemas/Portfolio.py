@@ -3,6 +3,8 @@ from datetime import datetime
 from decimal import Decimal
 from urllib.parse import urlsplit
 
+from app.schemas.Congress import TrackerInfo
+
 
 def _https_icon_url(value: str | None) -> str | None:
     """Portfolio images load straight into the app, so only plain https URLs."""
@@ -56,6 +58,8 @@ class PortfolioResponse(BaseModel):
     holdings: list[PortfolioHoldingResponse] = []
     created_at: datetime
     user_count: int = 0
+    source: str = "curated"             # curated | congress | sec13f
+    tracker: TrackerInfo | None = None  # where a tracker's allocation comes from
 
 
 class AdminPortfolioResponse(PortfolioResponse):

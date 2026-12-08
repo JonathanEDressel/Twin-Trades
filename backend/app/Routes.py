@@ -2,7 +2,8 @@ from fastapi import FastAPI
 from app.controllers import (
     AuthController, UserController, AdminController,
     PortfolioController, RebalanceController, SubscriptionController,
-    BrokerageController, TradeController, WebhookController
+    BrokerageController, TradeController, WebhookController,
+    AdminCongressController, CongressController,
 )
 
 
@@ -16,3 +17,5 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(BrokerageController.router)
     app.include_router(TradeController.router)
     app.include_router(WebhookController.router)
+    app.include_router(AdminCongressController.router)
+    app.include_router(CongressController.router)

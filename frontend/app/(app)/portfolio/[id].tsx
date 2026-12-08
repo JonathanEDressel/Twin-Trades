@@ -29,6 +29,8 @@ import { Toast } from '@/components/ui/Toast';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { colors, radius, spacing, typography, shadow } from '@/helpers/designTokens';
 import { formatPercent, formatDate } from '@/helpers/formatters';
+import { MemberAvatar } from '@/components/congress/MemberAvatar';
+import { TrackerInfo } from '@/models/Portfolio';
 import { useState } from 'react';
 
 export default function PortfolioDetailScreen() {
@@ -178,6 +180,8 @@ export default function PortfolioDetailScreen() {
           <Text style={styles.description}>{portfolio.description}</Text>
         ) : null}
 
+        {portfolio.tracker ? <TrackerNotes tracker={portfolio.tracker} /> : null}
+
         {/* Stats row */}
         <View style={styles.statsRow}>
           <View style={styles.statBox}>
@@ -270,7 +274,65 @@ export default function PortfolioDetailScreen() {
   );
 }
 
+const CHAMBER: Record<string, string> = { house: 'House', senate: 'Senate' };
+
+/** Where a tracker's allocation comes from, its limits, and the required disclaimers. */
+function TrackerNotes({ tracker }: { tracker: TrackerInfo }) {
+  const [open, setOpen] = useState(false);
+  const meta =
+    tracker.kind === 'member'
+      ? [tracker.party, tracker.chamber ? CHAMBER[tracker.chamber] : null, tracker.state].filter(Boolean).join(' · ')
+      : 'Group of members';
+  const facts: string[] = [];
+  if (tracker.trade_count != null) {
+    facts.push(
+      `Estimated from ${tracker.trade_count} disclosed trades` +
+        (tracker.kind === 'group' && tracker.members_used ? ` by ${tracker.members_used} members` : '') +
+        (tracker.window_months ? `, weighted toward the last ${tracker.window_months} months.` : '.'),
+    );
+  }
+  if (tracker.max_positions) facts.push(`Keeps the top ${tracker.max_positions} positions; no single one above 15%.`);
+  if (tracker.avg_lag_days != null) facts.push(`Trades were disclosed ${tracker.avg_lag_days} days after they happened, on average.`);
+  if (tracker.updated_at) facts.push(`Allocation last updated ${formatDate(tracker.updated_at)}.`);
+
+  return (
+    <View style={styles.tracker}>
+      <View style={styles.trackerHead}>
+        <MemberAvatar name={tracker.label} party={tracker.party} photoUrl={tracker.photo_url} size={40} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.trackerLabel} numberOfLines={1}>{tracker.label}</Text>
+          <Text style={styles.trackerMeta}>
+            {meta}
+            {tracker.last_disclosed ? ` · last filing ${formatDate(tracker.last_disclosed)}` : ''}
+          </Text>
+        </View>
+      </View>
+      <TouchableOpacity onPress={() => setOpen((o) => !o)} style={styles.trackerToggle} accessibilityRole="button">
+        <Text style={styles.trackerToggleText}>How this portfolio is built</Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} />
+      </TouchableOpacity>
+      {open && facts.map((f) => <Text key={f} style={styles.trackerFact}>• {f}</Text>)}
+      <Text style={styles.trackerFine}>{tracker.data_limits}</Text>
+      <Text style={styles.trackerFine}>{tracker.disclaimer}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  tracker: {
+    backgroundColor: colors.card,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    ...shadow.card,
+  },
+  trackerHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  trackerLabel: { ...typography.body, fontWeight: '600', color: colors.textPrimary },
+  trackerMeta: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+  trackerToggle: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: spacing.md },
+  trackerToggleText: { ...typography.caption, color: colors.accent, fontWeight: '600' },
+  trackerFact: { ...typography.caption, color: colors.textPrimary, marginTop: spacing.xs, lineHeight: 19 },
+  trackerFine: { ...typography.caption, color: colors.textMuted, fontSize: 11, lineHeight: 16, marginTop: spacing.sm },
   keepShares: { alignItems: 'center', marginTop: spacing.md },
   keepSharesText: { ...typography.caption, color: colors.textMuted, fontWeight: '500' },
   safe: { flex: 1, backgroundColor: colors.background },

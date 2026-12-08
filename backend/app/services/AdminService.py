@@ -1,4 +1,4 @@
-﻿from decimal import Decimal
+from decimal import Decimal
 from datetime import datetime, timezone
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +16,7 @@ from app.schemas.Portfolio import (
     AdminPortfolioResponse, PaginatedAdminPortfoliosResponse, PaginatedPortfoliosResponse,
 )
 from app.helper.ErrorHandler import NotFoundError, BadRequestError, ForbiddenError
+from app.services.CongressService import TrackerService
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +230,8 @@ class AdminService:
             user_count=user_count,
             total_invested=total_invested,
             created_at=p.created_at,
+            source=p.source.value if p.source else "curated",
+            tracker=await TrackerService(self.session).info(p),
         )
 
     async def create_portfolio(self, actor_id: int, name: str, description: str | None, icon_url: str | None = None) -> AdminPortfolioResponse:

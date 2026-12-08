@@ -21,6 +21,7 @@ from app.jobs.SnapshotValues import snapshot_portfolio_values
 from app.jobs.RefreshBrokerageTokens import refresh_expiring_tokens
 from app.jobs.MonthlyReports import send_monthly_reports
 from app.jobs.ReconcileOrders import reconcile_orders
+from app.jobs.CongressFetch import fetch_congress
 
 from app.brokerages.Factory import BrokerageFactory
 from app.brokerages.snaptrade.Adapter import SnapTradeAdapter
@@ -56,6 +57,8 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(snapshot_portfolio_values, "cron", hour=23, minute=59, id="snapshot_values")
     scheduler.add_job(refresh_expiring_tokens, "interval", hours=6, id="refresh_brokerage_tokens")
     scheduler.add_job(send_monthly_reports, "cron", day=1, hour=8, minute=0, id="monthly_reports")
+    scheduler.add_job(fetch_congress, "interval", hours=settings.CONGRESS_FETCH_HOURS, id="congress_fetch",
+                      max_instances=1, coalesce=True)
     scheduler.start()
 
     yield

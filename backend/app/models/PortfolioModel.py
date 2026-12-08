@@ -12,6 +12,12 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+class PortfolioSource(str, enum.Enum):
+    curated = "curated"
+    congress = "congress"
+    sec13f = "sec13f"
+
+
 class Portfolio(Base):
     __tablename__ = "portfolios"
 
@@ -30,6 +36,13 @@ class Portfolio(Base):
     created_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
+    # Where the allocation comes from. Tracker portfolios (congress, sec13f) get new
+    # allocations as drafts that an admin publishes.
+    source = Column(SAEnum(PortfolioSource), nullable=False, default=PortfolioSource.curated)
+    source_type = Column(String(16), nullable=True)      # member | group | fund
+    source_key = Column(String(64), nullable=True)       # member id, group key or CIK
+    allocation_hash = Column(String(64), nullable=True)  # of the published allocation
+    max_positions = Column(Integer, nullable=True)
 
 
 class PortfolioHolding(Base):

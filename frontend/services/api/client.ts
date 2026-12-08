@@ -6,7 +6,13 @@ import { AuthToken } from '@/models/AuthToken';
 import { useAuthStore } from '@/stores/authStore';
 import { requestStepUp, useStepUpStore } from '@/stores/stepUpStore';
 
-const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000';
+export const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000';
+
+/** A full URL for a path the API itself serves (e.g. /congress/photos/X000000). */
+export function apiAssetUrl(path: string | null | undefined): string | null {
+  if (!path || !path.startsWith('/') || path.startsWith('//')) return null;
+  return `${BASE_URL}${path}`;
+}
 
 // A 401 from these means "wrong credentials", not "session expired", so they
 // must never trigger a token refresh or a forced sign-out.

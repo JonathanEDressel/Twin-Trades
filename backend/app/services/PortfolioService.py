@@ -7,6 +7,7 @@ from app.controllers.BrokerageDbContext import BrokerageDbContext
 from app.models.PortfolioModel import Portfolio, UserPortfolio
 from app.schemas.Portfolio import PortfolioResponse, PortfolioHoldingResponse, MarketplaceResponse
 from app.helper.ErrorHandler import AppError, NotFoundError, ForbiddenError, ConflictError
+from app.services.CongressService import TrackerService
 
 
 class PortfolioService:
@@ -43,6 +44,8 @@ class PortfolioService:
             holdings=[PortfolioHoldingResponse.model_validate(h) for h in holdings],
             created_at=portfolio.created_at,
             user_count=user_count,
+            source=portfolio.source.value if portfolio.source else "curated",
+            tracker=await TrackerService(self.session).info(portfolio),
         )
 
     async def list_marketplace(self, user, page: int, page_size: int) -> MarketplaceResponse:

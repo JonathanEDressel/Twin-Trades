@@ -16,6 +16,8 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchMarketplace, fetchMyPortfolios } from '@/services/portfolio';
 import { Portfolio } from '@/models/Portfolio';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
+import { MemberAvatar } from '@/components/congress/MemberAvatar';
+import { formatDate } from '@/helpers/formatters';
 import { colors, spacing, typography, radius, shadow } from '@/helpers/designTokens';
 
 type Period = '1W' | '1M' | '3M' | '6M' | '1Y';
@@ -71,6 +73,32 @@ function TrendingCard({ portfolio, period, onPress }: { portfolio: Portfolio; pe
   );
 }
 
+const CHAMBER: Record<string, string> = { house: 'House', senate: 'Senate' };
+
+function PoliticianCard({ portfolio, onPress }: { portfolio: Portfolio; onPress: () => void }) {
+  const t = portfolio.tracker;
+  const meta =
+    t?.kind === 'member'
+      ? [t.party, t.chamber ? CHAMBER[t.chamber] : null, t.state].filter(Boolean).join(' · ')
+      : 'Group';
+  return (
+    <TouchableOpacity
+      style={polStyles.card}
+      onPress={onPress}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityLabel={`${portfolio.name}, ${meta}`}
+    >
+      <MemberAvatar name={t?.label ?? portfolio.name} party={t?.party} photoUrl={t?.photo_url} size={52} />
+      <Text style={polStyles.name} numberOfLines={2}>{portfolio.name}</Text>
+      <Text style={polStyles.meta} numberOfLines={1}>{meta}</Text>
+      {t?.last_disclosed ? (
+        <Text style={polStyles.filed} numberOfLines={1}>Filed {formatDate(t.last_disclosed)}</Text>
+      ) : null}
+    </TouchableOpacity>
+  );
+}
+
 function ExploreRow({ portfolio, period, onPress }: { portfolio: Portfolio; period: Period; onPress: () => void }) {
   const ret = formatReturn(getReturnForPeriod(portfolio, period));
   return (
@@ -102,6 +130,14 @@ export default function ExploreScreen() {
 
   const myPortfolioIds = new Set(myPortfolios.map((p) => p.id));
   const allPortfolios = data?.portfolios ?? [];
+
+  const politicians = useMemo(
+    () =>
+      allPortfolios
+        .filter((p) => p.source === 'congress')
+        .sort((a, b) => (b.tracker?.last_disclosed ?? '').localeCompare(a.tracker?.last_disclosed ?? '')),
+    [allPortfolios],
+  );
 
   const trending = useMemo(() => {
     return [...allPortfolios]
@@ -147,6 +183,19 @@ export default function ExploreScreen() {
                     />
                   ))}
                 </ScrollView>
+              </View>
+            )}
+
+            {/* Politicians: trackers built from STOCK Act disclosures */}
+            {politicians.length > 0 && (
+              <View style={styles.trendSection}>
+                <Text style={styles.trendLabel}>Politicians</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trendScroll}>
+                  {politicians.map((p) => (
+                    <PoliticianCard key={p.id} portfolio={p} onPress={() => router.push(`/portfolio/${p.id}`)} />
+                  ))}
+                </ScrollView>
+                <Text style={styles.sourceNote}>Built from public disclosures, which can lag trades by up to 45 days.</Text>
               </View>
             )}
 
@@ -209,6 +258,7 @@ const styles = StyleSheet.create({
   list: { padding: spacing.md, paddingBottom: spacing.xl },
 
   trendSection: { marginBottom: spacing.md },
+  sourceNote: { ...typography.caption, color: colors.textMuted, marginTop: spacing.xs, fontSize: 11 },
   trendLabel: {
     ...typography.headline,
     color: colors.textMuted,
@@ -314,4 +364,18 @@ const rowStyles = StyleSheet.create({
   iconText: { fontSize: 18, fontWeight: '700', color: colors.accent },
   name: { flex: 1, ...typography.body, fontWeight: '600', color: colors.textPrimary, marginLeft: spacing.sm },
   return: { fontSize: 15, fontWeight: '700' },
+});
+
+const polStyles = StyleSheet.create({
+  card: {
+    width: 132,
+    backgroundColor: colors.card,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    alignItems: 'center',
+    ...shadow.card,
+  },
+  name: { ...typography.caption, fontWeight: '600', color: colors.textPrimary, textAlign: 'center', marginTop: spacing.sm },
+  meta: { ...typography.caption, color: colors.textMuted, fontSize: 12, marginTop: 2 },
+  filed: { ...typography.caption, color: colors.textMuted, fontSize: 11, marginTop: 2 },
 });

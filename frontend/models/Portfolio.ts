@@ -29,6 +29,30 @@ export interface Portfolio {
   holdings: PortfolioHolding[];
   created_at: string;
   user_count?: number;
+  /** Where the allocation comes from. Trackers follow public filings. */
+  source?: PortfolioSource;
+  tracker?: TrackerInfo | null;
+}
+
+export type PortfolioSource = 'curated' | 'congress' | 'sec13f';
+
+export interface TrackerInfo {
+  kind: 'member' | 'group' | 'fund';
+  label: string;
+  party: string | null;
+  chamber: string | null;
+  state: string | null;
+  /** Relative API path; use apiAssetUrl(). */
+  photo_url: string | null;
+  last_disclosed: string | null;
+  avg_lag_days: number | null;
+  members_used: number | null;
+  trade_count: number | null;
+  window_months: number | null;
+  max_positions: number | null;
+  updated_at: string | null;
+  disclaimer: string;
+  data_limits: string;
 }
 
 export interface AdminPortfolio extends Portfolio {
@@ -56,7 +80,6 @@ export interface UpdateHoldingsPayload {
 export interface JoinPortfolioPayload {
   portfolio_id: number;
   brokerage_connection_id?: number;
-  investment_amount?: number;
 }
 
 export interface PaginatedPortfolios {

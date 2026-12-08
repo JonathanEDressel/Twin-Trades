@@ -1,0 +1,480 @@
+[
+ {
+  "id": {
+   "bioguide": "C000127",
+   "thomas": "00172",
+   "lis": "S275",
+   "govtrack": 300018,
+   "opensecrets": "N00007836",
+   "votesmart": 27122,
+   "fec": [
+    "S8WA00194",
+    "H2WA01054"
+   ],
+   "cspan": 26137,
+   "wikipedia": "Maria Cantwell",
+   "house_history": 10608,
+   "ballotpedia": "Maria Cantwell",
+   "maplight": 544,
+   "icpsr": 39310,
+   "wikidata": "Q22250",
+   "google_entity_id": "kg:/m/01x68t",
+   "pictorial": 13398
+  },
+  "name": {
+   "first": "Maria",
+   "last": "Cantwell",
+   "official_full": "Maria Cantwell"
+  },
+  "bio": {
+   "birthday": "1958-10-13",
+   "gender": "F"
+  },
+  "terms": [
+   {
+    "type": "sen",
+    "start": "2025-01-03",
+    "end": "2031-01-03",
+    "state": "WA",
+    "class": 1,
+    "state_rank": "junior",
+    "party": "Democrat",
+    "url": "https://www.cantwell.senate.gov",
+    "rss_url": "http://www.cantwell.senate.gov/public/index.cfm/rss/feed",
+    "contact_form": "https://www.cantwell.senate.gov/public/index.cfm/email-maria",
+    "address": "511 Hart Senate Office Building Washington DC 20510",
+    "office": "511 Hart Senate Office Building",
+    "phone": "202-224-3441"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "P000197",
+   "thomas": "00905",
+   "govtrack": 400314,
+   "opensecrets": "N00007360",
+   "votesmart": 26732,
+   "icpsr": 15448,
+   "fec": [
+    "H8CA05035"
+   ],
+   "cspan": 6153,
+   "wikipedia": "Nancy Pelosi",
+   "house_history": 19519,
+   "ballotpedia": "Nancy Pelosi",
+   "maplight": 408,
+   "wikidata": "Q170581",
+   "google_entity_id": "kg:/m/012v1t",
+   "pictorial": 12925
+  },
+  "name": {
+   "first": "Nancy",
+   "last": "Pelosi",
+   "official_full": "Nancy Pelosi"
+  },
+  "bio": {
+   "birthday": "1940-03-26",
+   "gender": "F"
+  },
+  "leadership_roles": [
+   {
+    "title": "House Minority Leader",
+    "chamber": "house",
+    "start": "2011-01-05",
+    "end": "2013-01-03"
+   },
+   {
+    "title": "House Minority Leader",
+    "chamber": "house",
+    "start": "2013-01-03",
+    "end": "2015-01-03"
+   },
+   {
+    "title": "House Minority Leader",
+    "chamber": "house",
+    "start": "2015-01-06",
+    "end": "2017-01-03"
+   },
+   {
+    "title": "House Minority Leader",
+    "chamber": "house",
+    "start": "2017-01-03",
+    "end": "2019-01-03"
+   },
+   {
+    "title": "Speaker of the House",
+    "chamber": "house",
+    "start": "2019-01-03",
+    "end": "2021-01-03"
+   },
+   {
+    "title": "Speaker of the House",
+    "chamber": "house",
+    "start": "2021-01-03",
+    "end": "2023-01-03"
+   }
+  ],
+  "terms": [
+   {
+    "type": "rep",
+    "start": "2025-01-03",
+    "end": "2027-01-03",
+    "state": "CA",
+    "district": 11,
+    "party": "Democrat",
+    "url": "https://pelosi.house.gov",
+    "rss_url": "http://pelosi.house.gov/atom.xml",
+    "address": "1236 Longworth House Office Building Washington DC 20515-0511",
+    "office": "1236 Longworth House Office Building",
+    "phone": "202-225-4965"
+   }
+  ],
+  "family": [
+   {
+    "name": "Thomas D'Alesandro Jr.",
+    "relation": "daughter"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "P000595",
+   "thomas": "01929",
+   "govtrack": 412305,
+   "opensecrets": "N00029277",
+   "votesmart": 8749,
+   "fec": [
+    "H8MI09068",
+    "S4MI00355"
+   ],
+   "cspan": 50199,
+   "wikipedia": "Gary Peters",
+   "house_history": 20028,
+   "ballotpedia": "Gary Peters",
+   "maplight": 787,
+   "icpsr": 20923,
+   "lis": "S380",
+   "wikidata": "Q1494930",
+   "google_entity_id": "kg:/m/02x0lnt",
+   "pictorial": 13351
+  },
+  "name": {
+   "first": "Gary",
+   "middle": "C.",
+   "last": "Peters",
+   "official_full": "Gary C. Peters"
+  },
+  "bio": {
+   "gender": "M",
+   "birthday": "1958-12-01"
+  },
+  "terms": [
+   {
+    "type": "sen",
+    "start": "2021-01-03",
+    "end": "2027-01-03",
+    "state": "MI",
+    "class": 2,
+    "state_rank": "senior",
+    "party": "Democrat",
+    "url": "https://www.peters.senate.gov",
+    "contact_form": "https://www.peters.senate.gov/contact/email-gary",
+    "address": "724 Hart Senate Office Building Washington DC 20510",
+    "office": "724 Hart Senate Office Building",
+    "phone": "202-224-6221"
+   }
+  ]
+ },
+ {
+  "id": {
+   "govtrack": 412523,
+   "bioguide": "P000608",
+   "thomas": "02113",
+   "cspan": 79661,
+   "votesmart": 70351,
+   "wikipedia": "Scott Peters (politician)",
+   "fec": [
+    "H2CA52089"
+   ],
+   "opensecrets": "N00033591",
+   "ballotpedia": "Scott Peters",
+   "maplight": 1747,
+   "icpsr": 21315,
+   "wikidata": "Q3791514",
+   "google_entity_id": "kg:/m/02rymxd",
+   "pictorial": 12964
+  },
+  "name": {
+   "first": "Scott",
+   "last": "Peters",
+   "middle": "H.",
+   "official_full": "Scott H. Peters"
+  },
+  "bio": {
+   "gender": "M",
+   "birthday": "1958-06-17"
+  },
+  "terms": [
+   {
+    "type": "rep",
+    "start": "2025-01-03",
+    "end": "2027-01-03",
+    "state": "CA",
+    "district": 50,
+    "party": "Democrat",
+    "url": "https://scottpeters.house.gov",
+    "rss_url": "http://scottpeters.house.gov/rss.xml",
+    "address": "2369 Rayburn House Office Building Washington DC 20515-0550",
+    "office": "2369 Rayburn House Office Building",
+    "phone": "202-225-0508"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "M001205",
+   "fec": [
+    "H8WV03097"
+   ],
+   "govtrack": 412837,
+   "wikipedia": "Carol Miller (politician)",
+   "wikidata": "Q16145531",
+   "opensecrets": "N00041542",
+   "google_entity_id": "kg:/m/0102fnyn",
+   "votesmart": 52123,
+   "icpsr": 21946,
+   "ballotpedia": "Carol Miller (West Virginia)",
+   "pictorial": 13330
+  },
+  "name": {
+   "first": "Carol",
+   "middle": "D.",
+   "last": "Miller",
+   "official_full": "Carol D. Miller"
+  },
+  "bio": {
+   "gender": "F",
+   "birthday": "1950-11-04"
+  },
+  "terms": [
+   {
+    "type": "rep",
+    "start": "2025-01-03",
+    "end": "2027-01-03",
+    "state": "WV",
+    "district": 1,
+    "party": "Republican",
+    "url": "https://miller.house.gov",
+    "address": "465 Cannon House Office Building Washington DC 20515-4801",
+    "office": "465 Cannon House Office Building",
+    "phone": "202-225-3452"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "T000278",
+   "lis": "S412",
+   "fec": [
+    "S0AL00230"
+   ],
+   "opensecrets": "N00044434",
+   "govtrack": 456796,
+   "wikidata": "Q7819948",
+   "wikipedia": "Tommy Tuberville",
+   "google_entity_id": "kg:/m/04tmr4",
+   "votesmart": 188306,
+   "ballotpedia": "Tommy Tuberville",
+   "pictorial": 13365
+  },
+  "name": {
+   "first": "Tommy",
+   "middle": "Hawley",
+   "last": "Tuberville",
+   "official_full": "Tommy Tuberville"
+  },
+  "bio": {
+   "gender": "M",
+   "birthday": "1954-09-18"
+  },
+  "terms": [
+   {
+    "type": "sen",
+    "start": "2021-01-03",
+    "end": "2027-01-03",
+    "state": "AL",
+    "class": 2,
+    "state_rank": "senior",
+    "party": "Republican",
+    "url": "https://www.tuberville.senate.gov",
+    "contact_form": "https://www.tuberville.senate.gov/contact/contact-form/",
+    "address": "455 Russell Senate Office Building Washington DC 20510",
+    "office": "455 Russell Senate Office Building",
+    "phone": "202-224-4124",
+    "fax": "202-225-0562"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "M001211",
+   "fec": [
+    "H0IL15129"
+   ],
+   "opensecrets": "N00045703",
+   "govtrack": 456820,
+   "wikidata": "Q101204553",
+   "wikipedia": "Mary Miller (politician)",
+   "google_entity_id": "kg:/g/11fsd5mh_l",
+   "pictorial": 13047,
+   "votesmart": 187988,
+   "ballotpedia": "Mary Miller (Illinois)"
+  },
+  "name": {
+   "first": "Mary",
+   "middle": "E.",
+   "last": "Miller",
+   "official_full": "Mary E. Miller"
+  },
+  "bio": {
+   "gender": "F",
+   "birthday": "1959-08-27"
+  },
+  "terms": [
+   {
+    "type": "rep",
+    "start": "2025-01-03",
+    "end": "2027-01-03",
+    "state": "IL",
+    "district": 15,
+    "party": "Republican",
+    "url": "https://marymiller.house.gov",
+    "address": "1740 Longworth House Office Building Washington DC 20515-1315",
+    "office": "1740 Longworth House Office Building",
+    "phone": "202-225-5271"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "K000398",
+   "fec": [
+    "H0NJ07261"
+   ],
+   "govtrack": 456917,
+   "opensecrets": "N00027502",
+   "wikidata": "Q7791445",
+   "wikipedia": "Thomas Kean Jr.",
+   "ballotpedia": "Thomas Kean Jr.",
+   "votesmart": 43250,
+   "pictorial": 13156
+  },
+  "name": {
+   "first": "Thomas",
+   "middle": "Howard",
+   "last": "Kean",
+   "suffix": "Jr.",
+   "official_full": "Thomas H. Kean, Jr."
+  },
+  "bio": {
+   "gender": "M",
+   "birthday": "1968-09-05"
+  },
+  "terms": [
+   {
+    "type": "rep",
+    "start": "2025-01-03",
+    "end": "2027-01-03",
+    "state": "NJ",
+    "district": 7,
+    "party": "Republican",
+    "url": "https://kean.house.gov",
+    "address": "251 Cannon House Office Building Washington DC 20515-3007",
+    "office": "251 Cannon House Office Building",
+    "phone": "202-225-5361"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "M001222",
+   "fec": [
+    "H2OH16051"
+   ],
+   "govtrack": 456929,
+   "opensecrets": "N00048277",
+   "wikidata": "Q106522145",
+   "wikipedia": "Max Miller (politician)",
+   "votesmart": 206947,
+   "pictorial": 13201,
+   "google_entity_id": "kg:/g/11gtz3n8gr",
+   "ballotpedia": "Max Miller"
+  },
+  "name": {
+   "first": "Max",
+   "middle": "Leonard",
+   "last": "Miller",
+   "official_full": "Max L. Miller"
+  },
+  "bio": {
+   "gender": "M",
+   "birthday": "1988-11-13"
+  },
+  "terms": [
+   {
+    "type": "rep",
+    "start": "2025-01-03",
+    "end": "2027-01-03",
+    "state": "OH",
+    "district": 7,
+    "party": "Republican",
+    "url": "https://maxmiller.house.gov",
+    "address": "143 Cannon House Office Building Washington DC 20515-3507",
+    "office": "143 Cannon House Office Building",
+    "phone": "202-225-3876"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "C001123",
+   "fec": [
+    "H8CA39174",
+    "H4CA31170"
+   ],
+   "govtrack": 412757,
+   "opensecrets": "N00041464",
+   "wikipedia": "Gil Cisneros",
+   "wikidata": "Q54958760",
+   "votesmart": 179370,
+   "icpsr": 21907,
+   "ballotpedia": "Gil Cisneros",
+   "google_entity_id": "kg:/g/11g0q_jx3m"
+  },
+  "name": {
+   "first": "Gilbert",
+   "middle": "Ray",
+   "last": "Cisneros",
+   "official_full": "Gilbert Ray Cisneros, Jr."
+  },
+  "bio": {
+   "gender": "M",
+   "birthday": "1971-02-12"
+  },
+  "terms": [
+   {
+    "type": "rep",
+    "start": "2025-01-03",
+    "end": "2027-01-03",
+    "state": "CA",
+    "district": 31,
+    "party": "Democrat",
+    "url": "https://cisneros.house.gov",
+    "address": "2463 Rayburn House Office Building Washington DC 20515-0531",
+    "office": "2463 Rayburn House Office Building",
+    "phone": "202-225-5256"
+   }
+  ]
+ }
+]
