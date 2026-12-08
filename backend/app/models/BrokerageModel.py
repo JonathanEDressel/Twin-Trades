@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
-    Column, Integer, String, Boolean, DateTime, ForeignKey, Text, Numeric
+    Column, Integer, String, Boolean, DateTime, ForeignKey, Text, Numeric, UniqueConstraint
 )
 from app.models.Base import Base
 
@@ -25,9 +25,19 @@ class BrokerageConnection(Base):
     brokerage_name = Column(String(100), nullable=True)    # e.g. "Robinhood", "Schwab"
     account_name = Column(String(255), nullable=True)
     account_number_masked = Column(String(64), nullable=True)  # last 4 only, display only
+    # SnapTrade's id for the brokerage login behind this account (removed at
+    # SnapTrade when the user disconnects).
+    brokerage_authorization_id = Column(String(255), nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)
+    # Set when the user disconnects. A revoked row is never reactivated by an
+    # account sync; reconnecting through the portal creates a new authorization.
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "brokerage_slug", "account_id", name="uq_brokerage_account"),
+    )
 
 
 class BrokeragePositionCache(Base):

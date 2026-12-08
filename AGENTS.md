@@ -215,7 +215,7 @@ One row per portfolio per day at 23:59 UTC. Stores `total_value` (NAV). Powers t
 One active subscription record per user. Apple's `transaction_id` is the primary external key. `expires_at` is `null` for lifetime plans. Reconciled nightly by `SubscriptionSync`.
 
 #### `rebalance_events`
-Created when an admin triggers a rebalance on a portfolio. Each event has a 30-minute TTL (`expires_at`). Status flow:
+Created when an admin triggers a rebalance on a portfolio. Each event has a 72-hour window (`expires_at`, `REBALANCE_WINDOW_HOURS`). The event is shared; each user's choice lives in `user_rebalance_decisions` and one user's execution never changes the event's status. Status flow:
 
 ```
 pending_confirmation → confirmed → executing → completed
@@ -230,10 +230,22 @@ pending_confirmation → confirmed → executing → completed
 Snapshot of the portfolio's holdings at the moment the rebalance was triggered. These are what the trades are based on — not the live portfolio holdings at execution time.
 
 #### `trades`
-One row per individual buy/sell order. Linked to the `rebalance_event` that caused it and the `brokerage_connection` used to execute it. Statuses: `pending → filled | cancelled | failed`.
+One row per individual buy/sell order. Linked to the `rebalance_event` that caused it, the `trade_batch` it came from (`batch_id`) and the `brokerage_connection` used. Each row has a unique `client_order_id` and is committed as `submitting` **before** the broker call. Statuses: `submitting → submitted → filled | cancelled | failed` (`pending` is legacy). Only the broker's reported status marks a trade `filled`; the `ReconcileOrders` job follows up on `submitted` trades.
+
+#### `trade_batches` / `trade_batch_orders`
+A previewed set of orders (`kind`: `initial_buy` | `rebalance` | `full_sell`). The preview stores the exact orders, a SHA-256 of the single-use batch token (valid 120 s) and a hash of the order payload. Status: `previewed → confirmed → executing → completed | partial | failed`, or `expired` / `cancelled`. Orders are placed exactly as previewed, never recomputed.
+
+#### `user_confirmations`
+One per confirmed batch (unique `batch_id`): when, the payload hash, the step-up token's `jti`, the session, the disclaimer version shown, IP and user agent. `OrderGateway` refuses a batch without one whose payload hash matches.
+
+#### `brokerage_audit_logs`
+Every placement attempt and result, hash-chained (`prev_hash` → `entry_hash`) so edits or deletions show up in `AuditChain.verify_chain`. Append-only: write through `AuditChain.append`.
+
+#### `membership_positions`
+The per-copy position book: the units and cost basis each `user_portfolios` membership bought. Rebalances and full sells size from this, never from the whole brokerage account, so two portfolios in one account never sell each other's shares.
 
 #### `brokerage_connections`
-OAuth tokens stored sealed with the owner's data key (see `DataKeyService`). `brokerage_slug` is one of: `alpaca`, `schwab`, `webull`. A user can have multiple connections (one per brokerage).
+OAuth tokens stored sealed with the owner's data key (see `DataKeyService`). `brokerage_slug` is one of: `alpaca`, `schwab`, `webull`. A user can have multiple connections; (`user_id`, `brokerage_slug`, `account_id`) is unique. Disconnecting sets `revoked_at` (and removes the SnapTrade authorization when no other active account shares `brokerage_authorization_id`); an account sync never reactivates a revoked row.
 
 #### `otp_tokens`
 Short-lived 6-digit codes. `purpose` is either `"login_2fa"` or `"password_reset"`. Hashed with bcrypt.
@@ -252,22 +264,22 @@ Immutable log of all login attempts (success and failure) with IP and user agent
 1. User browses the Marketplace — sees all `is_active` portfolios they have not yet joined.
 2. User taps "Join" — `POST /portfolios/join` is called. Subscription is validated server-side.
 3. A `UserPortfolio` row is inserted (`left_at = null`).
-4. **TODO**: On join, an initial buy order should be triggered to purchase the portfolio's holdings in the correct proportions (`execute_initial_buy` via `TradeService`).
+4. Joining with money goes through the trade flow instead: `POST /trades/preview` (`kind: initial_buy`, amount, brokerage connection) then swipe-to-confirm. The membership is created when the batch is confirmed. `POST /portfolios/join` with an amount returns `400 PREVIEW_REQUIRED`.
 5. User's Dashboard now shows the portfolio card.
 6. To leave, user taps "Leave" on the detail screen — `DELETE /portfolios/{id}/leave`. `left_at` is set.
-7. **TODO**: On leave, pending rebalances should be cancelled and a full sell should be triggered (`execute_full_sell` via `TradeService`).
+7. Leaving cancels the user's previewed batches for that portfolio. To sell the copy's shares, use a `full_sell` preview and confirm; a completed full sell sets `left_at` itself.
 
 ### Rebalancing
 Rebalancing brings a user's actual brokerage holdings back into alignment with the portfolio's target allocations.
 
 1. An admin (or a future automated trigger) calls `RebalanceService.trigger_rebalance(portfolio_id, triggered_by_id)`.
 2. Current portfolio holdings are snapshotted into `rebalance_event_holdings`.
-3. A `RebalanceEvent` is created with `status = pending_confirmation` and `expires_at = now + 30 minutes`.
+3. A `RebalanceEvent` is created with `status = pending_confirmation` and `expires_at = now + 72 hours`.
 4. Push/email/SMS notifications fan out to all currently enrolled users with the deep link.
 5. Each user sees the pending rebalance on their Dashboard. They can **Confirm** or **Reject** it.
-6. **Confirm** (`POST /rebalances/{id}/confirm`): Status → `confirmed`. Trades are queued for execution.
-7. **Reject** (`POST /rebalances/{id}/reject`): Status → `rejected`. No trades are placed.
-8. If neither action is taken within 30 minutes, the `PendingRebalances` cron sets status → `expired`.
+6. **Confirm**: `POST /trades/preview` (`kind: rebalance`, `rebalance_event_id`) then `POST /trades/confirm`. The user's decision is recorded when the batch is confirmed. The old `POST /rebalances/{id}/confirm` returns `410 PREVIEW_REQUIRED`.
+7. **Reject** (`POST /rebalances/{id}/reject`): the user's decision → `rejected`. No trades are placed.
+8. If neither action is taken within 72 hours, the `PendingRebalances` job sets status → `expired`.
 9. The rebalance is per-portfolio but the confirmation/rejection is per-user — each enrolled user decides independently whether to participate.
 
 ### Brokerage Connection
@@ -281,11 +293,15 @@ Rebalancing brings a user's actual brokerage holdings back into alignment with t
 8. Backend exchanges the code for tokens, encrypts them with AES-256-GCM, and stores them in `brokerage_connections`.
 9. The connection appears in Settings. User can disconnect at any time (`DELETE /brokerages/connections/{id}`).
 
-### Trade Execution
-Trades are placed via the brokerage adapter (`IBrokerageAdapter.place_order`). Each adapter:
-- Decrypts the stored token before making API calls.
-- Returns `{ broker_order_id, status, filled_price }`.
-- A `Trade` row is created per order with status starting at `pending`, updated to `filled`, `cancelled`, or `failed`.
+### Trade Execution (swipe-to-commit, LEGAL.md C)
+No order is ever placed without the user approving that exact batch.
+
+1. **Preview** — `POST /trades/preview` plans the orders (`helper/OrderPlanning.py`, all `Decimal`), runs the checks (live-trading switch, per-order and daily limits, shares held by this copy, buying power) and returns the orders, the checks, the disclaimer text and a single-use `batch_token` (120 s; `null` when a blocking check failed).
+2. **Confirm** — `POST /trades/confirm { batch_token, acknowledged: true }` with `X-Step-Up-Token`. The batch is claimed atomically (`previewed` and unexpired only), its payload hash re-checked, a `user_confirmations` row written, then handed to `OrderGateway`.
+3. **Place** — `services/OrderGateway.py` is the **only** code allowed to call `adapter.place_order` (a test enforces this). It re-checks everything at placement time, places sells before buys (buys that need sale proceeds are `deferred` and retried), refuses short sales, writes each trade as `submitting` before the broker call, and audits every attempt in `brokerage_audit_logs`.
+4. **Receipt** — `GET /trades/batches/{id}`.
+
+Per-user trading settings: `live_trading_enabled` (off by default), `per_order_limit` (default $5,000, max $100,000) and `daily_limit` (default $25,000, max $250,000). `GET/PUT /users/me/trading`; the PUT needs step-up. Adapters return `{ broker_order_id, status, filled_price }` and receive decrypted credentials from `build_creds`.
 
 ### Rebalance Notifications
 Controlled by the user's `rebalance_confirmation` preference:
@@ -301,7 +317,8 @@ All jobs are scheduled via APScheduler and run server-side.
 
 | Job | Schedule | Purpose |
 |---|---|---|
-| `PendingRebalances.expire_pending_rebalances` | Every 30 minutes | Marks `pending_confirmation` rebalance events as `expired` if their `expires_at` has passed. |
+| `PendingRebalances.expire_pending_rebalances` | Every 5 minutes | Marks rebalance events and previewed trade batches past `expires_at` as `expired`. |
+| `ReconcileOrders.reconcile_orders` | Every 5 minutes | Updates `submitted` trades from the broker's order status; trades stuck in `submitting` for 10+ minutes become `failed` (`outcome_unknown_check_brokerage`). |
 | `PortfolioSync.sync_portfolio_returns` | Hourly | Fetches current market prices, recalculates `total_return_pct` for each active portfolio, inserts a `PortfolioSnapshot` row. |
 | `SnapshotValues.snapshot_portfolio_values` | Daily at 23:59 UTC | Computes end-of-day NAV for each active portfolio and inserts a `PortfolioSnapshot` record (used for performance charts). |
 | `RefreshBrokerageTokens.refresh_expiring_tokens` | Every 6 hours | Finds brokerage connections with tokens expiring within 1 hour and refreshes them via the adapter. |
@@ -373,6 +390,8 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 |---|---|---|---|
 | GET | `/users/me` | Bearer | Fetch own profile |
 | PATCH | `/users/me` | Bearer | Update own profile |
+| GET | `/users/me/trading` | Bearer | Live-trading switch and limits |
+| PUT | `/users/me/trading` | Bearer + step-up | Change live-trading switch and limits |
 | DELETE | `/users/me` | Bearer | Delete own account |
 
 ### Portfolios — `/portfolios`
@@ -388,7 +407,7 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/rebalances/pending` | Bearer | List pending rebalance events for user |
-| POST | `/rebalances/{id}/confirm` | Bearer | Confirm a rebalance |
+| POST | `/rebalances/{id}/confirm` | Bearer | Retired: returns `410 PREVIEW_REQUIRED` (use `/trades/preview`) |
 | POST | `/rebalances/{id}/reject` | Bearer | Reject a rebalance |
 
 ### Subscriptions — `/subscriptions`
@@ -408,7 +427,10 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 ### Trades — `/trades`
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/trades` | Bearer | Paginated trade history for user |
+| GET | `/trades/history` | Bearer | Paginated trade history for user |
+| POST | `/trades/preview` | Bearer | Plan a batch (`initial_buy`, `rebalance`, `full_sell`) and get a single-use token |
+| POST | `/trades/confirm` | Bearer + step-up | Confirm a previewed batch and place it |
+| GET | `/trades/batches/{id}` | Bearer | Receipt for a batch |
 
 ### Admin — `/admin` (role: `admin` or `ultimate_admin`)
 | Method | Path | Min Role | Purpose |
@@ -442,6 +464,7 @@ Used for server-to-server callbacks (e.g., App Store Server Notifications).
 | `api_limiter` | 100 req / min per IP | All other protected user endpoints |
 | `admin_limiter` | 200 req / min per IP | All `/admin/*` endpoints |
 | `brokerage_auth_limiter` | 10 req / hour per IP | `/brokerages/oauth/initiate` |
+| `trade_limiter` | 20 req / hour | `/trades/confirm` |
 
 ---
 

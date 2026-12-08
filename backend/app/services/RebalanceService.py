@@ -10,6 +10,10 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# How long followers have to review an update. Each review re-prices the
+# orders, so a longer window doesn't mean stale prices.
+REBALANCE_WINDOW_HOURS = 72
+
 
 class RebalanceService:
 
@@ -55,7 +59,7 @@ class RebalanceService:
             if ticker not in new_ticker_set:
                 event_holdings.append({"ticker": ticker, "target_pct": Decimal("0"), "previous_target_pct": old_pct})
 
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=REBALANCE_WINDOW_HOURS)
         event = await self.rebalance_db.insert_pending_rebalance(
             portfolio_id=portfolio_id,
             triggered_by_id=triggered_by_id,
@@ -69,8 +73,8 @@ class RebalanceService:
                 if member.rebalance_confirmation.value == "push" and member.apns_device_token:
                     await send_push(
                         device_token=member.apns_device_token,
-                        title="Portfolio rebalance pending",
-                        body="New holdings require your confirmation.",
+                        title="Portfolio update",
+                        body="The source data for this portfolio has changed. View the updates to realign your portfolio.",
                         data={"deep_link": event.deep_link},
                     )
             except Exception:
@@ -102,29 +106,6 @@ class RebalanceService:
             ))
         return result
 
-    async def confirm(self, event_id: int, user_id: int) -> ConfirmRebalanceResponse:
-        event = await self.rebalance_db.find_by_id(event_id)
-        if event is None or event.status != RebalanceEventStatus.pending_confirmation:
-            raise NotFoundError("Rebalance not found or no longer pending")
-        membership = await self.portfolio_db.find_user_portfolio(user_id, event.portfolio_id)
-        if membership is None:
-            raise ForbiddenError("You are not a member of this portfolio")
-        await self.rebalance_db.insert_user_decision(user_id, event_id, "confirmed")
-        await self.session.commit()
-
-        # Execute trades for this user only — each user's confirm/reject is independent.
-        from app.services.TradeService import TradeService
-        try:
-            await TradeService(self.session).execute_rebalance(event_id, user_id)
-        except Exception:
-            logger.exception("execute_rebalance failed for event %s user %s", event_id, user_id)
-
-        return ConfirmRebalanceResponse(
-            event_id=event_id,
-            status="confirmed",
-            message="Rebalance confirmed. Trades executed.",
-        )
-
     async def reject(self, event_id: int, user_id: int) -> ConfirmRebalanceResponse:
         event = await self.rebalance_db.find_by_id(event_id)
         if event is None or event.status != RebalanceEventStatus.pending_confirmation:
@@ -141,7 +122,17 @@ class RebalanceService:
         )
 
     async def expire_pending(self) -> int:
-        # Fetch all rebalance events where status = "pending_confirmation" and expires_at < now().
-        # Set their status to "expired" and return the count of expired events.
-        # Called by the PendingRebalances cron job every 30 minutes.
-        pass
+        """Mark pending updates past their window as expired. The shared event
+        status is only ever changed here, never by one user's trades."""
+        from sqlalchemy import update
+        result = await self.session.execute(
+            update(RebalanceEvent)
+            .where(
+                RebalanceEvent.status == RebalanceEventStatus.pending_confirmation,
+                RebalanceEvent.expires_at < datetime.now(timezone.utc),
+            )
+            .values(status=RebalanceEventStatus.expired)
+            .execution_options(synchronize_session=False)
+        )
+        await self.session.commit()
+        return result.rowcount or 0

@@ -16,6 +16,7 @@ class SimulatedAdapter(IBrokerageAdapter):
     SLUG = "simulated"
     IS_AVAILABLE = True
     IS_ADMIN_ONLY = True
+    IS_LIVE = False   # no real money: the live-trading switch doesn't apply
 
     def get_auth_url(self, state: str) -> str:
         params = urlencode({"code": "simulated-auth-code", "state": state, "slug": self.SLUG})
@@ -51,7 +52,7 @@ class SimulatedAdapter(IBrokerageAdapter):
     ) -> dict:
         price = Decimal("100.00")
         units = quantity if quantity is not None else (
-            (notional / price).quantize(Decimal("0.01")) if notional else Decimal("0")
+            (notional / price).quantize(Decimal("0.000001")) if notional else Decimal("0")
         )
         return {
             "broker_order_id": f"SIM-ORDER-{uuid.uuid4().hex[:10].upper()}",
@@ -67,3 +68,9 @@ class SimulatedAdapter(IBrokerageAdapter):
 
     async def get_quote(self, ticker: str) -> Decimal:
         return Decimal("100.00")
+
+    async def get_buying_power(self, creds: BrokerageCreds) -> Decimal | None:
+        return Decimal("100000.00")
+
+    async def get_order(self, creds: BrokerageCreds, broker_order_id: str) -> dict | None:
+        return {"status": "filled", "filled_units": None, "filled_price": Decimal("100.00")}

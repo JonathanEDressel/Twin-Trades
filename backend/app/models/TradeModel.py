@@ -15,6 +15,8 @@ class TradeAction(str, enum.Enum):
 
 class TradeStatus(str, enum.Enum):
     pending = "pending"
+    submitting = "submitting"   # recorded before the broker call
+    submitted = "submitted"     # broker accepted; waiting for a fill
     filled = "filled"
     cancelled = "cancelled"
     failed = "failed"
@@ -87,7 +89,7 @@ class Trade(Base):
                                 nullable=True)
     brokerage_connection_id = Column(Integer, ForeignKey("brokerage_connections.id",
                                                          ondelete="SET NULL"), nullable=True)
-    ticker = Column(String(10), nullable=False)
+    ticker = Column(String(15), nullable=False)
     action = Column(SAEnum(TradeAction), nullable=False)
     # For buys, quantity holds the notional USD amount (e.g. 200.00 for $200);
     # for sells it holds share units. Matches the existing trade convention.
@@ -95,6 +97,10 @@ class Trade(Base):
     price = Column(Numeric(18, 2), nullable=True)
     status = Column(SAEnum(TradeStatus), nullable=False, default=TradeStatus.pending)
     broker_order_id = Column(String(255), nullable=True)
+    # Idempotency key sent to the broker; also links the row to its batch order.
+    client_order_id = Column(String(36), nullable=True, unique=True)
+    batch_id = Column(Integer, ForeignKey("trade_batches.id", ondelete="SET NULL"), nullable=True)
+    filled_units = Column(Numeric(18, 6), nullable=True)
     error_message = Column(Text, nullable=True)
     executed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)

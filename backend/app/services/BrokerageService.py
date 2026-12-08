@@ -72,14 +72,20 @@ class BrokerageService:
 
     async def disconnect(self, user_id: int, connection_id: int) -> None:
         connection = await self.brokerage_db.find_by_id(connection_id)
-        if connection is None:
+        # Someone else's connection looks exactly like a missing one.
+        if connection is None or connection.user_id != user_id or connection.revoked_at is not None:
             raise NotFoundError("Brokerage connection not found")
-        if connection.user_id != user_id:
-            raise ForbiddenError("You do not own this connection")
         try:
             adapter = BrokerageFactory.get(connection.brokerage_slug)
             creds = await build_creds(self.session, connection)
             await adapter.revoke(creds)
+            # SnapTrade: remove the brokerage login itself, unless another
+            # still-connected account of this user uses the same login.
+            auth_id = connection.brokerage_authorization_id
+            if auth_id and hasattr(adapter, "remove_authorization"):
+                shared = await self.brokerage_db.count_active_with_authorization(user_id, auth_id, connection.id)
+                if not shared:
+                    await adapter.remove_authorization(creds, auth_id)
         except Exception as e:
             logger.warning("token_revocation_failed", connection_id=connection_id, error=type(e).__name__)
         await self.brokerage_db.deactivate(connection_id)

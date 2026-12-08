@@ -1,0 +1,74 @@
+"""Keep trades in step with the broker.
+
+* submitted orders: ask the broker for their status; record fills (and update
+  the copy's positions) or cancellations;
+* submitting orders older than 10 minutes: the app stopped between writing the
+  trade and hearing back from the broker. Never re-sent automatically (it may
+  have gone through); marked for the user to check at their brokerage;
+* deferred buys of confirmed batches: try again once sale proceeds settle.
+"""
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+
+from app.helper.Database import SessionFactory
+from app.helper.Logger import logger
+from app.models.OrderModel import BatchOrderStatus, TradeBatch, TradeBatchOrder, TradeBatchStatus
+from app.models.TradeModel import Trade, TradeStatus
+from app.services.OrderGateway import OrderGateway
+
+STUCK_AFTER = timedelta(minutes=10)
+
+
+async def reconcile_orders() -> None:
+    from app.helper.JobLock import single_flight
+    async with SessionFactory() as session:
+        async with single_flight(session, "reconcile_orders") as mine:
+            if mine:
+                await run_reconciliation(session)
+
+
+async def run_reconciliation(session) -> dict:
+    gateway = OrderGateway(session)
+    counts = {"checked": 0, "stuck": 0, "retried": 0}
+
+    submitted = (await session.execute(
+        select(Trade).where(Trade.status == TradeStatus.submitted, Trade.broker_order_id.is_not(None)).limit(500)
+    )).scalars().all()
+    for trade in submitted:
+        try:
+            await gateway.reconcile_trade(trade)
+            counts["checked"] += 1
+        except Exception as exc:
+            await session.rollback()
+            logger.warning("reconcile_failed", trade_id=trade.id, error=type(exc).__name__)
+
+    cutoff = datetime.now(timezone.utc) - STUCK_AFTER
+    stuck = (await session.execute(
+        select(Trade).where(Trade.status == TradeStatus.submitting, Trade.created_at < cutoff).limit(500)
+    )).scalars().all()
+    for trade in stuck:
+        trade.status = TradeStatus.failed
+        trade.error_message = "outcome_unknown_check_brokerage"
+        order = (await session.execute(
+            select(TradeBatchOrder).where(TradeBatchOrder.trade_id == trade.id)
+        )).scalar_one_or_none()
+        if order is not None:
+            order.status = BatchOrderStatus.failed
+            order.block_reason = "outcome_unknown"
+        counts["stuck"] += 1
+    await session.commit()
+
+    batch_ids = (await session.execute(
+        select(TradeBatch.id).where(TradeBatch.status == TradeBatchStatus.partial).limit(200)
+    )).scalars().all()
+    for batch_id in batch_ids:
+        try:
+            await gateway.retry_deferred(batch_id)
+            counts["retried"] += 1
+        except Exception as exc:
+            await session.rollback()
+            logger.warning("deferred_retry_failed", batch_id=batch_id, error=type(exc).__name__)
+    if any(counts.values()):
+        logger.info("reconciled_orders", **counts)
+    return counts

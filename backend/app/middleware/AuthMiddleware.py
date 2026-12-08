@@ -72,10 +72,17 @@ async def get_current_user_any_scope(ctx: AuthContext = Depends(get_auth_context
     return ctx.user
 
 
-async def require_step_up(
+@dataclass
+class StepUpContext:
+    user: object
+    session_id: str
+    jti: str
+
+
+async def get_step_up(
     ctx: AuthContext = Depends(get_full_auth_context),
     x_step_up_token: str | None = Header(default=None, alias="X-Step-Up-Token"),
-):
+) -> StepUpContext:
     """Gate for sensitive actions: a step-up token from the last 5 minutes,
     issued to this same user, session and token_version."""
     if not x_step_up_token:
@@ -90,4 +97,8 @@ async def require_step_up(
         or claims.get("ver") != (ctx.user.token_version or 0)
     ):
         raise StepUpRequiredError()
-    return ctx.user
+    return StepUpContext(user=ctx.user, session_id=ctx.session_id, jti=str(claims.get("jti")))
+
+
+async def require_step_up(step_up: StepUpContext = Depends(get_step_up)):
+    return step_up.user

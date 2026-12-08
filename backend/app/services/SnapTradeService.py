@@ -63,6 +63,7 @@ class SnapTradeService:
                 brokerage_name=acct.get("brokerage_name"),
                 account_name=acct.get("account_name"),
                 account_number_masked=acct.get("account_number_masked"),
+                brokerage_authorization_id=acct.get("brokerage_authorization_id"),
             )
         await self.session.commit()
         return await self.brokerage_db.find_by_user(user.id)

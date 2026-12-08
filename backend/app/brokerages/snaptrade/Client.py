@@ -104,6 +104,9 @@ class SnapTradeClient:
                 "snaptrade_account_id": str(_get(acct, "id", default="")),
                 "brokerage_name": _get(acct, "institution_name", "brokerage_name"),
                 "account_name": _get(acct, "name"),
+                "brokerage_authorization_id": (
+                    str(_get(acct, "brokerage_authorization")) if _get(acct, "brokerage_authorization") else None
+                ),
                 # Only the last 4 characters ever leave this function.
                 "account_number_masked": Security.mask_account_number(_get(acct, "number", "account_number")),
             })
@@ -184,10 +187,12 @@ class SnapTradeClient:
             "time_in_force": "Day",
             "symbol": ticker,
         }
+        # Exact decimals, never floats: a float can turn 0.1 shares into
+        # 0.1000000000000000055 and be rejected or over-buy.
         if notional is not None:
-            body["notional_value"] = float(notional)
+            body["notional_value"] = str(Decimal(notional).quantize(Decimal("0.01")))
         if units is not None:
-            body["units"] = float(units)
+            body["units"] = Decimal(units)
         resp = await sdk.trading.aplace_force_order(
             query_params={"user_id": user_id, "user_secret": user_secret},
             body=body,
@@ -199,3 +204,38 @@ class SnapTradeClient:
             "filled_price": _to_decimal(_get(data, "execution_price", "price")),
             "filled_units": _to_decimal(_get(data, "filled_quantity", "units")),
         }
+
+    # ── Order status & quotes ───────────────────────────────────────────────
+
+    async def get_order(self, user_id: str, user_secret: str, account_id: str, broker_order_id: str) -> dict | None:
+        """The broker's current view of one order, or None if it isn't listed."""
+        sdk = self._client()
+        resp = await sdk.account_information.aget_user_account_orders(
+            user_id=user_id, user_secret=user_secret, account_id=account_id, state="all", days=30,
+        )
+        for order in _body(resp) or []:
+            if str(_get(order, "brokerage_order_id", "id", default="")) != broker_order_id:
+                continue
+            return {
+                "status": str(_get(order, "status", default="") or "").lower(),
+                "filled_units": _to_decimal(_get(order, "filled_quantity")),
+                "filled_price": _to_decimal(_get(order, "execution_price")),
+            }
+        return None
+
+    async def get_quotes(self, user_id: str, user_secret: str, account_id: str, tickers: list[str]) -> dict[str, Decimal]:
+        if not tickers:
+            return {}
+        sdk = self._client()
+        resp = await sdk.trading.aget_user_account_quotes(
+            user_id=user_id, user_secret=user_secret, account_id=account_id,
+            symbols=",".join(tickers), use_ticker=True,
+        )
+        out: dict[str, Decimal] = {}
+        for quote in _body(resp) or []:
+            symbol = _get(quote, "symbol")
+            ticker = _get(symbol, "symbol", "raw_symbol") if symbol is not None else None
+            price = _to_decimal(_get(quote, "last_trade_price", "ask_price", "bid_price"))
+            if ticker and price and price > 0:
+                out[str(ticker).upper()] = price
+        return out

@@ -4,10 +4,9 @@ from app.controllers.PortfolioDbContext import PortfolioDbContext
 from app.controllers.SubscriptionDbContext import SubscriptionDbContext
 from app.controllers.TradeDbContext import TradeDbContext
 from app.controllers.BrokerageDbContext import BrokerageDbContext
-from app.services.TradeService import TradeService
 from app.models.PortfolioModel import Portfolio, UserPortfolio
 from app.schemas.Portfolio import PortfolioResponse, PortfolioHoldingResponse, MarketplaceResponse
-from app.helper.ErrorHandler import NotFoundError, ForbiddenError, ConflictError
+from app.helper.ErrorHandler import AppError, NotFoundError, ForbiddenError, ConflictError
 
 
 class PortfolioService:
@@ -79,6 +78,11 @@ class PortfolioService:
         investment_amount: Decimal | None = None,
         brokerage_connection_id: int | None = None,
     ) -> dict:
+        if investment_amount is not None:
+            # Investing places orders, which needs the preview and a swiped
+            # confirmation: POST /trades/preview (kind=initial_buy) then /trades/confirm.
+            raise AppError(400, "Please update the app to review and approve trades.", code="PREVIEW_REQUIRED")
+
         portfolio = await self.portfolio_db.find_by_id(portfolio_id)
         if portfolio is None:
             raise NotFoundError("Portfolio not found")
@@ -105,24 +109,24 @@ class PortfolioService:
                 raise ConflictError("Already a member of this portfolio")
 
         await self.portfolio_db.insert_user_portfolio(user.id, portfolio_id, brokerage_connection_id)
-
-        trades_queued = 0
-        if investment_amount is not None and brokerage_connection_id is not None:
-            trades_queued = await TradeService(self.session).execute_initial_buy(
-                user_id=user.id,
-                portfolio_id=portfolio_id,
-                amount=investment_amount,
-                brokerage_connection_id=brokerage_connection_id,
-            )
-
         await self.session.commit()
-        return {"trades_queued": trades_queued}
+        return {"trades_queued": 0}
 
     async def leave(self, user_id: int, portfolio_id: int) -> None:
         existing = await self.portfolio_db.find_user_portfolio(user_id, portfolio_id)
         if existing is None:
             raise NotFoundError("Not a member of this portfolio")
 
+        # Stop following without selling: the shares stay in the account.
+        # Selling goes through a full_sell preview and a swiped confirmation.
+        from sqlalchemy import update
+        from app.models.OrderModel import TradeBatch, TradeBatchStatus
         await self.portfolio_db.set_user_portfolio_left_at(user_id, portfolio_id)
+        await self.session.execute(
+            update(TradeBatch)
+            .where(TradeBatch.user_id == user_id, TradeBatch.portfolio_id == portfolio_id,
+                   TradeBatch.status == TradeBatchStatus.previewed)
+            .values(status=TradeBatchStatus.cancelled)
+            .execution_options(synchronize_session=False)
+        )
         await self.session.commit()
-        # TODO: cancel pending rebalances and trigger execute_full_sell via TradeService

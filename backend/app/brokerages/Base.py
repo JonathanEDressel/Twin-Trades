@@ -93,3 +93,30 @@ class IBrokerageAdapter(ABC):
     async def get_quote(self, ticker: str) -> Decimal:
         """Return the current market price for a ticker as a Decimal."""
         ...
+
+    # ── Optional capabilities (safe defaults) ───────────────────────────────
+
+    # True when the broker takes dollar-amount (notional) buys and fractional sells.
+    SUPPORTS_FRACTIONAL: bool = True
+    # True when orders reach a real brokerage (the user's live_trading switch applies).
+    IS_LIVE: bool = True
+
+    async def get_quotes(self, creds: BrokerageCreds, tickers: list[str]) -> dict[str, Decimal]:
+        """Current prices for several tickers. Missing tickers are left out."""
+        out: dict[str, Decimal] = {}
+        for ticker in tickers:
+            try:
+                price = await self.get_quote(ticker)
+            except NotImplementedError:
+                return out
+            if price and price > 0:
+                out[ticker] = price
+        return out
+
+    async def get_buying_power(self, creds: BrokerageCreds) -> Decimal | None:
+        """Cash available to buy with, or None if the broker can't say."""
+        return None
+
+    async def get_order(self, creds: BrokerageCreds, broker_order_id: str) -> dict | None:
+        """{status, filled_units, filled_price} for a placed order, or None if unknown."""
+        return None

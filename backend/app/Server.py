@@ -20,6 +20,7 @@ from app.jobs.SubscriptionSync import sync_subscriptions
 from app.jobs.SnapshotValues import snapshot_portfolio_values
 from app.jobs.RefreshBrokerageTokens import refresh_expiring_tokens
 from app.jobs.MonthlyReports import send_monthly_reports
+from app.jobs.ReconcileOrders import reconcile_orders
 
 from app.brokerages.Factory import BrokerageFactory
 from app.brokerages.snaptrade.Adapter import SnapTradeAdapter
@@ -48,7 +49,8 @@ async def lifespan(app: FastAPI):
     BrokerageFactory.register(SimulatedAdapter())
 
     # Schedule cron jobs
-    scheduler.add_job(expire_pending_rebalances, "interval", minutes=30, id="expire_rebalances")
+    scheduler.add_job(expire_pending_rebalances, "interval", minutes=5, id="expire_rebalances")
+    scheduler.add_job(reconcile_orders, "interval", minutes=5, id="reconcile_orders", max_instances=1, coalesce=True)
     scheduler.add_job(sync_portfolio_returns, "interval", hours=1, id="portfolio_sync")
     scheduler.add_job(sync_subscriptions, "cron", hour=0, minute=0, id="subscription_sync")
     scheduler.add_job(snapshot_portfolio_values, "cron", hour=23, minute=59, id="snapshot_values")

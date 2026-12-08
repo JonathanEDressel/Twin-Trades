@@ -63,6 +63,21 @@ class SnapTradeAdapter(IBrokerageAdapter):
         return await self.client.get_positions(user_id, secret, account_id)
 
     async def get_quote(self, ticker: str) -> Decimal:
-        # Not needed: buys use notional orders and sells derive units from the
-        # live position price returned by get_positions.
-        raise NotImplementedError("SnapTrade orders are notional/position-derived")
+        raise NotImplementedError("SnapTrade quotes need an account: use get_quotes")
+
+    async def get_quotes(self, creds: BrokerageCreds, tickers: list[str]) -> dict[str, Decimal]:
+        user_id, secret, account_id = self._resolve(creds)
+        return await self.client.get_quotes(user_id, secret, account_id, tickers)
+
+    async def get_buying_power(self, creds: BrokerageCreds) -> Decimal | None:
+        user_id, secret, account_id = self._resolve(creds)
+        return await self.client.get_balance(user_id, secret, account_id)
+
+    async def get_order(self, creds: BrokerageCreds, broker_order_id: str) -> dict | None:
+        user_id, secret, account_id = self._resolve(creds)
+        return await self.client.get_order(user_id, secret, account_id, broker_order_id)
+
+    async def remove_authorization(self, creds: BrokerageCreds, authorization_id: str) -> None:
+        if not creds.snaptrade_user_id or not creds.snaptrade_user_secret:
+            return
+        await self.client.remove_account(creds.snaptrade_user_id, creds.snaptrade_user_secret, authorization_id)
