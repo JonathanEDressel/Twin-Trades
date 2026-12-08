@@ -201,7 +201,7 @@ Trade (M) ──────────────────── (1) Broke
 Primary user record. Soft-deleted via `deleted_at`. The `must_change_password` flag forces a restricted-scope JWT on login so the user can only call `/auth/change-password` until they comply. `rebalance_confirmation` controls how the user is notified of pending rebalances (`push` | `email` | `sms`).
 
 #### `portfolios`
-Created and managed exclusively by admins. `is_active = true` means the portfolio is visible in the Marketplace. `total_return_pct` is a cached value updated hourly by the `PortfolioSync` job. `created_by_id` references the admin who created it (nullable on cascade delete).
+Created and managed exclusively by admins. `is_active = true` means the portfolio is visible in the Marketplace. `total_return_pct` and `return_1w`…`return_1y` are the hypothetical past-year figures written daily by the `PortfolioSync` job (left null when the result is unreliable); `return_3y` is not computed. `created_by_id` references the admin who created it (nullable on cascade delete).
 
 Tracker portfolios have `source` = `congress` or `sec13f`, with `source_type` (`member` | `group` | `fund`), `source_key` (a `congress_members.id`, a group key such as `party:D`, or a fund's SEC CIK), `max_positions` and `allocation_hash` (the hash of the published allocation). `curated` portfolios leave these empty.
 
@@ -264,6 +264,9 @@ A proposed allocation for a tracker portfolio: holdings (JSON), hash, method, wa
 
 #### `sec13f_filers` / `sec13f_filings` / `sec13f_holdings` / `security_identifiers`
 13F data for tracked funds: one filer per CIK, filings unique on `accession` (with `period`, `is_amendment`, `amendment_type`, `status` = `parsed` | `notice` | `failed`), and every information-table row. `security_identifiers` caches CUSIP → ticker from OpenFIGI (`ticker` null when there is no US listing; re-checked after 30 days).
+
+#### `price_history` / `portfolio_performance`
+`price_history`: one row per symbol with its adjusted daily closes as JSON, replaced whole on every refresh (adjusted closes re-base after splits and dividends). `portfolio_performance`: each portfolio's hypothetical past-year result against SPY (`basis` `source_data` | `holdings_history`, return, benchmark return, `coverage`, `reliable`, weekly `series`).
 
 #### `otp_tokens`
 Short-lived 6-digit codes. `purpose` is either `"login_2fa"` or `"password_reset"`. Hashed with bcrypt.
@@ -338,6 +341,12 @@ Per-user trading settings: `live_trading_enabled` (off by default), `per_order_l
 - Weights are each common-stock position's share of reported value (options, notes, preferreds and warrants are dropped), capped at `SEC13F_MAX_WEIGHT` and trimmed to `SEC13F_MAX_POSITIONS`. A RESTATEMENT amendment replaces the original; NEW HOLDINGS amendments add to it (`Parse.pick_filings`).
 - Fund screens show `FUND_DISCLAIMER` (LEGAL.md template text) and `FUND_DATA_LIMITS` (quarterly, up to 45 days late, longs only).
 
+### Performance vs SPY (`app/performance`, `app/prices`)
+- Hypothetical only: $100 followed for the past year using only what was known each day. Congress trackers rebuild the estimate from each day's disclosures (groups rebalance at most weekly); 13F trackers follow each filing from its filing date (`SEC13F_HISTORY_QUARTERS` kept); curated portfolios follow their `portfolio_holding_history`, from creation only. Trades happen at the next trading day's close; no fees.
+- Results under 80% price coverage are `reliable = false` and kept off the marketplace cards.
+- Every screen that shows a figure must show the response's `label` ("Hypothetical, … past performance does not guarantee future results").
+- Prices come from `PriceProvider` (`app/prices/Providers.py`): Alpaca Market Data (licensed) when keys are set; Yahoo's unofficial endpoint only outside production (`PRICE_PROVIDER=yahoo` refuses to start in production). Only ticker symbols are sent.
+
 ### Rebalance Notifications
 Controlled by the user's `rebalance_confirmation` preference:
 - `push` — Apple APNS push notification to the device identified by `apns_device_token`.
@@ -354,7 +363,7 @@ All jobs are scheduled via APScheduler and run server-side.
 |---|---|---|
 | `PendingRebalances.expire_pending_rebalances` | Every 5 minutes | Marks rebalance events and previewed trade batches past `expires_at` as `expired`. |
 | `ReconcileOrders.reconcile_orders` | Every 5 minutes | Updates `submitted` trades from the broker's order status; trades stuck in `submitting` for 10+ minutes become `failed` (`outcome_unknown_check_brokerage`). |
-| `PortfolioSync.sync_portfolio_returns` | Hourly | Fetches current market prices, recalculates `total_return_pct` for each active portfolio, inserts a `PortfolioSnapshot` row. |
+| `PortfolioSync.sync_portfolio_returns` | Daily at 22:15 UTC | Refreshes price histories, then simulates each portfolio's past year against SPY (`PerformanceService`) and stores the result. Single-flight; off unless `PERFORMANCE_SYNC_ENABLED`. |
 | `SnapshotValues.snapshot_portfolio_values` | Daily at 23:59 UTC | Computes end-of-day NAV for each active portfolio and inserts a `PortfolioSnapshot` record (used for performance charts). |
 | `RefreshBrokerageTokens.refresh_expiring_tokens` | Every 6 hours | Finds brokerage connections with tokens expiring within 1 hour and refreshes them via the adapter. |
 | `SubscriptionSync.sync_subscriptions` | Daily at midnight UTC | Queries the App Store Server API for all subscriptions and reconciles renewals, expirations, and cancellations with the local DB. |
@@ -443,6 +452,7 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | GET | `/portfolios/marketplace` | Bearer | Yes | List joinable portfolios |
 | GET | `/portfolios/mine` | Bearer | No | List user's current portfolios |
 | GET | `/portfolios/{id}` | Bearer | No | Portfolio detail, plus `min_investment` and the user's own copies (`my_copies`: amount put in, cost of shares held) |
+| GET | `/portfolios/{id}/performance` | Bearer | No | Hypothetical past-year performance vs SPY with its label (404 until computed) |
 | POST | `/portfolios/join` | Bearer | Yes | Join a portfolio |
 | DELETE | `/portfolios/{id}/leave` | Bearer | No | Leave a portfolio |
 

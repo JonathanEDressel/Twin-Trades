@@ -127,15 +127,17 @@ class Sec13fFetcher:
         return filer
 
     async def fetch_filer(self, edgar: EdgarClient, cik: int) -> tuple[int, int]:
-        """Store every 13F for the fund's latest period not stored yet. (saved, failed)"""
+        """Store every 13F for the fund's latest SEC13F_HISTORY_QUARTERS periods not stored yet
+        (the latest drives the allocation, older ones the hypothetical performance). (saved, failed)"""
         subs = await asyncio.to_thread(edgar.submissions, cik)
         filer = await self.ensure_filer(cik, subs["name"])
         await self.session.commit()
         periods = [f["period"] for f in subs["filings"] if f["period"]]
         if not periods:
             return 0, 0
-        latest = max(periods)
-        wanted = [f for f in subs["filings"] if f["period"] == latest]
+        keep = set(sorted(set(periods), reverse=True)[:max(1, settings.SEC13F_HISTORY_QUARTERS)])
+        wanted = sorted((f for f in subs["filings"] if f["period"] in keep),
+                        key=lambda f: (f["period"], f["filed_date"] or ""), reverse=True)
         known = set((await self.session.execute(
             select(Sec13fFiling.accession).where(Sec13fFiling.accession.in_([f["accession"] for f in wanted]))
         )).scalars())
@@ -230,19 +232,8 @@ class Sec13fService:
                                 "is_amendment": f.is_amendment, "amendment_type": f.amendment_type} for f in filings])
         return [by_acc[c["accession"]] for c in chosen]
 
-    async def estimate(self, cik, max_positions: Optional[int] = None) -> dict:
-        filer = await self.filer(cik)
-        if filer is None:
-            raise NotFoundError("No 13F data for this fund yet")
-        filings = await self.current_filings(filer.id)
-        max_positions = max_positions or settings.SEC13F_MAX_POSITIONS
-        base = {"label": filer.name, "weights": [], "warnings": [], "draft_method": {"label": filer.name}}
-        if not filings:
-            return base
-        rows = (await self.session.execute(
-            select(Sec13fHolding).where(Sec13fHolding.filing_id.in_([f.id for f in filings]))
-        )).scalars().all()
-        total = sum((r.value for r in rows), Decimal(0))
+    async def _ticker_values(self, rows: list[Sec13fHolding]) -> dict:
+        """Reported value by ticker (common stock only), plus what couldn't be used."""
         stock = [r for r in rows if is_common_equity({"put_call": r.put_call, "share_type": r.share_type,
                                                        "title_class": r.title_class})]
         by_cusip: dict[str, dict] = {}
@@ -264,10 +255,64 @@ class Sec13fService:
             t["value"] += entry["value"]
             if entry["value"] > t["top"]:
                 t["top"], t["issuer"] = entry["value"], entry["issuer"]
+        return {"total": sum((r.value for r in rows), Decimal(0)), "stock": stock, "by_cusip": by_cusip,
+                "by_ticker": by_ticker, "unmapped": unmapped, "unmapped_value": unmapped_value}
 
+    @staticmethod
+    def _weights(by_ticker: dict, max_positions: int) -> dict[str, float]:
         raw = {t: float(v["value"]) for t, v in by_ticker.items() if v["value"] > 0}
-        weights = Allocation.cap_and_floor(raw, max_positions, max_weight=settings.SEC13F_MAX_WEIGHT,
-                                           min_weight=FUND_MIN_WEIGHT) if raw else {}
+        return Allocation.cap_and_floor(raw, max_positions, max_weight=settings.SEC13F_MAX_WEIGHT,
+                                        min_weight=FUND_MIN_WEIGHT) if raw else {}
+
+    async def history(self, cik, max_positions: Optional[int] = None) -> list[tuple[str, dict[str, float]]]:
+        """[(day it became public, weights)] for every stored filing: what a follower would
+        have held from each filing date on (the newest period known by then, with the
+        amendments filed by then)."""
+        filer = await self.filer(cik)
+        if filer is None:
+            return []
+        max_positions = max_positions or settings.SEC13F_MAX_POSITIONS
+        filings = (await self.session.execute(
+            select(Sec13fFiling).where(Sec13fFiling.filer_id == filer.id, Sec13fFiling.status == "parsed",
+                                       Sec13fFiling.filed_date.isnot(None), Sec13fFiling.period.isnot(None))
+        )).scalars().all()
+        rows_by_filing: dict[int, list] = {}
+        if filings:
+            for r in (await self.session.execute(
+                select(Sec13fHolding).where(Sec13fHolding.filing_id.in_([f.id for f in filings]))
+            )).scalars():
+                rows_by_filing.setdefault(r.filing_id, []).append(r)
+        out = []
+        for day in sorted({f.filed_date for f in filings}):
+            known = [f for f in filings if f.filed_date <= day]
+            period = max(f.period for f in known)
+            same = [f for f in known if f.period == period]
+            by_acc = {f.accession: f for f in same}
+            chosen = pick_filings([{"accession": f.accession, "filed_date": f.filed_date.isoformat(),
+                                    "is_amendment": f.is_amendment, "amendment_type": f.amendment_type} for f in same])
+            rows = [r for c in chosen for r in rows_by_filing.get(by_acc[c["accession"]].id, [])]
+            weights = self._weights((await self._ticker_values(rows))["by_ticker"], max_positions)
+            if weights:
+                out.append((day.isoformat(), weights))
+        return out
+
+    async def estimate(self, cik, max_positions: Optional[int] = None) -> dict:
+        filer = await self.filer(cik)
+        if filer is None:
+            raise NotFoundError("No 13F data for this fund yet")
+        filings = await self.current_filings(filer.id)
+        max_positions = max_positions or settings.SEC13F_MAX_POSITIONS
+        base = {"label": filer.name, "weights": [], "warnings": [], "draft_method": {"label": filer.name}}
+        if not filings:
+            return base
+        rows = (await self.session.execute(
+            select(Sec13fHolding).where(Sec13fHolding.filing_id.in_([f.id for f in filings]))
+        )).scalars().all()
+        values = await self._ticker_values(rows)
+        total, stock, by_cusip, by_ticker = values["total"], values["stock"], values["by_cusip"], values["by_ticker"]
+        unmapped, unmapped_value = values["unmapped"], values["unmapped_value"]
+        raw = {t: float(v["value"]) for t, v in by_ticker.items() if v["value"] > 0}
+        weights = self._weights(by_ticker, max_positions)
         period = filings[0].period.isoformat() if filings[0].period else None
         filed = max((f.filed_date for f in filings if f.filed_date), default=None)
         filed_iso = filed.isoformat() if filed else None

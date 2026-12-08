@@ -251,6 +251,10 @@ export default function ExploreScreen() {
                 ))}
               </ScrollView>
             </View>
+            <Text style={styles.sourceNote}>
+              Returns are hypothetical, simulated from public filings or each portfolio's recorded holdings. Past
+              performance does not guarantee future results.
+            </Text>
 
             <Text style={styles.allLabel}>All Portfolios</Text>
           </View>

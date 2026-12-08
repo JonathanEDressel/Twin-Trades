@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.helper.Database import get_session
 from app.middleware.AuthMiddleware import get_current_user
 from app.middleware.RateLimiters import api_limiter
-from app.schemas.Portfolio import PortfolioResponse, JoinPortfolioPayload, MarketplaceResponse
+from app.schemas.Portfolio import PortfolioResponse, JoinPortfolioPayload, MarketplaceResponse, PerformanceResponse
 from app.services.PortfolioService import PortfolioService
 
 router = APIRouter(prefix="/portfolios", tags=["portfolios"])
@@ -27,6 +27,13 @@ async def get_my_portfolios(current_user=Depends(get_current_user), session: Asy
 @router.get("/{portfolio_id}", response_model=PortfolioResponse)
 async def get_portfolio_detail(portfolio_id: int, current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
     return await PortfolioService(session).get_detail(portfolio_id, current_user.id)
+
+
+@router.get("/{portfolio_id}/performance", response_model=PerformanceResponse)
+async def get_portfolio_performance(portfolio_id: int, current_user=Depends(get_current_user),
+                                    session: AsyncSession = Depends(get_session)):
+    """Hypothetical performance against SPY (404 until it has been computed)."""
+    return await PortfolioService(session).performance(portfolio_id)
 
 
 @router.post("/join")

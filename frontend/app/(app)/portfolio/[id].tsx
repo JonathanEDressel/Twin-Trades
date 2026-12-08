@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fetchPortfolioDetail,
+  fetchPortfolioPerformance,
   fetchMyPortfolios,
   leavePortfolio,
   fetchPendingRebalances,
@@ -25,6 +26,7 @@ import { PendingRebalance } from '@/models/RebalanceEvent';
 import { RebalanceConfirmSheet } from '@/components/portfolio/RebalanceConfirmSheet';
 import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
 import { CopyChange, MyCopies } from '@/components/portfolio/MyCopies';
+import { PerformanceChart } from '@/components/portfolio/PerformanceChart';
 import { PreviewRequest, TradeReceipt } from '@/models/TradeBatch';
 import { Toast } from '@/components/ui/Toast';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
@@ -44,6 +46,13 @@ export default function PortfolioDetailScreen() {
     queryKey: ['portfolio', portfolioId],
     queryFn: () => fetchPortfolioDetail(portfolioId),
     enabled: !!portfolioId,
+  });
+
+  const { data: performance } = useQuery({
+    queryKey: ['portfolio-performance', portfolioId],
+    queryFn: () => fetchPortfolioPerformance(portfolioId),
+    enabled: !!portfolioId,
+    staleTime: 60 * 60 * 1000,
   });
 
   const { data: myPortfolios = [] } = useQuery({
@@ -197,6 +206,8 @@ export default function PortfolioDetailScreen() {
         ) : null}
 
         {portfolio.tracker ? <TrackerNotes tracker={portfolio.tracker} /> : null}
+
+        {performance ? <PerformanceChart performance={performance} /> : null}
 
         {portfolio.my_copies?.length ? <MyCopies copies={portfolio.my_copies} onChange={setChange} /> : null}
 

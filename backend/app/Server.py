@@ -53,7 +53,9 @@ async def lifespan(app: FastAPI):
     # Schedule cron jobs
     scheduler.add_job(expire_pending_rebalances, "interval", minutes=5, id="expire_rebalances")
     scheduler.add_job(reconcile_orders, "interval", minutes=5, id="reconcile_orders", max_instances=1, coalesce=True)
-    scheduler.add_job(sync_portfolio_returns, "interval", hours=1, id="portfolio_sync")
+    # After the US close, when the day's adjusted closes are in.
+    scheduler.add_job(sync_portfolio_returns, "cron", hour=22, minute=15, id="portfolio_sync",
+                      max_instances=1, coalesce=True)
     scheduler.add_job(sync_subscriptions, "cron", hour=0, minute=0, id="subscription_sync")
     scheduler.add_job(snapshot_portfolio_values, "cron", hour=23, minute=59, id="snapshot_values")
     scheduler.add_job(refresh_expiring_tokens, "interval", hours=6, id="refresh_brokerage_tokens")

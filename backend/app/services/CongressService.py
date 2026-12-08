@@ -308,10 +308,9 @@ class TrackerService:
             where = f"{where}-{m['district']}"
         return f"{m['name']} ({party}-{where})" if where else m["name"]
 
-    async def estimate(self, source_type: str, source_key: str, max_positions: Optional[int] = None) -> dict:
-        """The estimated allocation for a member or group, with how it was worked out."""
+    async def members_for(self, source_type: str, source_key: str, start: date) -> tuple[list[int], str]:
+        """The member ids a member or group tracker follows, and its label."""
         include_senate = settings.CONGRESS_SENATE_ENABLED
-        start = lookback_start(settings.CONGRESS_LOOKBACK_MONTHS)
         if source_type == "member":
             try:
                 member = await self.db.get_member(int(source_key))
@@ -327,6 +326,12 @@ class TrackerService:
             label = GROUPS[source_key]
         else:
             raise BadRequestError("Unknown tracker")
+        return member_ids, label
+
+    async def estimate(self, source_type: str, source_key: str, max_positions: Optional[int] = None) -> dict:
+        """The estimated allocation for a member or group, with how it was worked out."""
+        start = lookback_start(settings.CONGRESS_LOOKBACK_MONTHS)
+        member_ids, label = await self.members_for(source_type, source_key, start)
         by_member: dict[int, list[dict]] = {mid: [] for mid in member_ids}
         for t in await self.db.trades_for_members(member_ids, start):
             by_member[t["member_id"]].append(t)

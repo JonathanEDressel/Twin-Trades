@@ -105,18 +105,22 @@ async def _tracker(session, admin, cik, edgar, max_positions=None) -> Portfolio:
 
 class TestFetch:
 
-    async def test_latest_period_filings_are_stored_once(self, session):
+    async def test_recent_quarters_are_stored_once(self, session, monkeypatch):
+        from app.helper.Config import settings
+        monkeypatch.setattr(settings, "SEC13F_HISTORY_QUARTERS", 2)
         a, b = _cusip(1), _cusip(2)
-        old_acc, acc = _acc(), _acc()
-        edgar = FakeEdgar("Fund LP", [_filing(old_acc, period="2025-12-31"), _filing(acc)],
-                          {acc: {"cover": _cover(), "rows": [_row(a, 100), _row(b, 50)]}})
+        oldest, older, acc = _acc(), _acc(), _acc()
+        edgar = FakeEdgar("Fund LP", [_filing(oldest, period="2025-09-30", filed="2025-11-14"),
+                                      _filing(older, period="2025-12-31", filed="2026-02-14"), _filing(acc)],
+                          {acc: {"cover": _cover(), "rows": [_row(a, 100), _row(b, 50)]},
+                           older: {"cover": _cover(), "rows": [_row(a, 100)]}})
         figi = FakeFigi({a: "AAA", b: "BBB"})
         cik = _cik()
         summary = await Sec13fFetcher(session, lambda: edgar, lambda: figi).run([cik])
-        assert summary["filings"] == 1 and summary["mapped"] == 2
-        assert edgar.fetched == [acc]                       # the older quarter is skipped
+        assert summary["filings"] == 2 and summary["mapped"] == 2
+        assert edgar.fetched == [acc, older]                # newest first; beyond the window skipped
         await Sec13fFetcher(session, lambda: edgar, lambda: figi).run([cik])
-        assert edgar.fetched == [acc]                       # and nothing is fetched twice
+        assert edgar.fetched == [acc, older]                # and nothing is fetched twice
         assert len(figi.asked) == 1                         # mapped CUSIPs aren't asked again
 
     async def test_a_failing_filing_is_recorded_and_the_rest_continue(self, session):

@@ -114,6 +114,18 @@ class Settings(BaseSettings):
     # Funds are often concentrated; a 25% cap keeps a top holding from dominating
     # without flattening the fund's shape the way congress's 15% cap would.
     SEC13F_MAX_WEIGHT: float = 0.25
+    # Quarters of 13F history kept per fund (the latest drives the allocation; the
+    # rest feed the hypothetical performance).
+    SEC13F_HISTORY_QUARTERS: int = 5
+
+    # Performance vs SPY (app/performance). Production needs a licensed price feed:
+    # "alpaca" (Alpaca Market Data keys). "auto" uses Alpaca when keys are set, else
+    # Yahoo's unofficial endpoint outside production only.
+    PERFORMANCE_SYNC_ENABLED: bool = False
+    PRICE_PROVIDER: str = "auto"          # auto | alpaca | yahoo | none
+    ALPACA_DATA_KEY_ID: str = ""
+    ALPACA_DATA_SECRET_KEY: str = ""
+    ALPACA_DATA_FEED: str = "iex"         # iex (free) | sip (paid, all exchanges)
 
     # AWS S3
     S3_BUCKET: str = ""
@@ -154,6 +166,8 @@ def settings_problems(s: "Settings") -> list[str]:
             problems.append("API_BASE_URL must be https:// in production")
         if s.FRONTEND_URL and not s.FRONTEND_URL.startswith("https://"):
             problems.append("FRONTEND_URL must be https:// in production")
+        if s.PRICE_PROVIDER.lower() == "yahoo":
+            problems.append("PRICE_PROVIDER=yahoo isn't licensed for commercial use; use alpaca in production")
     return problems
 
 

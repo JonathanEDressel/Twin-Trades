@@ -78,6 +78,16 @@ class PortfolioService:
         response.my_copies = await self._my_copies(user_id, portfolio_id)
         return response
 
+    async def performance(self, portfolio_id: int) -> dict:
+        portfolio = await self.portfolio_db.find_by_id(portfolio_id)
+        if portfolio is None:
+            raise NotFoundError("Portfolio not found")
+        from app.services.PerformanceService import PerformanceService
+        result = await PerformanceService(self.session).get(portfolio)
+        if result is None:
+            raise NotFoundError("No performance yet")
+        return result
+
     async def _my_copies(self, user_id: int, portfolio_id: int) -> list:
         from sqlalchemy import func, select
         from app.models.BrokerageModel import BrokerageConnection

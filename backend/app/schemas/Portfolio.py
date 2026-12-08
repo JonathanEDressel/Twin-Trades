@@ -1,5 +1,5 @@
 from pydantic import BaseModel, field_validator
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from urllib.parse import urlsplit
 
@@ -138,3 +138,27 @@ class PaginatedAdminPortfoliosResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class PerformancePoint(BaseModel):
+    day: str
+    value: float                    # $100 followed from the start
+    benchmark: float | None         # $100 in SPY over the same days
+
+
+class PerformanceResponse(BaseModel):
+    """Hypothetical: what following this portfolio would have done. Always show `label`."""
+    portfolio_id: int
+    basis: str                      # source_data | holdings_history
+    start: date
+    end: date
+    full_period: bool
+    return_pct: Decimal
+    benchmark: str
+    benchmark_pct: Decimal | None
+    coverage: Decimal
+    reliable: bool
+    rebalances: int
+    series: list[PerformancePoint]
+    computed_at: datetime
+    label: str

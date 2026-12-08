@@ -22,6 +22,7 @@ export const endpoints = {
   myPortfolios: () => '/portfolios/mine',
   marketplace: () => '/portfolios/marketplace',
   portfolioDetail: (id: number) => `/portfolios/${id}`,
+  portfolioPerformance: (id: number) => `/portfolios/${id}/performance`,
   joinPortfolio: () => '/portfolios/join',
   leavePortfolio: (id: number) => `/portfolios/${id}/leave`,
 

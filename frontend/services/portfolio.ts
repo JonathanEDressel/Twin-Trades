@@ -1,3 +1,5 @@
+import { ApiError } from '@/services/api/errors';
+import { PortfolioPerformance } from '@/models/Performance';
 import apiClient from '@/services/api/client';
 import { endpoints } from '@/services/api/endpoints';
 import {
@@ -24,6 +26,17 @@ export async function fetchMarketplace(page = 1, pageSize = 20): Promise<Paginat
 export async function fetchPortfolioDetail(id: number): Promise<Portfolio> {
   const { data } = await apiClient.get<Portfolio>(endpoints.portfolioDetail(id));
   return withSafeIcon(data);
+}
+
+/** Null until the server has computed it (404). */
+export async function fetchPortfolioPerformance(id: number): Promise<PortfolioPerformance | null> {
+  try {
+    const { data } = await apiClient.get<PortfolioPerformance>(endpoints.portfolioPerformance(id));
+    return data;
+  } catch (e) {
+    if (e instanceof ApiError && e.statusCode === 404) return null;
+    throw e;
+  }
 }
 
 export async function joinPortfolio(payload: JoinPortfolioPayload): Promise<void> {
