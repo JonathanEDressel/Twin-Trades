@@ -14,11 +14,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchPendingRebalances,
-  confirmRebalance,
   ignoreRebalance,
   fetchMyPortfolios,
 } from '@/services/portfolio';
 import { PendingRebalance } from '@/models/RebalanceEvent';
+import { TradeReceipt } from '@/models/TradeBatch';
 import { Portfolio } from '@/models/Portfolio';
 import { RebalanceConfirmSheet } from '@/components/portfolio/RebalanceConfirmSheet';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
@@ -103,15 +103,13 @@ export default function DashboardScreen() {
     refetch: refetchPortfolios,
   } = useQuery({ queryKey: ['my-portfolios'], queryFn: fetchMyPortfolios });
 
-  const confirmMutation = useMutation({
-    mutationFn: (id: number) => confirmRebalance(id),
-    onSuccess: () => {
-      setActiveRebalance(null);
-      setToast({ message: 'Rebalance approved. Trades queued.', variant: 'success' });
-      qc.invalidateQueries({ queryKey: ['pending-rebalances'] });
-    },
-    onError: () => setToast({ message: 'Failed to confirm rebalance.', variant: 'error' }),
-  });
+  function handleRebalanceDone(receipt: TradeReceipt) {
+    setActiveRebalance(null);
+    qc.invalidateQueries({ queryKey: ['pending-rebalances'] });
+    qc.invalidateQueries({ queryKey: ['my-portfolios'] });
+    qc.invalidateQueries({ queryKey: ['trade-history'] });
+    setToast({ message: receipt.message, variant: 'success' });
+  }
 
   const ignoreMutation = useMutation({
     mutationFn: (id: number) => ignoreRebalance(id),
@@ -222,9 +220,8 @@ export default function DashboardScreen() {
 
       <RebalanceConfirmSheet
         rebalance={activeRebalance}
-        visible={activeRebalance !== null}
         portfolioName={activePortfolio?.name}
-        onConfirm={async (id) => { await confirmMutation.mutateAsync(id); }}
+        onComplete={handleRebalanceDone}
         onIgnore={async (id) => { await ignoreMutation.mutateAsync(id); }}
         onSnooze={(id) => {
           setSnoozedIds((prev) => [...prev, id]);

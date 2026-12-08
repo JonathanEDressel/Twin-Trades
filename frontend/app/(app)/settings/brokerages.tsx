@@ -119,7 +119,7 @@ export default function BrokeragesScreen() {
                   <Ionicons name="checkmark-circle" size={20} color={colors.success} />
                   <Text style={styles.brokerageSlug}>
                     {b.brokerage_name
-                      ? `${b.brokerage_name}${b.account_number_masked ? ` ••${b.account_number_masked}` : ''}`
+                      ? `${b.brokerage_name}${b.account_number_masked ? ` ${b.account_number_masked}` : ''}`
                       : b.brokerage_slug === 'simulated'
                         ? 'Simulated (Test)'
                         : b.brokerage_slug.charAt(0).toUpperCase() + b.brokerage_slug.slice(1)}

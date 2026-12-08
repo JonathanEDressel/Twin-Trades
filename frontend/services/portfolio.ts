@@ -6,7 +6,7 @@ import {
   JoinPortfolioPayload,
   PaginatedPortfolios,
 } from '@/models/Portfolio';
-import { PendingRebalance, ConfirmRebalanceResponse } from '@/models/RebalanceEvent';
+import { PendingRebalance } from '@/models/RebalanceEvent';
 
 export async function fetchMyPortfolios(): Promise<Portfolio[]> {
   const { data } = await apiClient.get<Portfolio[]>(endpoints.myPortfolios());
@@ -35,13 +35,6 @@ export async function leavePortfolio(portfolioId: number): Promise<void> {
 
 export async function fetchPendingRebalances(): Promise<PendingRebalance[]> {
   const { data } = await apiClient.get<PendingRebalance[]>(endpoints.pendingRebalances());
-  return data;
-}
-
-export async function confirmRebalance(eventId: number): Promise<ConfirmRebalanceResponse> {
-  const { data } = await apiClient.post<ConfirmRebalanceResponse>(
-    endpoints.confirmRebalance(eventId)
-  );
   return data;
 }
 

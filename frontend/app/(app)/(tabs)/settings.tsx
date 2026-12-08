@@ -87,6 +87,11 @@ export default function SettingsScreen() {
       onPress: () => router.push('/(app)/settings/brokerages'),
     },
     {
+      icon: 'swap-horizontal-outline',
+      label: 'Trading',
+      onPress: () => router.push('/(app)/settings/trading'),
+    },
+    {
       icon: 'shield-checkmark-outline',
       label: 'Admin Dashboard',
       onPress: () => router.push('/(app)/admin'),

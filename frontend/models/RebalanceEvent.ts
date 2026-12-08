@@ -14,9 +14,3 @@ export interface PendingRebalance {
   holdings: RebalanceHoldingDiff[];
   created_at: string;
 }
-
-export interface ConfirmRebalanceResponse {
-  event_id: number;
-  status: string;
-  message: string;
-}

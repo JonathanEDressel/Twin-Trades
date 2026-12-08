@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Image,
   SafeAreaView,
@@ -18,11 +19,12 @@ import {
   fetchMyPortfolios,
   leavePortfolio,
   fetchPendingRebalances,
-  confirmRebalance,
   ignoreRebalance,
 } from '@/services/portfolio';
 import { PendingRebalance } from '@/models/RebalanceEvent';
 import { RebalanceConfirmSheet } from '@/components/portfolio/RebalanceConfirmSheet';
+import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
+import { PreviewRequest, TradeReceipt } from '@/models/TradeBatch';
 import { Toast } from '@/components/ui/Toast';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { colors, radius, spacing, typography, shadow } from '@/helpers/designTokens';
@@ -67,16 +69,41 @@ export default function PortfolioDetailScreen() {
 
   const [showRebalanceSheet, setShowRebalanceSheet] = useState(false);
 
-  const confirmFromDetailMutation = useMutation({
-    mutationFn: (id: number) => confirmRebalance(id),
-    onSuccess: () => {
-      setShowRebalanceSheet(false);
-      qc.invalidateQueries({ queryKey: ['pending-rebalances'] });
-      qc.invalidateQueries({ queryKey: ['portfolio', portfolioId] });
-      setToast({ message: 'Rebalance approved. Trades queued.', variant: 'success' });
-    },
-    onError: () => setToast({ message: 'Failed to confirm rebalance.', variant: 'error' }),
-  });
+  const [sellRequest, setSellRequest] = useState<PreviewRequest | null>(null);
+
+  function refreshAfterTrades() {
+    qc.invalidateQueries({ queryKey: ['pending-rebalances'] });
+    qc.invalidateQueries({ queryKey: ['portfolio', portfolioId] });
+    qc.invalidateQueries({ queryKey: ['my-portfolios'] });
+    qc.invalidateQueries({ queryKey: ['marketplace'] });
+    qc.invalidateQueries({ queryKey: ['trade-history'] });
+  }
+
+  function handleRebalanceDone(receipt: TradeReceipt) {
+    setShowRebalanceSheet(false);
+    refreshAfterTrades();
+    setToast({ message: receipt.message, variant: 'success' });
+  }
+
+  function handleSellDone(receipt: TradeReceipt) {
+    setSellRequest(null);
+    refreshAfterTrades();
+    // A completed full sell ends the membership on the server.
+    setToast({ message: receipt.message, variant: 'success' });
+    if (receipt.status === 'completed') setTimeout(() => router.back(), 1200);
+  }
+
+  function askHowToLeave() {
+    Alert.alert(
+      'Leave this portfolio?',
+      'You can sell the shares this portfolio bought for you, or leave and keep them in your brokerage account.',
+      [
+        { text: 'Review sale', onPress: () => setSellRequest({ kind: 'full_sell', portfolio_id: portfolioId }) },
+        { text: 'Leave, keep shares', style: 'destructive', onPress: () => leaveMutation.mutate() },
+        { text: 'Cancel', style: 'cancel' },
+      ],
+    );
+  }
 
   const ignoreFromDetailMutation = useMutation({
     mutationFn: (id: number) => ignoreRebalance(id),
@@ -189,7 +216,7 @@ export default function PortfolioDetailScreen() {
             title="Leave Portfolio"
             variant="danger"
             loading={leaveMutation.isPending}
-            onPress={() => leaveMutation.mutate()}
+            onPress={askHowToLeave}
             style={styles.leaveBtn}
           />
         ) : (
@@ -201,12 +228,30 @@ export default function PortfolioDetailScreen() {
         )}
       </ScrollView>
 
-      {pendingRebalance && (
+      <TradeReviewSheet
+        request={sellRequest}
+        title={`Sell ${portfolio.name}`}
+        onClose={() => setSellRequest(null)}
+        onComplete={handleSellDone}
+        footer={
+          <TouchableOpacity
+            onPress={() => {
+              setSellRequest(null);
+              leaveMutation.mutate();
+            }}
+            style={styles.keepShares}
+            hitSlop={8}
+          >
+            <Text style={styles.keepSharesText}>Leave without selling</Text>
+          </TouchableOpacity>
+        }
+      />
+
+      {pendingRebalance && showRebalanceSheet && (
         <RebalanceConfirmSheet
           rebalance={pendingRebalance}
-          visible={showRebalanceSheet}
           portfolioName={portfolio.name}
-          onConfirm={async (id) => { await confirmFromDetailMutation.mutateAsync(id); }}
+          onComplete={handleRebalanceDone}
           onIgnore={async (id) => { await ignoreFromDetailMutation.mutateAsync(id); }}
           onSnooze={() => { setShowRebalanceSheet(false); }}
           onDismiss={() => setShowRebalanceSheet(false)}
@@ -226,6 +271,8 @@ export default function PortfolioDetailScreen() {
 }
 
 const styles = StyleSheet.create({
+  keepShares: { alignItems: 'center', marginTop: spacing.md },
+  keepSharesText: { ...typography.caption, color: colors.textMuted, fontWeight: '500' },
   safe: { flex: 1, backgroundColor: colors.background },
   container: { padding: spacing.md, paddingBottom: spacing.xl },
   backBtn: { marginBottom: spacing.md },

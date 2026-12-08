@@ -43,3 +43,16 @@ export function formatRelativeDate(iso: string): string {
 export function formatTicker(symbol: string): string {
   return symbol.toUpperCase();
 }
+
+/** Time remaining until a future moment, e.g. "2 days left", "5 hours left". */
+export function formatTimeLeft(iso: string): string {
+  const ms = new Date(iso).getTime() - Date.now();
+  if (ms <= 0) return 'expired';
+  const minutes = Math.floor(ms / 60000);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (days >= 1) return `${days} ${days === 1 ? 'day' : 'days'} left`;
+  if (hours >= 1) return `${hours} ${hours === 1 ? 'hour' : 'hours'} left`;
+  if (minutes >= 1) return `${minutes} min left`;
+  return 'less than a minute left';
+}

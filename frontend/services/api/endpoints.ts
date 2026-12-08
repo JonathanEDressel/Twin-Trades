@@ -16,6 +16,7 @@ export const endpoints = {
 
   // User
   me: () => '/users/me',
+  tradingSettings: () => '/users/me/trading',
 
   // Portfolio
   myPortfolios: () => '/portfolios/mine',
@@ -26,12 +27,14 @@ export const endpoints = {
 
   // Rebalances
   pendingRebalances: () => '/rebalances/pending',
-  confirmRebalance: (id: number) => `/rebalances/${id}/confirm`,
   rejectRebalance: (id: number) => `/rebalances/${id}/reject`,
 
   // Trades
   tradeHistory: (page: number, pageSize: number) =>
     `/trades/history?page=${page}&page_size=${pageSize}`,
+  tradePreview: () => '/trades/preview',
+  tradeConfirm: () => '/trades/confirm',
+  tradeBatch: (id: number) => `/trades/batches/${id}`,
 
   // Subscriptions
   subscriptionStatus: () => '/subscriptions/status',

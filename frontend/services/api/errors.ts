@@ -24,6 +24,8 @@ export class ApiError extends Error {
   code: ApiErrorCode;
   statusCode?: number;
   detail?: string;
+  /** The API's own machine-readable code (e.g. BATCH_EXPIRED), when it sent one. */
+  serverCode?: string;
 
   constructor(code: ApiErrorCode, message: string, statusCode?: number, detail?: string) {
     super(message);
@@ -34,6 +36,13 @@ export class ApiError extends Error {
   }
 
   static fromResponse(status: number, body: unknown): ApiError {
+    const error = ApiError.build(status, body);
+    const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+    if (typeof obj.code === 'string') error.serverCode = obj.code;
+    return error;
+  }
+
+  private static build(status: number, body: unknown): ApiError {
     // The API returns { error, code? }; FastAPI validation errors use { detail }.
     const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
     const detail =

@@ -13,9 +13,9 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Linking from 'expo-linking';
-import { fetchPortfolioDetail, joinPortfolio } from '@/services/portfolio';
+import { fetchPortfolioDetail } from '@/services/portfolio';
 import { fetchSubscriptionStatus } from '@/services/subscription';
 import { fetchBrokerageConnections, fetchAvailableBrokerages, initiateOAuth, handleOAuthCallback, openSnapTradePortal, fetchBrokerageBalance } from '@/services/brokerage';
 import { fetchProducts, purchaseProduct, restorePurchases } from '@/services/iap';
@@ -26,8 +26,10 @@ import { Toast } from '@/components/ui/Toast';
 import { colors, radius, shadow, spacing, typography } from '@/helpers/designTokens';
 import { BrokerageConnection } from '@/models/Brokerage';
 import { PortfolioHolding } from '@/models/Portfolio';
+import { PreviewRequest, TradeReceipt } from '@/models/TradeBatch';
+import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
 
-type Step = 'subscription' | 'brokerage' | 'invest' | 'loading' | 'success' | 'failure';
+type Step = 'subscription' | 'brokerage' | 'invest' | 'success';
 
 const BROKERAGE_LABELS: Record<string, string> = {
   snaptrade: 'Brokerage Account',
@@ -48,7 +50,8 @@ export default function JoinFlowScreen() {
   const [step, setStep] = useState<Step>('subscription');
   const [selectedConnectionId, setSelectedConnectionId] = useState<number | null>(null);
   const [investAmount, setInvestAmount] = useState('');
-  const [failureMessage, setFailureMessage] = useState('');
+  const [reviewRequest, setReviewRequest] = useState<PreviewRequest | null>(null);
+  const [receipt, setReceipt] = useState<TradeReceipt | null>(null);
   const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
   const [connectingSlug, setConnectingSlug] = useState<string | null>(null);
   const [purchasing, setPurchasing] = useState(false);
@@ -119,27 +122,26 @@ export default function JoinFlowScreen() {
     }
   }, [brokerages, step]);
 
-  const joinMutation = useMutation({
-    mutationFn: () => {
-      const amount = parseFloat(investAmount);
-      return joinPortfolio({
-        portfolio_id: portfolioId,
-        brokerage_connection_id: selectedConnectionId ?? undefined,
-        investment_amount: selectedConnectionId ? amount : undefined,
-      });
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['my-portfolios'] });
-      qc.invalidateQueries({ queryKey: ['marketplace'] });
-      setStep('success');
-    },
-    onError: (err: any) => {
-      const msg =
-        err?.response?.data?.detail ?? 'Something went wrong placing your trades. Please try again.';
-      setFailureMessage(msg);
-      setStep('failure');
-    },
-  });
+  function openReview() {
+    if (selectedConnectionId == null) return;
+    // Sent as a decimal string; the server does all money math in Decimal.
+    setReviewRequest({
+      kind: 'initial_buy',
+      portfolio_id: portfolioId,
+      brokerage_connection_id: selectedConnectionId,
+      amount: parsedAmount.toFixed(2),
+    });
+  }
+
+  function handleTradesDone(result: TradeReceipt) {
+    // The membership is created when the batch is confirmed.
+    setReviewRequest(null);
+    setReceipt(result);
+    qc.invalidateQueries({ queryKey: ['my-portfolios'] });
+    qc.invalidateQueries({ queryKey: ['marketplace'] });
+    qc.invalidateQueries({ queryKey: ['trade-history'] });
+    setStep('success');
+  }
 
   // ── Subscription step ──────────────────────────────────────────────────────
 
@@ -232,14 +234,6 @@ export default function JoinFlowScreen() {
     const dollars = (parsedAmount * pct) / 100;
     return dollars.toFixed(2);
   }
-
-  // ── Loading step ───────────────────────────────────────────────────────────
-
-  useEffect(() => {
-    if (step === 'loading') {
-      joinMutation.mutate();
-    }
-  }, [step]);
 
   // ── Render helpers ─────────────────────────────────────────────────────────
 
@@ -344,7 +338,7 @@ export default function JoinFlowScreen() {
                       {(conn.account_name || conn.account_number_masked) && (
                         <Text style={styles.connAccount}>
                           {conn.account_name ?? 'Account'}
-                          {conn.account_number_masked ? ` ••${conn.account_number_masked}` : ''}
+                          {conn.account_number_masked ? ` ${conn.account_number_masked}` : ''}
                         </Text>
                       )}
                     </View>
@@ -492,32 +486,28 @@ export default function JoinFlowScreen() {
               </View>
             )}
 
+            <Text style={styles.reviewHint}>
+              Next you'll see the exact orders, live prices and safety checks. Nothing is sent until you approve.
+            </Text>
             <PrimaryButton
-              title="Confirm Trades"
+              title="Review Trades"
               disabled={!amountValid}
-              onPress={() => setStep('loading')}
+              onPress={openReview}
               style={styles.actionBtn}
             />
           </ScrollView>
         </KeyboardAvoidingView>
 
+        <TradeReviewSheet
+          request={reviewRequest}
+          title={`Invest in ${portfolio.name}`}
+          onClose={() => setReviewRequest(null)}
+          onComplete={handleTradesDone}
+        />
+
         {toast && (
           <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
         )}
-      </SafeAreaView>
-    );
-  }
-
-  // ── STEP: loading ──────────────────────────────────────────────────────────
-
-  if (step === 'loading') {
-    return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.centeredFull}>
-          <ActivityIndicator size="large" color={colors.accent} />
-          <Text style={styles.loadingText}>Placing your trades…</Text>
-          <Text style={styles.loadingSubtext}>This may take a moment.</Text>
-        </View>
       </SafeAreaView>
     );
   }
@@ -537,7 +527,7 @@ export default function JoinFlowScreen() {
 
           <Text style={styles.successTitle}>{portfolio.name}</Text>
           <Text style={styles.successSubtitle}>
-            Your trades have been queued and will execute shortly.
+            {receipt?.message ?? 'Your orders were sent to your brokerage.'}
           </Text>
 
           {/* Holdings summary */}
@@ -560,34 +550,17 @@ export default function JoinFlowScreen() {
     );
   }
 
-  // ── STEP: failure ──────────────────────────────────────────────────────────
-
-  return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.centeredFull}>
-        <Text style={styles.failureIcon}>✕</Text>
-        <Text style={styles.failureTitle}>Something went wrong</Text>
-        <Text style={styles.failureMessage}>{failureMessage}</Text>
-
-        <PrimaryButton
-          title="Try Again"
-          onPress={() => setStep('brokerage')}
-          style={styles.actionBtn}
-        />
-        <TouchableOpacity onPress={() => router.back()} style={styles.goBackLink}>
-          <Text style={styles.goBackText}>Go Back</Text>
-        </TouchableOpacity>
-      </View>
-
-      {toast && (
-        <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
-      )}
-    </SafeAreaView>
-  );
+  return null;
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
+  reviewHint: {
+    ...typography.caption,
+    color: colors.textMuted,
+    textAlign: 'center',
+    marginTop: spacing.lg,
+  },
   container: { padding: spacing.md, paddingBottom: spacing.xl },
   centeredContent: { alignItems: 'center' },
 
