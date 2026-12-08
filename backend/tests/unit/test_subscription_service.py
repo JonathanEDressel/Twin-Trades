@@ -58,6 +58,8 @@ class TestVerifyAppleTransaction:
                 return_value=(SubscriptionPlan.monthly, Decimal("15.00"))
             )
             MockSubDb.return_value.find_owner_of_original_transaction = AsyncMock(return_value=None)
+            MockSubDb.return_value.find_by_original_transaction = AsyncMock(return_value=None)
+            MockSubDb.return_value.find_by_transaction_id = AsyncMock(return_value=None)
             MockSubDb.return_value.upsert_by_transaction_id = AsyncMock(return_value=mock_sub)
             MockSubDb.return_value.insert_billing_event = AsyncMock()
 
@@ -98,6 +100,8 @@ class TestVerifyAppleTransaction:
                 return_value=(SubscriptionPlan.lifetime, Decimal("450.00"))
             )
             MockSubDb.return_value.find_owner_of_original_transaction = AsyncMock(return_value=None)
+            MockSubDb.return_value.find_by_original_transaction = AsyncMock(return_value=None)
+            MockSubDb.return_value.find_by_transaction_id = AsyncMock(return_value=None)
             MockSubDb.return_value.upsert_by_transaction_id = AsyncMock(return_value=mock_sub)
             MockSubDb.return_value.insert_billing_event = AsyncMock()
 

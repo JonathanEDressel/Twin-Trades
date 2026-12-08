@@ -94,13 +94,17 @@ A boolean on `User`. When `true`, the user bypasses all subscription checks and 
 
 ## Subscription System
 
-### Plans
+### Plans and tiers
 
-| Plan | `expires_at` |
-|---|---|
-| `monthly` | Set — renews monthly |
-| `annual` | Set — renews annually |
-| `lifetime` | `null` — never expires |
+Pricing is per portfolio through tiers in one App Store subscription group (`app/helper/Plans.py`). Each product has a tier, a billing period (`plan`) and a number of portfolio slots:
+
+| Tier | Products | Portfolios |
+|---|---|---|
+| Starter | `com.twintrades.app.starter.monthly` / `.annual` | 1 |
+| Plus | `com.twintrades.app.plus.monthly` / `.annual` | 3 |
+| Unlimited | the original `com.twintrades.app.monthly` / `.annual` / `.lifetime` | no limit |
+
+`expires_at` is set for monthly and annual and `null` for lifetime. Prices in `Plans.py` are for records only; Apple charges what App Store Connect says.
 
 ### Statuses
 
@@ -114,13 +118,19 @@ A boolean on `User`. When `true`, the user bypasses all subscription checks and 
 ### Flow
 1. User taps a subscription product on the Settings screen (iOS only, StoreKit).
 2. App calls `POST /subscriptions/verify-apple` with `{ transaction_id, product_id }`.
-3. Backend verifies the transaction with the App Store Server API via `StorekitClient`, maps `product_id` → `SubscriptionPlan`, and upserts the `subscriptions` row.
-4. The `SubscriptionSync` job runs **daily at midnight UTC** to reconcile Apple's state with the local DB (handles renewals, cancellations, expirations server-side).
+3. Backend verifies the transaction with the App Store Server API via `StorekitClient`, takes the tier from the **signed** `productId` (the app's `product_id` is ignored) and upserts the `subscriptions` row for that original transaction (renewals and plan changes update the same row; only a transaction not seen before is billed).
+4. App Store Server Notifications V2 arrive at `POST /webhooks/apple`. `StorekitService.verify_notification` checks the JWS against Apple's root certificates (fails closed), then the transaction and renewal info inside it. Each notification is applied once (`apple_notifications.notification_uuid`) and never over a newer one (`apple_last_signed_at`). Renewals, upgrades (immediate), downgrades (at the next renewal, shown as `renews_to_product_id`), auto-renew off (`cancelled`, access until `expires_at`), billing grace, expiry and refunds are handled.
+5. The `SubscriptionSync` job runs **daily at midnight UTC** and asks Apple about every subscription expiring within a day, in case a notification was missed.
+
+### Portfolio slots
+- A slot is one portfolio followed, however many brokerage accounts copy it. `EntitlementService.assert_can_start` refuses a new portfolio with `403 SLOT_LIMIT` on `POST /portfolios/join`, on an `initial_buy` preview and again at confirm (so two previews can't race for one slot).
+- After a downgrade a user may follow more than their plan covers. Nothing is sold or left for them: `GET /subscriptions/entitlement` reports `over_limit`, the app asks them to choose (`POST /subscriptions/keep`), and until then starting a portfolio or adding money is refused (`SLOT_LIMIT`). Rebalances, withdrawals, full sells and leaving keep working.
+- Exempt users and the Unlimited tier have no limit.
 
 ### Subscription-gated features
-The following require `status === 'active'` or `status === 'grace_period'` (handled via `PortfolioService._assert_subscription`):
-- Browsing the Marketplace (`GET /portfolios/marketplace`)
-- Joining a portfolio (`POST /portfolios/join`)
+A subscription gives access while it is `active`, in `grace_period`, or `cancelled` with `expires_at` still ahead (`SubscriptionDbContext.find_active_for_user`). Checked by `EntitlementService`:
+- Joining a portfolio (`POST /portfolios/join`, `initial_buy`), which also needs a free slot
+- Adding money (`add_funds`), which needs the user to be within their plan
 
 Subscription-exempt users pass these checks unconditionally.
 
@@ -218,7 +228,10 @@ One row per confirmed batch that moved money into or out of a copy: `kind` (`sta
 One row per portfolio per day at 23:59 UTC. Stores `total_value` (NAV). Powers the iOS performance chart on the portfolio detail screen.
 
 #### `subscriptions`
-One active subscription record per user. Apple's `transaction_id` is the primary external key. `expires_at` is `null` for lifetime plans. Reconciled nightly by `SubscriptionSync`.
+One row per Apple purchase (`apple_original_transaction_id`); `apple_transaction_id` is the latest transaction seen. `product_id` and `portfolio_slots` (null = unlimited) come from the signed transaction; `renews_to_product_id` is a pending downgrade; `apple_last_signed_at` orders notifications. `expires_at` is `null` for lifetime plans.
+
+#### `apple_notifications`
+Every verified App Store Server Notification: `notification_uuid` (unique, replay guard), type, subtype, original transaction, signed date and the outcome.
 
 #### `rebalance_events`
 Created when an admin triggers a rebalance on a portfolio. Each event has a 72-hour window (`expires_at`, `REBALANCE_WINDOW_HOURS`). The event is shared; each user's choice lives in `user_rebalance_decisions` and one user's execution never changes the event's status. Status flow:
@@ -366,7 +379,7 @@ All jobs are scheduled via APScheduler and run server-side.
 | `PortfolioSync.sync_portfolio_returns` | Daily at 22:15 UTC | Refreshes price histories, then simulates each portfolio's past year against SPY (`PerformanceService`) and stores the result. Single-flight; off unless `PERFORMANCE_SYNC_ENABLED`. |
 | `SnapshotValues.snapshot_portfolio_values` | Daily at 23:59 UTC | Computes end-of-day NAV for each active portfolio and inserts a `PortfolioSnapshot` record (used for performance charts). |
 | `RefreshBrokerageTokens.refresh_expiring_tokens` | Every 6 hours | Finds brokerage connections with tokens expiring within 1 hour and refreshes them via the adapter. |
-| `SubscriptionSync.sync_subscriptions` | Daily at midnight UTC | Queries the App Store Server API for all subscriptions and reconciles renewals, expirations, and cancellations with the local DB. |
+| `SubscriptionSync.sync_subscriptions` | Daily at midnight UTC | Asks the App Store Server API (signature-checked) about subscriptions expiring within a day and reconciles status, tier and expiry. Single-flight; skipped until App Store API keys are set. |
 | `MonthlyReports.send_monthly_reports` | 1st of each month at 08:00 UTC | Compiles the previous month's portfolio performance and trades for each active subscriber and sends a report email. |
 | `CongressFetch.fetch_congress` | Every `CONGRESS_FETCH_HOURS` (default 6) | Fetches new disclosures, refreshes tracker drafts and member photos. Single-flight (`JobLock`); off unless `CONGRESS_FETCH_ENABLED`. |
 | `Sec13fFetch.fetch_13f` | Every `SEC13F_FETCH_HOURS` (default 24) | Fetches tracked funds' latest 13F filings, maps CUSIPs, refreshes fund drafts. Single-flight; off unless `SEC13F_FETCH_ENABLED` and `SEC_USER_AGENT`. |
@@ -468,6 +481,9 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 |---|---|---|---|
 | GET | `/subscriptions/status` | Bearer | Get current subscription (or synthetic lifetime for exempt users) |
 | POST | `/subscriptions/verify-apple` | Bearer | Verify Apple IAP transaction and upsert subscription |
+| GET | `/subscriptions/plans` | Bearer | Tiers on sale with their portfolio slots |
+| GET | `/subscriptions/entitlement` | Bearer | Tier, slots, portfolios used, `over_limit`, pending downgrade |
+| POST | `/subscriptions/keep` | Bearer | After a downgrade: keep these portfolios, stop following the rest (nothing sold) |
 
 ### Brokerages — `/brokerages`
 | Method | Path | Auth | Purpose |
@@ -532,7 +548,9 @@ Fund drafts are reviewed through `/admin/congress/drafts`.
 | GET | `/congress/photos/{bioguide_id}` | — (public-domain images, rate limited) | Member portrait (JPEG) |
 
 ### Webhooks — `/webhooks`
-Used for server-to-server callbacks (e.g., App Store Server Notifications).
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| POST | `/webhooks/apple` | Apple JWS signature (rate limited) | App Store Server Notifications V2; 400 when the signature doesn't verify |
 
 ---
 

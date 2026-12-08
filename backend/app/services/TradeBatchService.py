@@ -97,7 +97,8 @@ class TradeBatchService:
     async def preview_initial_buy(self, user: User, portfolio_id: int, connection_id: int,
                                   amount: Decimal) -> TradePreviewResponse:
         portfolio = await self._active_portfolio(portfolio_id)
-        await self._assert_subscription(user)
+        from app.services.EntitlementService import EntitlementService
+        await EntitlementService(self.session).assert_can_start(user, portfolio_id)
         minimum = await AppSettings.min_investment(self.session)
         if amount < minimum:
             raise AppError(400, f"The minimum to start a portfolio is {_money(minimum)}.", code="BELOW_MINIMUM")
@@ -128,7 +129,8 @@ class TradeBatchService:
                           amount: Decimal) -> TradePreviewResponse:
         """Buys that put more money into one copy. Nothing is sold."""
         portfolio = await self._active_portfolio(portfolio_id)
-        await self._assert_subscription(user)
+        from app.services.EntitlementService import EntitlementService
+        await EntitlementService(self.session).assert_within_limit(user)
         if amount < AppSettings.MIN_CHANGE:
             raise AppError(400, f"The smallest amount to add is {_money(AppSettings.MIN_CHANGE)}.", code="BELOW_MINIMUM")
         membership, connection = await self._copy(user.id, portfolio_id, connection_id)
@@ -244,6 +246,14 @@ class TradeBatchService:
         )).scalar_one_or_none()
         if batch is None:
             raise NotFoundError("This review was not found. Review the trades again.")
+        # The plan may have changed since the preview (or two previews raced for one slot).
+        if batch.kind in (TradeBatchKind.initial_buy, TradeBatchKind.add_funds):
+            from app.services.EntitlementService import EntitlementService
+            entitlements = EntitlementService(self.session)
+            if batch.kind == TradeBatchKind.initial_buy:
+                await entitlements.assert_can_start(user, batch.portfolio_id)
+            else:
+                await entitlements.assert_within_limit(user)
 
         now = _now()
         claimed = await self.session.execute(
@@ -591,13 +601,6 @@ class TradeBatchService:
         if not portfolio.is_active:
             raise NotFoundError("Portfolio not found")
         return portfolio
-
-    async def _assert_subscription(self, user: User) -> None:
-        if user.subscription_exempt:
-            return
-        from app.controllers.SubscriptionDbContext import SubscriptionDbContext
-        if await SubscriptionDbContext(self.session).find_active_for_user(user.id) is None:
-            raise ForbiddenError("An active subscription is required")
 
     async def _create_membership(self, user_id: int, batch: TradeBatch) -> UserPortfolio:
         existing = (await self.session.execute(

@@ -10,11 +10,43 @@ export interface Subscription {
   currency: string;
   expires_at: string | null;
   created_at: string;
+  product_id?: string | null;
+  /** Portfolios this plan covers; null = unlimited. */
+  portfolio_slots?: number | null;
+}
+
+export type PlanTier = 'starter' | 'plus' | 'unlimited';
+
+export interface PlanOption {
+  product_id: string;
+  tier: PlanTier;
+  tier_name: string;
+  plan: SubscriptionPlan;
+  price: string;
+  slots: number | null;
+}
+
+export interface Entitlement {
+  active: boolean;
+  tier: PlanTier | null;
+  tier_name: string | null;
+  /** null = unlimited */
+  slots: number | null;
+  used: number;
+  /** How many portfolios to let go of after a downgrade. */
+  over_limit: number;
+  exempt: boolean;
+  renews_to_tier: PlanTier | null;
+}
+
+export interface KeepPortfoliosResult {
+  kept: number[];
+  left: { id: number; name: string | null }[];
 }
 
 export interface VerifyApplePayload {
   transaction_id: string;
-  product_id: string;
+  product_id?: string;
 }
 
 export type BillingEventType =

@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
-import { verifyApplePurchase } from '@/services/subscription';
+import { fetchPlans, verifyApplePurchase } from '@/services/subscription';
 import { Subscription } from '@/models/Subscription';
 
 // expo-in-app-purchases requires a custom dev build — it crashes in Expo Go.
@@ -17,18 +17,18 @@ function getIAP(): any | null {
   }
 }
 
-const PRODUCT_IDS = [
-  'com.twintrades.app.monthly',
-  'com.twintrades.app.annual',
-  'com.twintrades.app.lifetime',
-];
-
+/** The App Store products for the tiers the server sells, in the server's order
+ * (cheapest first). Store prices are localised by Apple. */
 export async function fetchProducts(): Promise<any[]> {
   const IAP = getIAP();
   if (!IAP) return [];
+  const ids = (await fetchPlans()).map((p) => p.product_id);
   await IAP.connectAsync();
-  const { results } = await IAP.getProductsAsync(PRODUCT_IDS);
-  return results ?? [];
+  const { results } = await IAP.getProductsAsync(ids);
+  const order = new Map(ids.map((id, i) => [id, i]));
+  return (results ?? []).sort(
+    (a: any, b: any) => (order.get(a.productId) ?? 99) - (order.get(b.productId) ?? 99),
+  );
 }
 
 export async function purchaseProduct(productId: string): Promise<Subscription | null> {

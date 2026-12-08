@@ -1,6 +1,31 @@
 import apiClient from '@/services/api/client';
 import { endpoints } from '@/services/api/endpoints';
-import { Subscription, VerifyApplePayload, PaginatedBillingHistoryResponse } from '@/models/Subscription';
+import {
+  Entitlement,
+  KeepPortfoliosResult,
+  PaginatedBillingHistoryResponse,
+  PlanOption,
+  Subscription,
+  VerifyApplePayload,
+} from '@/models/Subscription';
+
+export async function fetchPlans(): Promise<PlanOption[]> {
+  const { data } = await apiClient.get<PlanOption[]>(endpoints.subscriptionPlans());
+  return data;
+}
+
+export async function fetchEntitlement(): Promise<Entitlement> {
+  const { data } = await apiClient.get<Entitlement>(endpoints.entitlement());
+  return data;
+}
+
+/** After a downgrade: keep these portfolios and stop following the rest (nothing is sold). */
+export async function keepPortfolios(portfolioIds: number[]): Promise<KeepPortfoliosResult> {
+  const { data } = await apiClient.post<KeepPortfoliosResult>(endpoints.keepPortfolios(), {
+    portfolio_ids: portfolioIds,
+  });
+  return data;
+}
 
 export async function fetchSubscriptionStatus(): Promise<Subscription | null> {
   const { data } = await apiClient.get<Subscription | null>(endpoints.subscriptionStatus());

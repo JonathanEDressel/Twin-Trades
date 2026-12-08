@@ -17,6 +17,7 @@ import {
   ignoreRebalance,
   fetchMyPortfolios,
 } from '@/services/portfolio';
+import { fetchEntitlement } from '@/services/subscription';
 import { PendingRebalance } from '@/models/RebalanceEvent';
 import { TradeReceipt } from '@/models/TradeBatch';
 import { Portfolio } from '@/models/Portfolio';
@@ -103,6 +104,8 @@ export default function DashboardScreen() {
     refetch: refetchPortfolios,
   } = useQuery({ queryKey: ['my-portfolios'], queryFn: fetchMyPortfolios });
 
+  const { data: entitlement } = useQuery({ queryKey: ['entitlement'], queryFn: fetchEntitlement });
+
   function handleRebalanceDone(receipt: TradeReceipt) {
     setActiveRebalance(null);
     qc.invalidateQueries({ queryKey: ['pending-rebalances'] });
@@ -150,13 +153,32 @@ export default function DashboardScreen() {
         refreshControl={
           <RefreshControl
             refreshing={false}
-            onRefresh={() => { refetchRebalances(); refetchPortfolios(); }}
+            onRefresh={() => {
+              refetchRebalances();
+              refetchPortfolios();
+              qc.invalidateQueries({ queryKey: ['entitlement'] });
+            }}
             tintColor={colors.accent}
           />
         }
         ListHeaderComponent={
           <View style={styles.header}>
             <Text style={styles.greeting}>{getGreeting()}{firstName ? `, ${firstName}` : ''}</Text>
+
+            {entitlement && entitlement.over_limit > 0 && (
+              <TouchableOpacity
+                style={styles.rebalanceBanner}
+                onPress={() => router.push('/(app)/settings/choose-portfolios')}
+                accessibilityRole="button"
+              >
+                <Ionicons name="layers-outline" size={16} color={colors.warning} />
+                <Text style={[styles.rebalanceText, { flex: 1, marginLeft: spacing.xs }]}>
+                  Your {entitlement.tier_name} plan covers {entitlement.slots}{' '}
+                  {entitlement.slots === 1 ? 'portfolio' : 'portfolios'}. Choose which to keep{' '}
+                  <Text style={styles.reviewLink}>→ Choose</Text>
+                </Text>
+              </TouchableOpacity>
+            )}
 
             {activeRebalances.length > 0 && (
               <View style={styles.rebalanceBanner}>

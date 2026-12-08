@@ -14,16 +14,14 @@ import {
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchSubscriptionStatus, cancelSubscription } from '@/services/subscription';
-import { purchaseProduct, restorePurchases } from '@/services/iap';
+import { fetchSubscriptionStatus, cancelSubscription, fetchEntitlement } from '@/services/subscription';
+import { fetchProducts, purchaseProduct, restorePurchases } from '@/services/iap';
+import { PlanPicker } from '@/components/subscription/PlanPicker';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
 import { colors, spacing, typography, radius, shadow } from '@/helpers/designTokens';
 import { SubscriptionStatus } from '@/models/Subscription';
-
-const MONTHLY_PRODUCT_ID = 'com.twintrades.app.monthly';
-const ANNUAL_PRODUCT_ID = 'com.twintrades.app.annual';
 
 function ScreenHeader({ title }: { title: string }) {
   return (
@@ -54,40 +52,6 @@ function StatusBadge({ status }: { status: SubscriptionStatus }) {
   );
 }
 
-function PlanCard({
-  label,
-  price,
-  sub,
-  highlight,
-  onPress,
-  disabled,
-}: {
-  label: string;
-  price: string;
-  sub: string;
-  highlight?: boolean;
-  onPress: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <TouchableOpacity
-      activeOpacity={0.8}
-      onPress={onPress}
-      disabled={disabled}
-      style={[styles.planCard, highlight && styles.planCardHighlight]}
-    >
-      <View style={styles.planCardLeft}>
-        <Text style={styles.planCardLabel}>{label}</Text>
-        <Text style={styles.planCardSub}>{sub}</Text>
-      </View>
-      <View style={styles.planCardRight}>
-        <Text style={styles.planCardPrice}>{price}</Text>
-        <Text style={styles.planCardCta}>{disabled ? 'Current' : 'Subscribe'}</Text>
-      </View>
-    </TouchableOpacity>
-  );
-}
-
 export default function SubscriptionScreen() {
   const qc = useQueryClient();
   const [loading, setLoading] = useState(false);
@@ -98,6 +62,15 @@ export default function SubscriptionScreen() {
     queryKey: ['subscription-status'],
     queryFn: fetchSubscriptionStatus,
   });
+  const { data: entitlement } = useQuery({ queryKey: ['entitlement'], queryFn: fetchEntitlement });
+  const { data: storeProducts = [] } = useQuery({
+    queryKey: ['iap-products'],
+    queryFn: fetchProducts,
+    enabled: Platform.OS === 'ios',
+  });
+  const storePrices: Record<string, string> = Object.fromEntries(
+    storeProducts.filter((p: any) => p.price).map((p: any) => [p.productId, p.price]),
+  );
 
   async function handlePurchase(productId: string) {
     if (Platform.OS !== 'ios') {
@@ -108,8 +81,9 @@ export default function SubscriptionScreen() {
     try {
       const result = await purchaseProduct(productId);
       if (result) {
-        setToast({ message: 'Subscription activated!', variant: 'success' });
+        setToast({ message: 'Subscription updated!', variant: 'success' });
         qc.invalidateQueries({ queryKey: ['subscription-status'] });
+        qc.invalidateQueries({ queryKey: ['entitlement'] });
       }
     } catch {
       setToast({ message: 'Purchase failed. Please try again.', variant: 'error' });
@@ -227,6 +201,35 @@ export default function SubscriptionScreen() {
               <StatusBadge status={subscription.status} />
             </View>
 
+            {entitlement && entitlement.active && (
+              <Text style={styles.usage}>
+                {entitlement.tier_name} ·{' '}
+                {entitlement.slots == null
+                  ? `${entitlement.used} ${entitlement.used === 1 ? 'portfolio' : 'portfolios'}, no limit`
+                  : `${entitlement.used} of ${entitlement.slots} ${entitlement.slots === 1 ? 'portfolio' : 'portfolios'} used`}
+              </Text>
+            )}
+
+            {entitlement && entitlement.over_limit > 0 && (
+              <TouchableOpacity
+                style={styles.warningBanner}
+                onPress={() => router.push('/(app)/settings/choose-portfolios')}
+                accessibilityRole="button"
+              >
+                <Ionicons name="alert-circle-outline" size={16} color={colors.warning} />
+                <Text style={styles.warningText}>
+                  Your plan covers fewer portfolios than you follow. Tap to choose which to keep.
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            {entitlement?.renews_to_tier && (
+              <Text style={styles.cardMeta}>
+                Changes to {entitlement.renews_to_tier.charAt(0).toUpperCase() + entitlement.renews_to_tier.slice(1)} at
+                the next renewal.
+              </Text>
+            )}
+
             {subscription.status === 'grace_period' && (
               <View style={styles.warningBanner}>
                 <Ionicons name="warning-outline" size={16} color={colors.warning} />
@@ -263,23 +266,22 @@ export default function SubscriptionScreen() {
           </View>
         )}
 
-        {/* Subscribe / Re-subscribe plan cards */}
-        {showSubscribeCards && Platform.OS === 'ios' && (
+        {/* Tiers: subscribe, re-subscribe or change plan (Apple handles the proration) */}
+        {Platform.OS === 'ios' && !isLifetime && !entitlement?.exempt && (
           <View style={{ marginTop: spacing.md }}>
-            <Text style={styles.sectionLabel}>{isCancelled ? 'Re-subscribe' : 'Choose a Plan'}</Text>
-            <PlanCard
-              label="Monthly"
-              price="$15 / mo"
-              sub="Billed monthly"
-              onPress={() => handlePurchase(MONTHLY_PRODUCT_ID)}
+            <Text style={styles.sectionLabel}>
+              {showSubscribeCards ? (isCancelled ? 'Re-subscribe' : 'Choose a Plan') : 'Change Plan'}
+            </Text>
+            <PlanPicker
+              currentProductId={showSubscribeCards ? null : subscription?.product_id}
+              storePrices={storePrices}
+              disabled={loading}
+              onSelect={(plan) => handlePurchase(plan.product_id)}
             />
-            <PlanCard
-              label="Annual"
-              price="$150 / yr"
-              sub="Save ~17% · Billed annually"
-              highlight
-              onPress={() => handlePurchase(ANNUAL_PRODUCT_ID)}
-            />
+            <Text style={styles.finePrint}>
+              Upgrades start right away. A smaller plan starts at your next renewal; if you follow more portfolios
+              than it covers, you choose which to keep. Nothing is sold for you.
+            </Text>
             <PrimaryButton
               title="Restore Purchases"
               variant="ghost"
@@ -332,6 +334,8 @@ const styles = StyleSheet.create({
   cardTopRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   planName: { ...typography.headline, color: colors.textPrimary },
   cardMeta: { ...typography.caption, color: colors.textMuted, marginTop: 4 },
+  usage: { ...typography.body, color: colors.textPrimary, marginTop: spacing.sm },
+  finePrint: { ...typography.caption, color: colors.textMuted, marginTop: spacing.xs, lineHeight: 18 },
 
   badge: {
     paddingVertical: 4,

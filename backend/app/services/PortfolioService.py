@@ -19,13 +19,6 @@ class PortfolioService:
         self.trade_db = TradeDbContext(session)
         self.brokerage_db = BrokerageDbContext(session)
 
-    async def _assert_subscription(self, user) -> None:
-        if user.subscription_exempt:
-            return
-        sub = await self.subscription_db.find_active_for_user(user.id)
-        if sub is None:
-            raise ForbiddenError("An active subscription is required")
-
     async def _build_response(self, portfolio: Portfolio, user_count: int = 0) -> PortfolioResponse:
         holdings = await self.portfolio_db.find_holdings(portfolio.id)
         return PortfolioResponse(
@@ -133,7 +126,8 @@ class PortfolioService:
         if portfolio is None:
             raise NotFoundError("Portfolio not found")
 
-        await self._assert_subscription(user)
+        from app.services.EntitlementService import EntitlementService
+        await EntitlementService(self.session).assert_can_start(user, portfolio_id)
 
         # Validate brokerage connection ownership if one was supplied.
         if brokerage_connection_id is not None:

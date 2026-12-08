@@ -15,7 +15,7 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchPortfolioDetail } from '@/services/portfolio';
-import { fetchSubscriptionStatus } from '@/services/subscription';
+import { fetchEntitlement, fetchSubscriptionStatus } from '@/services/subscription';
 import { fetchBrokerageConnections, fetchAvailableBrokerages, fetchBrokerageBalance } from '@/services/brokerage';
 import { connectBrokerage, ConnectError } from '@/services/brokerageConnect';
 import { ApiError } from '@/services/api/errors';
@@ -30,7 +30,7 @@ import { PortfolioHolding } from '@/models/Portfolio';
 import { PreviewRequest, TradeReceipt } from '@/models/TradeBatch';
 import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
 
-type Step = 'subscription' | 'brokerage' | 'invest' | 'success';
+type Step = 'subscription' | 'plan-full' | 'brokerage' | 'invest' | 'success';
 
 const BROKERAGE_LABELS: Record<string, string> = {
   snaptrade: 'Brokerage Account',
@@ -70,6 +70,11 @@ export default function JoinFlowScreen() {
     queryFn: fetchSubscriptionStatus,
   });
 
+  const { data: entitlement, isLoading: loadingEntitlement } = useQuery({
+    queryKey: ['entitlement'],
+    queryFn: fetchEntitlement,
+  });
+
   const { data: brokerages = [], refetch: refetchBrokerages } = useQuery({
     queryKey: ['brokerage-connections'],
     queryFn: fetchBrokerageConnections,
@@ -103,16 +108,21 @@ export default function JoinFlowScreen() {
 
   // Auto-advance past subscription step if already subscribed or exempt.
   useEffect(() => {
-    if (loadingSub || hasAutoStepped.current) return;
+    if (loadingSub || loadingEntitlement || loadingPortfolio || hasAutoStepped.current) return;
     const isSubscribed =
       user?.subscription_exempt ||
       subscription?.status === 'active' ||
-      subscription?.status === 'grace_period';
+      subscription?.status === 'grace_period' ||
+      (subscription?.status === 'cancelled' && entitlement?.active);
     if (isSubscribed) {
       hasAutoStepped.current = true;
-      setStep('brokerage');
+      // Another copy of a portfolio already followed uses no new slot.
+      const alreadyFollowing = (portfolio?.my_copies?.length ?? 0) > 0;
+      const full =
+        entitlement != null && entitlement.slots != null && entitlement.used >= entitlement.slots;
+      setStep(full && !alreadyFollowing ? 'plan-full' : 'brokerage');
     }
-  }, [subscription, loadingSub, user]);
+  }, [subscription, loadingSub, entitlement, loadingEntitlement, portfolio, loadingPortfolio, user]);
 
   // After returning from OAuth, the brokerage connections list will refresh.
   // If a new connection appeared, auto-select it.
@@ -289,6 +299,28 @@ export default function JoinFlowScreen() {
         {toast && (
           <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
         )}
+      </SafeAreaView>
+    );
+  }
+
+  // ── STEP: plan full ────────────────────────────────────────────────────────
+
+  if (step === 'plan-full') {
+    const slots = entitlement?.slots ?? 0;
+    return (
+      <SafeAreaView style={styles.safe}>
+        <ScrollView contentContainerStyle={styles.container}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+            <Text style={styles.backText}>← Back</Text>
+          </TouchableOpacity>
+          <Text style={styles.stepTitle}>Your plan is full</Text>
+          <Text style={styles.stepSubtitle}>
+            Your {entitlement?.tier_name} plan covers {slots} {slots === 1 ? 'portfolio' : 'portfolios'} and you
+            follow {entitlement?.used}. Upgrade to follow {portfolio?.name ?? 'this one'} too, or leave a portfolio
+            first.
+          </Text>
+          <PrimaryButton title="See plans" onPress={() => router.push('/(app)/settings/subscription')} />
+        </ScrollView>
       </SafeAreaView>
     );
   }

@@ -41,6 +41,9 @@ export const endpoints = {
   subscriptionStatus: () => '/subscriptions/status',
   verifyApple: () => '/subscriptions/verify-apple',
   cancelSubscription: () => '/subscriptions/cancel',
+  subscriptionPlans: () => '/subscriptions/plans',
+  entitlement: () => '/subscriptions/entitlement',
+  keepPortfolios: () => '/subscriptions/keep',
   billingHistory: (page: number, pageSize: number) =>
     `/subscriptions/billing-history?page=${page}&page_size=${pageSize}`,
 

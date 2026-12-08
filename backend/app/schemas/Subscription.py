@@ -16,6 +16,37 @@ class SubscriptionResponse(BaseModel):
     currency: str
     expires_at: datetime | None
     created_at: datetime
+    product_id: str | None = None
+    portfolio_slots: int | None = None      # null = unlimited
+
+
+class PlanOption(BaseModel):
+    product_id: str
+    tier: str
+    tier_name: str
+    plan: SubscriptionPlan
+    price: Decimal
+    slots: int | None
+
+
+class EntitlementResponse(BaseModel):
+    active: bool
+    tier: str | None
+    tier_name: str | None
+    slots: int | None          # null = unlimited
+    used: int
+    over_limit: int            # portfolios to let go of after a downgrade
+    exempt: bool
+    renews_to_tier: str | None  # a downgrade waiting for the next renewal
+
+
+class KeepPortfoliosPayload(BaseModel):
+    portfolio_ids: list[int] = Field(max_length=500)
+
+
+class KeepPortfoliosResponse(BaseModel):
+    kept: list[int]
+    left: list[dict]
 
 
 class VerifyApplePayload(BaseModel):
@@ -26,7 +57,7 @@ class VerifyApplePayload(BaseModel):
 
 
 class AppleWebhookPayload(BaseModel):
-    signedPayload: str   # JWT signed by Apple
+    signedPayload: str = Field(min_length=1, max_length=200_000)   # JWS signed by Apple
 
 
 class BillingEventResponse(BaseModel):

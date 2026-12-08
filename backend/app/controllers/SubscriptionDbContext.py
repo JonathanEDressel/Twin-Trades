@@ -13,13 +13,38 @@ class SubscriptionDbContext:
         self.session = session
 
     async def find_active_for_user(self, user_id: int) -> Subscription | None:
+        """The subscription that gives access now: active, in Apple's grace period, or
+        cancelled (auto-renew off) but not yet past expires_at."""
         result = await self.session.execute(
             select(Subscription)
             .where(
                 Subscription.user_id == user_id,
-                Subscription.status.in_([SubscriptionStatus.active, SubscriptionStatus.grace_period]),
+                Subscription.status.in_([SubscriptionStatus.active, SubscriptionStatus.grace_period,
+                                         SubscriptionStatus.cancelled]),
             )
-            .order_by(desc(Subscription.created_at))
+            .order_by(desc(Subscription.created_at), desc(Subscription.id))
+        )
+        now = datetime.now(timezone.utc)
+        for sub in result.scalars():
+            if sub.status != SubscriptionStatus.cancelled:
+                return sub
+            expires = sub.expires_at
+            if expires is not None and (expires if expires.tzinfo else expires.replace(tzinfo=timezone.utc)) > now:
+                return sub
+        return None
+
+    async def find_by_transaction_id(self, transaction_id: str) -> Subscription | None:
+        result = await self.session.execute(
+            select(Subscription).where(Subscription.apple_transaction_id == transaction_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def find_by_original_transaction(self, original_transaction_id: str) -> Subscription | None:
+        """The newest row for one Apple purchase (renewals and plan changes update it)."""
+        result = await self.session.execute(
+            select(Subscription)
+            .where(Subscription.apple_original_transaction_id == original_transaction_id)
+            .order_by(desc(Subscription.created_at), desc(Subscription.id))
             .limit(1)
         )
         return result.scalar_one_or_none()
