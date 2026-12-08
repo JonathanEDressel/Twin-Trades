@@ -102,6 +102,19 @@ class Settings(BaseSettings):
     CONGRESS_LOOKBACK_MONTHS: int = 24
     CONGRESS_MAX_POSITIONS: int = 15
 
+    # Hedge-fund 13F trackers (app/sec13f). SEC fair access requires a User-Agent
+    # that names the requester and a contact email ("TwinTrades ops@example.com");
+    # nothing is fetched without one.
+    SEC13F_FETCH_ENABLED: bool = False
+    SEC13F_FETCH_HOURS: int = 24
+    SEC_USER_AGENT: str = ""
+    # OpenFIGI maps CUSIPs to tickers. Works without a key, but much more slowly.
+    OPENFIGI_API_KEY: str = ""
+    SEC13F_MAX_POSITIONS: int = 20
+    # Funds are often concentrated; a 25% cap keeps a top holding from dominating
+    # without flattening the fund's shape the way congress's 15% cap would.
+    SEC13F_MAX_WEIGHT: float = 0.25
+
     # AWS S3
     S3_BUCKET: str = ""
     AWS_ACCESS_KEY_ID: str = ""
@@ -154,6 +167,8 @@ def production_warnings(s: "Settings") -> list[str]:
             warnings.append("RATE_LIMIT_STORAGE_URI is memory://: limits are per worker, not shared")
         if not s.TRUSTED_PROXY_IPS:
             warnings.append("TRUSTED_PROXY_IPS is empty: behind a proxy every client shares one rate limit")
+        if s.SEC13F_FETCH_ENABLED and "@" not in s.SEC_USER_AGENT:
+            warnings.append("SEC_USER_AGENT has no contact email: SEC EDGAR will refuse 13F requests")
     return warnings
 
 

@@ -362,7 +362,11 @@ class TrackerService:
 
     async def refresh(self, portfolio: Portfolio) -> Optional[PortfolioAllocationDraft]:
         """Re-estimate one tracker; a draft only when the rounded allocation changed."""
-        estimate = await self.estimate(portfolio.source_type, portfolio.source_key, portfolio.max_positions)
+        if portfolio.source == PortfolioSource.sec13f:
+            from app.services.Sec13fService import Sec13fService
+            estimate = await Sec13fService(self.session).estimate(portfolio.source_key, portfolio.max_positions)
+        else:
+            estimate = await self.estimate(portfolio.source_type, portfolio.source_key, portfolio.max_positions)
         return await self._draft_from(portfolio, estimate)
 
     async def _draft_from(self, portfolio: Portfolio, estimate: dict) -> Optional[PortfolioAllocationDraft]:
@@ -401,20 +405,23 @@ class TrackerService:
                        "last_traded": rows[t].get("last_traded")}
                       for t, p in sorted(pcts.items(), key=lambda kv: (-kv[1], kv[0]))],
             allocation_hash=allocation_hash,
-            method={**(estimate.get("method") or {}), "label": estimate.get("label"),
-                    "members_used": estimate.get("members_used"), "trade_count": estimate.get("trade_count"),
-                    "last_disclosed": estimate.get("last_disclosed"), "avg_lag_days": estimate.get("avg_lag_days")},
-            warnings=_warnings(estimate, estimate.get("unparseable", 0), estimate.get("members_total", 0)),
+            # Fund (13F) estimates carry their own method and warnings.
+            method=estimate.get("draft_method") or {
+                **(estimate.get("method") or {}), "label": estimate.get("label"),
+                "members_used": estimate.get("members_used"), "trade_count": estimate.get("trade_count"),
+                "last_disclosed": estimate.get("last_disclosed"), "avg_lag_days": estimate.get("avg_lag_days")},
+            warnings=(estimate["warnings"] if "warnings" in estimate
+                      else _warnings(estimate, estimate.get("unparseable", 0), estimate.get("members_total", 0))),
             status=DraftStatus.draft,
         )
         self.session.add(draft)
         await self.session.flush()
         return draft
 
-    async def refresh_all(self) -> int:
-        """Re-estimate every congress tracker. Returns how many new drafts were made."""
+    async def refresh_all(self, source: PortfolioSource = PortfolioSource.congress) -> int:
+        """Re-estimate every tracker from `source`. Returns how many new drafts were made."""
         portfolios = (await self.session.execute(
-            select(Portfolio).where(Portfolio.source == PortfolioSource.congress)
+            select(Portfolio).where(Portfolio.source == source)
         )).scalars().all()
         made = 0
         for portfolio in portfolios:
@@ -521,8 +528,8 @@ class TrackerService:
 
     async def info(self, portfolio: Portfolio):
         """TrackerInfo for a congress portfolio (None for curated ones)."""
-        from app.schemas.Congress import TrackerInfo
-        if portfolio.source != PortfolioSource.congress:
+        from app.schemas.Congress import FUND_DATA_LIMITS, FUND_DISCLAIMER, TrackerInfo
+        if portfolio.source not in (PortfolioSource.congress, PortfolioSource.sec13f):
             return None
         published = (await self.session.execute(
             select(PortfolioAllocationDraft)
@@ -532,6 +539,13 @@ class TrackerService:
             .limit(1)
         )).scalar_one_or_none()
         method = (published.method if published else None) or {}
+        if portfolio.source == PortfolioSource.sec13f:
+            return TrackerInfo(
+                kind="fund", label=method.get("label") or portfolio.name, period=method.get("period"),
+                last_disclosed=method.get("last_disclosed"), avg_lag_days=method.get("avg_lag_days"),
+                max_positions=method.get("max_positions"), updated_at=published.reviewed_at if published else None,
+                disclaimer=FUND_DISCLAIMER, data_limits=FUND_DATA_LIMITS,
+            )
         info = TrackerInfo(
             kind=portfolio.source_type or "member",
             label=method.get("label") or portfolio.name,

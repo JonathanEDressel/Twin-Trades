@@ -26,6 +26,7 @@ import {
   publishDraft,
   requestCongressFetch,
 } from '@/services/congress';
+import { createFundTracker, fetchFundPresets, fetchSec13fStatus, requestSec13fFetch } from '@/services/sec13f';
 import { CongressMember, DraftDetail, DraftSummary } from '@/models/Congress';
 import { MemberAvatar } from '@/components/congress/MemberAvatar';
 import { Toast } from '@/components/ui/Toast';
@@ -54,13 +55,16 @@ const CHAMBER: Record<string, string> = { house: 'House', senate: 'Senate' };
 export default function AdminCongressScreen() {
   const qc = useQueryClient();
   const [toast, setToast] = useState<ToastState>(null);
-  const [mode, setMode] = useState<'member' | 'group'>('member');
+  const [mode, setMode] = useState<'member' | 'group' | 'fund'>('member');
+  const [cik, setCik] = useState('');
   const [search, setSearch] = useState('');
   const [maxPositions, setMaxPositions] = useState('');
   const [openDraft, setOpenDraft] = useState<number | null>(null);
   const debounced = useDebounced(search.trim(), 300);
 
   const status = useQuery({ queryKey: ['congress-status'], queryFn: fetchCongressStatus });
+  const fundStatus = useQuery({ queryKey: ['sec13f-status'], queryFn: fetchSec13fStatus });
+  const presets = useQuery({ queryKey: ['sec13f-presets'], queryFn: fetchFundPresets, enabled: mode === 'fund' });
   const drafts = useQuery({ queryKey: ['congress-drafts'], queryFn: () => fetchDrafts('draft') });
   const groups = useQuery({ queryKey: ['congress-groups'], queryFn: fetchTrackerGroups, enabled: mode === 'group' });
   const members = useQuery({
@@ -93,6 +97,36 @@ export default function AdminCongressScreen() {
     },
   });
 
+  const fundFetchMutation = useMutation({
+    mutationFn: requestSec13fFetch,
+    onSuccess: () => setToast({ message: 'Fetching 13F filings. New drafts appear when it finishes.', variant: 'success' }),
+    onError: (e) => setToast({ message: errorText(e, 'Could not start the fetch'), variant: 'error' }),
+  });
+
+  const createFundMutation = useMutation({
+    mutationFn: (fundCik: number) => {
+      const n = parseInt(maxPositions, 10);
+      return createFundTracker({ cik: fundCik, max_positions: Number.isFinite(n) ? n : undefined });
+    },
+    onSuccess: (res) => {
+      setCik('');
+      qc.invalidateQueries({ queryKey: ['sec13f-status'] });
+      qc.invalidateQueries({ queryKey: ['admin-portfolios'] });
+      setToast({ message: res.message, variant: 'success' });
+    },
+    onError: (e) => {
+      const msg = errorText(e, 'Could not create the tracker');
+      if (msg) setToast({ message: msg, variant: 'error' });
+    },
+  });
+
+  const confirmFund = (fundCik: number, label: string) => {
+    Alert.alert('Create fund tracker', `Create a private portfolio that tracks ${label}'s 13F holdings?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Create', onPress: () => createFundMutation.mutate(fundCik) },
+    ]);
+  };
+
   const confirmCreate = (sourceType: 'member' | 'group', key: string, label: string) => {
     Alert.alert('Create tracker', `Create a private portfolio that tracks ${label}?`, [
       { text: 'Cancel', style: 'cancel' },
@@ -100,9 +134,10 @@ export default function AdminCongressScreen() {
     ]);
   };
 
-  const refreshing = status.isRefetching || drafts.isRefetching;
+  const refreshing = status.isRefetching || drafts.isRefetching || fundStatus.isRefetching;
   const onRefresh = () => {
     status.refetch();
+    fundStatus.refetch();
     drafts.refetch();
   };
 
@@ -117,7 +152,7 @@ export default function AdminCongressScreen() {
           <TouchableOpacity onPress={() => router.back()} accessibilityLabel="Back" hitSlop={12}>
             <Ionicons name="chevron-back" size={24} color={colors.textPrimary} />
           </TouchableOpacity>
-          <Text style={styles.title}>Congress</Text>
+          <Text style={styles.title}>Trackers</Text>
         </View>
 
         {/* Status */}
@@ -145,6 +180,38 @@ export default function AdminCongressScreen() {
           </TouchableOpacity>
         </View>
 
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>13F filings</Text>
+          {fundStatus.data ? (
+            <>
+              {!fundStatus.data.configured ? (
+                <Text style={[styles.line, { color: colors.danger }]}>
+                  SEC_USER_AGENT isn't set on the server; fund trackers can't fetch filings.
+                </Text>
+              ) : null}
+              <Text style={styles.line}>
+                Scheduled fetch: {fundStatus.data.fetch_enabled ? 'on' : 'off'} · Funds tracked: {fundStatus.data.tracked}
+                {fundStatus.data.figi_key ? '' : ' · OpenFIGI key: none (slow)'}
+              </Text>
+              <Text style={styles.line}>
+                Last fetch: {fundStatus.data.last_fetch_at ? formatRelativeDate(fundStatus.data.last_fetch_at) : 'never'}
+              </Text>
+              {fundStatus.data.last_error ? (
+                <Text style={[styles.line, { color: colors.danger }]}>{fundStatus.data.last_error}</Text>
+              ) : null}
+            </>
+          ) : (
+            <ActivityIndicator color={colors.accent} />
+          )}
+          <TouchableOpacity
+            style={[styles.button, (fundFetchMutation.isPending || !fundStatus.data?.configured) && styles.disabled]}
+            disabled={fundFetchMutation.isPending || !fundStatus.data?.configured}
+            onPress={() => fundFetchMutation.mutate()}
+          >
+            <Text style={styles.buttonText}>Fetch 13F now</Text>
+          </TouchableOpacity>
+        </View>
+
         {/* Drafts */}
         <Text style={styles.sectionTitle}>Drafts to review</Text>
         {drafts.data && drafts.data.length === 0 ? (
@@ -157,7 +224,7 @@ export default function AdminCongressScreen() {
         {/* Create */}
         <Text style={[styles.sectionTitle, { marginTop: spacing.lg }]}>New tracker</Text>
         <View style={styles.segment}>
-          {(['member', 'group'] as const).map((m) => (
+          {(['member', 'group', 'fund'] as const).map((m) => (
             <TouchableOpacity
               key={m}
               style={[styles.segmentItem, mode === m && styles.segmentActive]}
@@ -166,18 +233,18 @@ export default function AdminCongressScreen() {
               accessibilityState={{ selected: mode === m }}
             >
               <Text style={[styles.segmentText, mode === m && styles.segmentTextActive]}>
-                {m === 'member' ? 'Member' : 'Group'}
+                {m === 'member' ? 'Member' : m === 'group' ? 'Group' : 'Fund (13F)'}
               </Text>
             </TouchableOpacity>
           ))}
         </View>
         <View style={styles.inlineRow}>
-          <Text style={styles.line}>Max positions (5–30)</Text>
+          <Text style={styles.line}>Max positions ({mode === 'fund' ? '5–40' : '5–30'})</Text>
           <TextInput
             style={styles.smallInput}
             value={maxPositions}
             onChangeText={(t) => setMaxPositions(t.replace(/\D/g, '').slice(0, 2))}
-            placeholder="15"
+            placeholder={mode === 'fund' ? '20' : '15'}
             placeholderTextColor={colors.textMuted}
             keyboardType="number-pad"
           />
@@ -206,6 +273,43 @@ export default function AdminCongressScreen() {
             {members.data && members.data.length === 0 ? (
               <Text style={styles.empty}>No members with disclosed trades match. Run a fetch first.</Text>
             ) : null}
+          </>
+        ) : mode === 'fund' ? (
+          <>
+            <View style={styles.inlineRow}>
+              <TextInput
+                style={[styles.input, { flex: 1, marginBottom: 0 }]}
+                value={cik}
+                onChangeText={(t) => setCik(t.replace(/\D/g, '').slice(0, 10))}
+                placeholder="SEC CIK, e.g. 1067983"
+                placeholderTextColor={colors.textMuted}
+                keyboardType="number-pad"
+              />
+              <TouchableOpacity
+                style={[styles.addButton, (!cik || createFundMutation.isPending) && styles.disabled]}
+                disabled={!cik || createFundMutation.isPending}
+                onPress={() => confirmFund(Number(cik), `CIK ${cik}`)}
+                accessibilityLabel="Add fund by CIK"
+              >
+                <Ionicons name="add" size={22} color="#fff" />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.empty}>Or pick a well-known fund. The name shown comes from SEC EDGAR.</Text>
+            {(presets.data ?? []).map((f) => (
+              <TouchableOpacity
+                key={f.cik}
+                style={styles.row}
+                disabled={createFundMutation.isPending}
+                onPress={() => confirmFund(f.cik, f.label)}
+              >
+                <Ionicons name="trending-up" size={22} color={colors.accent} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle}>{f.label}</Text>
+                  <Text style={styles.rowMeta}>CIK {f.cik}</Text>
+                </View>
+                <Ionicons name="add-circle-outline" size={22} color={colors.accent} />
+              </TouchableOpacity>
+            ))}
           </>
         ) : (
           (groups.data ?? []).map((g) => (
@@ -357,6 +461,15 @@ function DraftModal({
                 </Text>
               ) : null}
               {data.method.anchor ? <Text style={styles.line}>Anchored at {formatDate(data.method.anchor)}</Text> : null}
+              {data.method.period ? (
+                <Text style={styles.line}>
+                  13F for the quarter ending {formatDate(data.method.period)}
+                  {data.method.positions_reported != null ? ` · ${data.method.positions_reported} positions reported` : ''}
+                </Text>
+              ) : null}
+              {data.method.coverage_pct != null ? (
+                <Text style={styles.line}>Kept positions cover {data.method.coverage_pct}% of reported value</Text>
+              ) : null}
               {data.method.avg_lag_days != null ? (
                 <Text style={styles.line}>Average disclosure lag: {data.method.avg_lag_days} days</Text>
               ) : null}
@@ -446,6 +559,15 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
   },
   buttonText: { ...typography.body, color: '#fff', fontWeight: '600' },
+  addButton: {
+    backgroundColor: colors.accent,
+    borderRadius: radius.md,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: spacing.sm,
+  },
   ghostButton: { paddingVertical: 12, alignItems: 'center', marginTop: spacing.sm },
   ghostButtonText: { ...typography.body, color: colors.danger, fontWeight: '600' },
   disabled: { opacity: 0.5 },

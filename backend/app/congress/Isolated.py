@@ -1,6 +1,6 @@
 """Parse downloaded files in a separate, short-lived process.
 
-PDFs and XML from the House Clerk are untrusted input. Parsing them in a child
+PDFs and XML from the House Clerk and SEC EDGAR are untrusted input. Parsing them in a child
 process means a parser bug, a decompression bomb or a pathological file can at
 worst crash or hang that child: it is killed after a timeout, and on Linux it
 also runs under memory and CPU limits. The child only runs the named functions
@@ -20,6 +20,8 @@ MEMORY_LIMIT_BYTES = 768 * 1024 * 1024
 _FUNCTIONS = {
     "pdf_text": ("app.congress.HouseSource", "_pdf_text"),
     "parse_index": ("app.congress.HouseSource", "_parse_index"),
+    "sec13f_info_table": ("app.sec13f.Parse", "_parse_info_table"),
+    "sec13f_primary_doc": ("app.sec13f.Parse", "_parse_primary_doc"),
 }
 
 

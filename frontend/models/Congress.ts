@@ -60,7 +60,34 @@ export interface DraftDetail extends DraftSummary {
     window_months?: number;
     max_positions?: number;
     anchor?: string;
+    kind?: 'fund';
+    cik?: number;
+    period?: string | null;
+    positions_reported?: number;
+    coverage_pct?: number;
   };
   followers: number;
   reviewed_at: string | null;
+}
+
+export interface Sec13fStatus {
+  fetch_enabled: boolean;
+  /** SEC_USER_AGENT is set on the server. */
+  configured: boolean;
+  figi_key: boolean;
+  last_fetch_at: string | null;
+  last_error: string | null;
+  tracked: number;
+}
+
+export interface FundPreset {
+  cik: number;
+  label: string;
+}
+
+export interface CreateFundTrackerPayload {
+  cik: number;
+  name?: string;
+  description?: string;
+  max_positions?: number;
 }

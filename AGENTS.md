@@ -176,7 +176,7 @@ Subscription-exempt users pass these checks unconditionally.
 | Portfolios | `admin/portfolios.tsx` | Paginated portfolio list. Admins can toggle a portfolio public/private (`is_active`) or delete it. |
 | Changelog | `admin/changelog.tsx` | Paginated audit log of all admin actions (create/update/delete events on users and portfolios). Each entry shows actor, entity type/ID, action, detail string, and timestamp. |
 | Error Logs | `admin/logs.tsx` | Paginated server-side error log entries with severity level, message, optional detail, and timestamp. |
-| Congress | `admin/congress.tsx` | Disclosure fetch status and "Fetch now", create a tracker from a member or group, review drafts (diff, warnings, method) and publish (step-up) or discard. |
+| Trackers | `admin/congress.tsx` | Congress and 13F fetch status and "Fetch now", create a tracker from a member, a group or a fund (CIK or preset), review drafts (diff, warnings, method) and publish (step-up) or discard. |
 
 ---
 
@@ -203,7 +203,7 @@ Primary user record. Soft-deleted via `deleted_at`. The `must_change_password` f
 #### `portfolios`
 Created and managed exclusively by admins. `is_active = true` means the portfolio is visible in the Marketplace. `total_return_pct` is a cached value updated hourly by the `PortfolioSync` job. `created_by_id` references the admin who created it (nullable on cascade delete).
 
-Tracker portfolios have `source` = `congress` (or `sec13f`), with `source_type` (`member` | `group`), `source_key` (a `congress_members.id` or a group key such as `party:D`), `max_positions` and `allocation_hash` (the hash of the published allocation). `curated` portfolios leave these empty.
+Tracker portfolios have `source` = `congress` or `sec13f`, with `source_type` (`member` | `group` | `fund`), `source_key` (a `congress_members.id`, a group key such as `party:D`, or a fund's SEC CIK), `max_positions` and `allocation_hash` (the hash of the published allocation). `curated` portfolios leave these empty.
 
 #### `portfolio_holdings`
 Each row is one ticker allocation for a portfolio. `target_pct` values across all holdings for a given portfolio **must sum to 100**. This constraint is enforced at the service layer.
@@ -258,6 +258,9 @@ Member portraits fetched from the public bioguide images (JPEG checked, ≤300 K
 
 #### `portfolio_allocation_drafts`
 A proposed allocation for a tracker portfolio: holdings (JSON), hash, method, warnings, `status` (`draft` → `published` | `discarded`), reviewer. Users never see a draft. A hash an admin discarded is never proposed again.
+
+#### `sec13f_filers` / `sec13f_filings` / `sec13f_holdings` / `security_identifiers`
+13F data for tracked funds: one filer per CIK, filings unique on `accession` (with `period`, `is_amendment`, `amendment_type`, `status` = `parsed` | `notice` | `failed`), and every information-table row. `security_identifiers` caches CUSIP → ticker from OpenFIGI (`ticker` null when there is no US listing; re-checked after 30 days).
 
 #### `otp_tokens`
 Short-lived 6-digit codes. `purpose` is either `"login_2fa"` or `"password_reset"`. Hashed with bcrypt.
@@ -323,6 +326,14 @@ Per-user trading settings: `live_trading_enabled` (off by default), `per_order_l
 - Weights are estimates (`Allocation.estimate`); `pcts_from_weights` turns them into targets that sum to exactly 100.00.
 - Every tracker screen shows `TrackerInfo.disclaimer` and `data_limits` (the 45-day lag and dollar ranges). Never present a tracker as advice.
 
+### Hedge-fund Trackers (`app/sec13f`)
+1. `Sec13fFetch.fetch_13f` (every `SEC13F_FETCH_HOURS`, only when `SEC13F_FETCH_ENABLED` and `SEC_USER_AGENT` are set) stores the latest-quarter 13F filings of every fund with a tracker, then maps new CUSIPs through OpenFIGI, then `TrackerService.refresh_all(PortfolioSource.sec13f)` makes drafts.
+2. Same review flow as congress: drafts appear on the admin Trackers screen, publishing triggers the followers' swipe-approved rebalance.
+- EDGAR rules: every request sends `SEC_USER_AGENT` (name plus contact email) and waits 0.15 s between requests. `EdgarClient` and `FigiClient` refuse any host but `data.sec.gov`, `www.sec.gov` and `api.openfigi.com`, over https.
+- XML is parsed in the isolated child (`Isolated.run("sec13f_info_table" | "sec13f_primary_doc")`) with defusedxml; CUSIP check digits are verified; rows are capped.
+- Weights are each common-stock position's share of reported value (options, notes, preferreds and warrants are dropped), capped at `SEC13F_MAX_WEIGHT` and trimmed to `SEC13F_MAX_POSITIONS`. A RESTATEMENT amendment replaces the original; NEW HOLDINGS amendments add to it (`Parse.pick_filings`).
+- Fund screens show `FUND_DISCLAIMER` (LEGAL.md template text) and `FUND_DATA_LIMITS` (quarterly, up to 45 days late, longs only).
+
 ### Rebalance Notifications
 Controlled by the user's `rebalance_confirmation` preference:
 - `push` — Apple APNS push notification to the device identified by `apns_device_token`.
@@ -345,6 +356,7 @@ All jobs are scheduled via APScheduler and run server-side.
 | `SubscriptionSync.sync_subscriptions` | Daily at midnight UTC | Queries the App Store Server API for all subscriptions and reconciles renewals, expirations, and cancellations with the local DB. |
 | `MonthlyReports.send_monthly_reports` | 1st of each month at 08:00 UTC | Compiles the previous month's portfolio performance and trades for each active subscriber and sends a report email. |
 | `CongressFetch.fetch_congress` | Every `CONGRESS_FETCH_HOURS` (default 6) | Fetches new disclosures, refreshes tracker drafts and member photos. Single-flight (`JobLock`); off unless `CONGRESS_FETCH_ENABLED`. |
+| `Sec13fFetch.fetch_13f` | Every `SEC13F_FETCH_HOURS` (default 24) | Fetches tracked funds' latest 13F filings, maps CUSIPs, refreshes fund drafts. Single-flight; off unless `SEC13F_FETCH_ENABLED` and `SEC_USER_AGENT`. |
 
 ---
 
@@ -488,6 +500,16 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | GET | `/admin/congress/drafts/{id}` | Draft detail with diff, warnings and method |
 | POST | `/admin/congress/drafts/{id}/publish` | Publish (step-up); triggers followers' rebalance |
 | POST | `/admin/congress/drafts/{id}/discard` | Discard |
+
+### Admin 13F — `/admin/sec13f` (role: `admin` or `ultimate_admin`)
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/admin/sec13f/status` | Fetch switch, configuration, last fetch, tracked funds |
+| GET | `/admin/sec13f/presets` | Well-known funds and their CIKs |
+| POST | `/admin/sec13f/fetch` | Start a 13F fetch in the background (202) |
+| POST | `/admin/sec13f/trackers` | Create a private fund tracker (checks the CIK with EDGAR); its draft follows the fetch |
+
+Fund drafts are reviewed through `/admin/congress/drafts`.
 
 ### Congress — `/congress`
 | Method | Path | Auth | Purpose |

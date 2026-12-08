@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<edgarSubmission xmlns="http://www.sec.gov/edgar/thirteenffiler" xmlns:com="http://www.sec.gov/edgar/common">
+  <headerData>
+    <submissionType>13F-HR/A</submissionType>
+    <filerInfo><periodOfReport>06-30-2026</periodOfReport></filerInfo>
+  </headerData>
+  <formData>
+    <coverPage>
+      <reportCalendarOrQuarter>06-30-2026</reportCalendarOrQuarter>
+      <isAmendment>true</isAmendment>
+      <amendmentNo>1</amendmentNo>
+      <amendmentInfo><amendmentType>RESTATEMENT</amendmentType></amendmentInfo>
+      <filingManager>
+        <name>Example Capital Management LP</name>
+        <address><com:street1>1 Main St</com:street1><com:city>Omaha</com:city><com:stateOrCountry>NE</com:stateOrCountry><com:zipCode>68131</com:zipCode></address>
+      </filingManager>
+      <reportType>13F HOLDINGS REPORT</reportType>
+    </coverPage>
+    <summaryPage><tableEntryTotal>8</tableEntryTotal></summaryPage>
+  </formData>
+</edgarSubmission>

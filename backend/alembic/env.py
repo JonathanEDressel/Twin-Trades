@@ -32,6 +32,7 @@ import app.models.BrokerageModel                # noqa: F401
 import app.models.AdminModel                    # noqa: F401
 import app.models.OrderModel                    # noqa: F401
 import app.models.CongressModel                 # noqa: F401
+import app.models.Sec13fModel                   # noqa: F401
 
 target_metadata = Base.metadata
 

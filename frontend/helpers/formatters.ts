@@ -40,6 +40,13 @@ export function formatRelativeDate(iso: string): string {
   return formatDate(iso);
 }
 
+/** '2026-06-30' -> 'Q2 2026'. */
+export function formatQuarter(iso: string): string {
+  const [y, m] = iso.split('-').map(Number);
+  if (!y || !m) return iso;
+  return `Q${Math.ceil(m / 3)} ${y}`;
+}
+
 export function formatTicker(symbol: string): string {
   return symbol.toUpperCase();
 }

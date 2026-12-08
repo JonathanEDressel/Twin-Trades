@@ -28,7 +28,7 @@ import { PreviewRequest, TradeReceipt } from '@/models/TradeBatch';
 import { Toast } from '@/components/ui/Toast';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { colors, radius, spacing, typography, shadow } from '@/helpers/designTokens';
-import { formatPercent, formatDate } from '@/helpers/formatters';
+import { formatPercent, formatDate, formatQuarter } from '@/helpers/formatters';
 import { MemberAvatar } from '@/components/congress/MemberAvatar';
 import { TrackerInfo } from '@/models/Portfolio';
 import { useState } from 'react';
@@ -282,8 +282,14 @@ function TrackerNotes({ tracker }: { tracker: TrackerInfo }) {
   const meta =
     tracker.kind === 'member'
       ? [tracker.party, tracker.chamber ? CHAMBER[tracker.chamber] : null, tracker.state].filter(Boolean).join(' · ')
-      : 'Group of members';
+      : tracker.kind === 'fund'
+        ? `Hedge fund${tracker.period ? ` · ${formatQuarter(tracker.period)} holdings` : ''}`
+        : 'Group of members';
   const facts: string[] = [];
+  if (tracker.kind === 'fund') {
+    if (tracker.period) facts.push(`Built from the fund's 13F filing for the quarter ending ${formatDate(tracker.period)}.`);
+    facts.push('Weighted by the value of each stock position. Options, bonds and preferred shares are left out.');
+  }
   if (tracker.trade_count != null) {
     facts.push(
       `Estimated from ${tracker.trade_count} disclosed trades` +
@@ -291,8 +297,17 @@ function TrackerNotes({ tracker }: { tracker: TrackerInfo }) {
         (tracker.window_months ? `, weighted toward the last ${tracker.window_months} months.` : '.'),
     );
   }
-  if (tracker.max_positions) facts.push(`Keeps the top ${tracker.max_positions} positions; no single one above 15%.`);
-  if (tracker.avg_lag_days != null) facts.push(`Trades were disclosed ${tracker.avg_lag_days} days after they happened, on average.`);
+  if (tracker.max_positions) {
+    const cap = tracker.kind === 'fund' ? '25%' : '15%';
+    facts.push(`Keeps the top ${tracker.max_positions} positions; no single one above ${cap}.`);
+  }
+  if (tracker.avg_lag_days != null) {
+    facts.push(
+      tracker.kind === 'fund'
+        ? `Filed ${tracker.avg_lag_days} days after the quarter ended.`
+        : `Trades were disclosed ${tracker.avg_lag_days} days after they happened, on average.`,
+    );
+  }
   if (tracker.updated_at) facts.push(`Allocation last updated ${formatDate(tracker.updated_at)}.`);
 
   return (

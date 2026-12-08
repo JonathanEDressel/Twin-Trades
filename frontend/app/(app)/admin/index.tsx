@@ -55,7 +55,7 @@ export default function AdminDashboard() {
         <View style={styles.navGrid}>
           <NavCard title="Users" icon="people" onPress={() => router.push('/(app)/admin/users')} />
           <NavCard title="Portfolios" icon="briefcase" onPress={() => router.push('/(app)/admin/portfolios')} />
-          <NavCard title="Congress" icon="business" onPress={() => router.push('/(app)/admin/congress' as any)} />
+          <NavCard title="Trackers" icon="business" onPress={() => router.push('/(app)/admin/congress' as any)} />
           <NavCard title="Change Logs" icon="time" onPress={() => router.push('/(app)/admin/changelog')} />
           <NavCard title="Error Logs" icon="warning" onPress={() => router.push('/(app)/admin/logs')} />
         </View>

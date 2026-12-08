@@ -17,7 +17,7 @@ import { fetchMarketplace, fetchMyPortfolios } from '@/services/portfolio';
 import { Portfolio } from '@/models/Portfolio';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
 import { MemberAvatar } from '@/components/congress/MemberAvatar';
-import { formatDate } from '@/helpers/formatters';
+import { formatQuarter, formatDate } from '@/helpers/formatters';
 import { colors, spacing, typography, radius, shadow } from '@/helpers/designTokens';
 
 type Period = '1W' | '1M' | '3M' | '6M' | '1Y';
@@ -75,12 +75,16 @@ function TrendingCard({ portfolio, period, onPress }: { portfolio: Portfolio; pe
 
 const CHAMBER: Record<string, string> = { house: 'House', senate: 'Senate' };
 
-function PoliticianCard({ portfolio, onPress }: { portfolio: Portfolio; onPress: () => void }) {
+function TrackerCard({ portfolio, onPress }: { portfolio: Portfolio; onPress: () => void }) {
   const t = portfolio.tracker;
   const meta =
     t?.kind === 'member'
       ? [t.party, t.chamber ? CHAMBER[t.chamber] : null, t.state].filter(Boolean).join(' · ')
-      : 'Group';
+      : t?.kind === 'fund'
+        ? t.period
+          ? `13F · ${formatQuarter(t.period)}`
+          : '13F'
+        : 'Group';
   return (
     <TouchableOpacity
       style={polStyles.card}
@@ -139,6 +143,11 @@ export default function ExploreScreen() {
     [allPortfolios],
   );
 
+  const funds = useMemo(
+    () => allPortfolios.filter((p) => p.source === 'sec13f').sort((a, b) => a.name.localeCompare(b.name)),
+    [allPortfolios],
+  );
+
   const trending = useMemo(() => {
     return [...allPortfolios]
       .sort((a, b) => (b.user_count ?? 0) - (a.user_count ?? 0))
@@ -192,10 +201,23 @@ export default function ExploreScreen() {
                 <Text style={styles.trendLabel}>Politicians</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trendScroll}>
                   {politicians.map((p) => (
-                    <PoliticianCard key={p.id} portfolio={p} onPress={() => router.push(`/portfolio/${p.id}`)} />
+                    <TrackerCard key={p.id} portfolio={p} onPress={() => router.push(`/portfolio/${p.id}`)} />
                   ))}
                 </ScrollView>
                 <Text style={styles.sourceNote}>Built from public disclosures, which can lag trades by up to 45 days.</Text>
+              </View>
+            )}
+
+            {/* Hedge funds: trackers built from quarterly SEC 13F filings */}
+            {funds.length > 0 && (
+              <View style={styles.trendSection}>
+                <Text style={styles.trendLabel}>Hedge funds</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trendScroll}>
+                  {funds.map((p) => (
+                    <TrackerCard key={p.id} portfolio={p} onPress={() => router.push(`/portfolio/${p.id}`)} />
+                  ))}
+                </ScrollView>
+                <Text style={styles.sourceNote}>From quarterly 13F filings, published up to 45 days after each quarter ends.</Text>
               </View>
             )}
 

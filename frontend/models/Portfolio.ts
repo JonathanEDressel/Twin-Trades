@@ -45,6 +45,8 @@ export interface TrackerInfo {
   /** Relative API path; use apiAssetUrl(). */
   photo_url: string | null;
   last_disclosed: string | null;
+  /** Funds: the quarter end the 13F holdings are as of. */
+  period: string | null;
   avg_lag_days: number | null;
   members_used: number | null;
   trade_count: number | null;

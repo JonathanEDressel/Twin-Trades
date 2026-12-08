@@ -14,16 +14,27 @@ DATA_LIMITS = (
     "so positions and weights are estimates and may be out of date."
 )
 
+# LEGAL.md "Template Screen" text, for 13F fund trackers.
+FUND_DISCLAIMER = (
+    "These templates are generated from public disclosures (SEC Form 13F). This data is for informational "
+    "purposes and is not an investment recommendation. It is not endorsed by the fund or its managers."
+)
+FUND_DATA_LIMITS = (
+    "Funds file 13F holdings once a quarter, up to 45 days after the quarter ends, and only report US-listed "
+    "stocks and options, not short positions or cash, so this can differ a lot from what the fund holds today."
+)
+
 
 class TrackerInfo(BaseModel):
     """Where a tracker portfolio's allocation comes from, for the portfolio screen."""
-    kind: str                       # member | group
+    kind: str                       # member | group | fund
     label: str
     party: str | None = None
     chamber: str | None = None
     state: str | None = None
     photo_url: str | None = None
     last_disclosed: str | None = None
+    period: str | None = None       # funds: the quarter end the holdings are as of
     avg_lag_days: int | None = None
     members_used: int | None = None
     trade_count: int | None = None
