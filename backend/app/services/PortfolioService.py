@@ -72,7 +72,40 @@ class PortfolioService:
         portfolio = await self.portfolio_db.find_by_id(portfolio_id)
         if portfolio is None:
             raise NotFoundError("Portfolio not found")
-        return await self._build_response(portfolio)
+        response = await self._build_response(portfolio)
+        from app.helper.AppSettings import min_investment
+        response.min_investment = await min_investment(self.session)
+        response.my_copies = await self._my_copies(user_id, portfolio_id)
+        return response
+
+    async def _my_copies(self, user_id: int, portfolio_id: int) -> list:
+        from sqlalchemy import func, select
+        from app.models.BrokerageModel import BrokerageConnection
+        from app.models.OrderModel import MembershipPosition
+        from app.schemas.Portfolio import MyCopyResponse
+        rows = (await self.session.execute(
+            select(UserPortfolio, BrokerageConnection)
+            .outerjoin(BrokerageConnection, BrokerageConnection.id == UserPortfolio.brokerage_connection_id)
+            .where(UserPortfolio.user_id == user_id, UserPortfolio.portfolio_id == portfolio_id,
+                   UserPortfolio.left_at.is_(None))
+            .order_by(UserPortfolio.joined_at)
+        )).all()
+        copies = []
+        for membership, conn in rows:
+            basis, count = (await self.session.execute(
+                select(func.coalesce(func.sum(MembershipPosition.cost_basis), 0), func.count(MembershipPosition.id))
+                .where(MembershipPosition.membership_id == membership.id, MembershipPosition.units > 0)
+            )).one()
+            label = None
+            if conn is not None:
+                label = " ".join(p for p in (conn.brokerage_name or conn.brokerage_slug.title(), conn.account_name,
+                                             conn.account_number_masked) if p)
+            copies.append(MyCopyResponse(
+                membership_id=membership.id, brokerage_connection_id=membership.brokerage_connection_id,
+                account_label=label, allocated_amount=membership.allocated_amount, cost_basis=Decimal(basis),
+                positions=count, joined_at=membership.joined_at,
+            ))
+        return copies
 
     async def join(
         self,

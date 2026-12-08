@@ -71,6 +71,9 @@ class UserPortfolio(Base):
     )
     joined_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     left_at = Column(DateTime(timezone=True), nullable=True)
+    # Net dollars the user directed into this copy (start + adds - withdrawals), as
+    # confirmed; fills can differ a little. Null for copies made before amounts existed.
+    allocated_amount = Column(Numeric(18, 2), nullable=True)
 
 
 class PortfolioSnapshot(Base):

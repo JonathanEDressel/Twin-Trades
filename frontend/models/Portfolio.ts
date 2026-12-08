@@ -32,6 +32,21 @@ export interface Portfolio {
   /** Where the allocation comes from. Trackers follow public filings. */
   source?: PortfolioSource;
   tracker?: TrackerInfo | null;
+  /** Detail only: the least needed to start a copy (decimal string). */
+  min_investment?: string | null;
+  /** Detail only: the signed-in user's own copies. */
+  my_copies?: MyCopy[];
+}
+
+export interface MyCopy {
+  membership_id: number;
+  brokerage_connection_id: number | null;
+  account_label: string | null;
+  /** Net dollars put in (start + adds - withdrawals); null for older copies. */
+  allocated_amount: string | null;
+  cost_basis: string;
+  positions: number;
+  joined_at: string;
 }
 
 export type PortfolioSource = 'curated' | 'congress' | 'sec13f';

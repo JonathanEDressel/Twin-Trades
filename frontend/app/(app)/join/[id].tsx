@@ -40,7 +40,7 @@ const BROKERAGE_LABELS: Record<string, string> = {
   simulated: 'Simulated (Test)',
 };
 
-const MIN_INVESTMENT = 100;
+const DEFAULT_MIN_INVESTMENT = 100;
 
 export default function JoinFlowScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -207,6 +207,7 @@ export default function JoinFlowScreen() {
   const selectedConn = brokerages.find((c: BrokerageConnection) => c.id === selectedConnectionId);
   const isSnapTrade = selectedConn?.brokerage_slug === 'snaptrade';
 
+  const MIN_INVESTMENT = Number(portfolio?.min_investment ?? DEFAULT_MIN_INVESTMENT) || DEFAULT_MIN_INVESTMENT;
   const parsedAmount = parseFloat(investAmount) || 0;
   const exceedsBalance = isSnapTrade && availableCash != null && parsedAmount > availableCash;
   // For SnapTrade we must have a live balance > 0 before allowing a contribution.

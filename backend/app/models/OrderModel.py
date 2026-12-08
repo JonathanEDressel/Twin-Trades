@@ -28,6 +28,8 @@ class TradeBatchKind(str, enum.Enum):
     initial_buy = "initial_buy"   # joining a portfolio with money
     rebalance = "rebalance"       # realigning after the portfolio's holdings changed
     full_sell = "full_sell"       # selling this copy's shares (leaving)
+    add_funds = "add_funds"       # putting more money into a copy
+    withdraw = "withdraw"         # selling part of a copy (the cash stays in the account)
 
 
 class TradeBatchStatus(str, enum.Enum):
@@ -62,6 +64,8 @@ class TradeBatch(Base):
     portfolio_id = Column(Integer, ForeignKey("portfolios.id", ondelete="SET NULL"), nullable=True)
     rebalance_event_id = Column(Integer, ForeignKey("rebalance_events.id", ondelete="SET NULL"), nullable=True)
     # Joining: which brokerage account and how much (no membership exists until confirmed).
+    # Adding/withdrawing: the copy and how much.
+    membership_id = Column(Integer, ForeignKey("user_portfolios.id", ondelete="SET NULL"), nullable=True)
     brokerage_connection_id = Column(Integer, ForeignKey("brokerage_connections.id", ondelete="SET NULL"), nullable=True)
     amount = Column(Numeric(18, 2), nullable=True)
     # SHA-256 of the single-use token the app sends back to confirm.
@@ -94,6 +98,26 @@ class TradeBatchOrder(Base):
     client_order_id = Column(String(36), nullable=False, unique=True)
     trade_id = Column(Integer, ForeignKey("trades.id", ondelete="SET NULL"), nullable=True)
     block_reason = Column(String(255), nullable=True)
+
+
+class ContributionKind(str, enum.Enum):
+    start = "start"
+    add = "add"
+    withdraw = "withdraw"
+
+
+class PortfolioContribution(Base):
+    """Money a user directed into or out of one copy of a portfolio, one row per
+    confirmed batch."""
+    __tablename__ = "portfolio_contributions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    membership_id = Column(Integer, ForeignKey("user_portfolios.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(SAEnum(ContributionKind), nullable=False)
+    amount = Column(Numeric(18, 2), nullable=False)       # always positive; kind says which way
+    batch_id = Column(Integer, ForeignKey("trade_batches.id", ondelete="SET NULL"), nullable=True, unique=True)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
 
 
 class UserConfirmation(Base):

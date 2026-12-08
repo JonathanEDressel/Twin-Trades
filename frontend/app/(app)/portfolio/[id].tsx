@@ -24,6 +24,7 @@ import {
 import { PendingRebalance } from '@/models/RebalanceEvent';
 import { RebalanceConfirmSheet } from '@/components/portfolio/RebalanceConfirmSheet';
 import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
+import { CopyChange, MyCopies } from '@/components/portfolio/MyCopies';
 import { PreviewRequest, TradeReceipt } from '@/models/TradeBatch';
 import { Toast } from '@/components/ui/Toast';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
@@ -72,6 +73,21 @@ export default function PortfolioDetailScreen() {
   const [showRebalanceSheet, setShowRebalanceSheet] = useState(false);
 
   const [sellRequest, setSellRequest] = useState<PreviewRequest | null>(null);
+  const [change, setChange] = useState<CopyChange | null>(null);
+  const changeRequest: PreviewRequest | null = change
+    ? {
+        kind: change.kind,
+        portfolio_id: portfolioId,
+        brokerage_connection_id: change.copy.brokerage_connection_id ?? undefined,
+        amount: change.amount,
+      }
+    : null;
+
+  function handleChangeDone(receipt: TradeReceipt) {
+    setChange(null);
+    refreshAfterTrades();
+    setToast({ message: receipt.message, variant: 'success' });
+  }
 
   function refreshAfterTrades() {
     qc.invalidateQueries({ queryKey: ['pending-rebalances'] });
@@ -182,6 +198,8 @@ export default function PortfolioDetailScreen() {
 
         {portfolio.tracker ? <TrackerNotes tracker={portfolio.tracker} /> : null}
 
+        {portfolio.my_copies?.length ? <MyCopies copies={portfolio.my_copies} onChange={setChange} /> : null}
+
         {/* Stats row */}
         <View style={styles.statsRow}>
           <View style={styles.statBox}>
@@ -248,6 +266,22 @@ export default function PortfolioDetailScreen() {
           >
             <Text style={styles.keepSharesText}>Leave without selling</Text>
           </TouchableOpacity>
+        }
+      />
+
+      <TradeReviewSheet
+        request={changeRequest}
+        title={
+          change?.kind === 'withdraw'
+            ? `Withdraw from ${portfolio.name}`
+            : `Add to ${portfolio.name}`
+        }
+        onClose={() => setChange(null)}
+        onComplete={handleChangeDone}
+        footer={
+          change?.kind === 'withdraw' ? (
+            <Text style={styles.changeNote}>The cash from these sales stays in your brokerage account.</Text>
+          ) : undefined
         }
       />
 
@@ -334,6 +368,7 @@ function TrackerNotes({ tracker }: { tracker: TrackerInfo }) {
 }
 
 const styles = StyleSheet.create({
+  changeNote: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginTop: spacing.sm },
   tracker: {
     backgroundColor: colors.card,
     borderRadius: radius.md,

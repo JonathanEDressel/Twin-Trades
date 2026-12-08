@@ -40,6 +40,17 @@ class PortfolioHoldingHistoryResponse(BaseModel):
     changed_at: datetime
 
 
+class MyCopyResponse(BaseModel):
+    """The signed-in user's copy of a portfolio in one brokerage account."""
+    membership_id: int
+    brokerage_connection_id: int | None
+    account_label: str | None
+    allocated_amount: Decimal | None      # net dollars directed in (start + adds - withdrawals)
+    cost_basis: Decimal                   # what the shares this copy holds cost
+    positions: int
+    joined_at: datetime
+
+
 class PortfolioResponse(BaseModel):
     model_config = {"from_attributes": True}
 
@@ -60,6 +71,8 @@ class PortfolioResponse(BaseModel):
     user_count: int = 0
     source: str = "curated"             # curated | congress | sec13f
     tracker: TrackerInfo | None = None  # where a tracker's allocation comes from
+    min_investment: Decimal | None = None   # detail only: the least to start a copy
+    my_copies: list[MyCopyResponse] = []    # detail only: the user's own copies
 
 
 class AdminPortfolioResponse(PortfolioResponse):

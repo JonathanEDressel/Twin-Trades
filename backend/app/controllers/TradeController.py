@@ -60,6 +60,11 @@ async def preview_trades(
         )
     if body.kind == "rebalance":
         return await service.preview_rebalance(current_user, body.rebalance_event_id)
+    if body.kind == "add_funds":
+        return await service.preview_add(current_user, body.portfolio_id, body.brokerage_connection_id, body.amount)
+    if body.kind == "withdraw":
+        return await service.preview_withdraw(current_user, body.portfolio_id, body.brokerage_connection_id,
+                                              body.amount)
     return await service.preview_full_sell(current_user, body.portfolio_id)
 
 

@@ -24,24 +24,25 @@ def disclaimer_for(count: int) -> str:
 class PreviewPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["initial_buy", "rebalance", "full_sell"]
+    kind: Literal["initial_buy", "rebalance", "full_sell", "add_funds", "withdraw"]
     portfolio_id: int | None = None
     rebalance_event_id: int | None = None
     brokerage_connection_id: int | None = None
-    amount: Decimal | None = Field(default=None, max_digits=12, decimal_places=2)
+    amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
 
     @model_validator(mode="after")
     def _fields_for_kind(self):
         if self.kind == "initial_buy":
+            # The minimum amount is an admin setting, checked by the service.
             if self.portfolio_id is None or self.brokerage_connection_id is None or self.amount is None:
                 raise ValueError("portfolio_id, brokerage_connection_id and amount are required")
-            if self.amount < Decimal("100"):
-                raise ValueError("Minimum investment amount is $100.00")
         elif self.kind == "rebalance":
             if self.rebalance_event_id is None:
                 raise ValueError("rebalance_event_id is required")
         elif self.kind == "full_sell" and self.portfolio_id is None:
             raise ValueError("portfolio_id is required")
+        elif self.kind in ("add_funds", "withdraw") and (self.portfolio_id is None or self.amount is None):
+            raise ValueError("portfolio_id and amount are required")
         return self
 
 

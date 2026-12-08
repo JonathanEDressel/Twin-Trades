@@ -209,7 +209,10 @@ Tracker portfolios have `source` = `congress` or `sec13f`, with `source_type` (`
 Each row is one ticker allocation for a portfolio. `target_pct` values across all holdings for a given portfolio **must sum to 100**. This constraint is enforced at the service layer.
 
 #### `user_portfolios`
-Join table representing a user following a portfolio. `joined_at` is set on join. `left_at` is set (non-null) when a user leaves — the record is kept for history, not hard-deleted. A user "actively follows" a portfolio when `left_at IS NULL`.
+Join table representing a user following a portfolio. `joined_at` is set on join. `left_at` is set (non-null) when a user leaves — the record is kept for history, not hard-deleted. A user "actively follows" a portfolio when `left_at IS NULL`. `allocated_amount` is the net dollars the user directed into this copy (start + adds − withdrawals, recorded at confirmation); null for copies made before amounts existed.
+
+#### `portfolio_contributions`
+One row per confirmed batch that moved money into or out of a copy: `kind` (`start` | `add` | `withdraw`), `amount` (positive), `batch_id` (unique).
 
 #### `portfolio_snapshots`
 One row per portfolio per day at 23:59 UTC. Stores `total_value` (NAV). Powers the iOS performance chart on the portfolio detail screen.
@@ -236,7 +239,7 @@ Snapshot of the portfolio's holdings at the moment the rebalance was triggered. 
 One row per individual buy/sell order. Linked to the `rebalance_event` that caused it, the `trade_batch` it came from (`batch_id`) and the `brokerage_connection` used. Each row has a unique `client_order_id` and is committed as `submitting` **before** the broker call. Statuses: `submitting → submitted → filled | cancelled | failed` (`pending` is legacy). Only the broker's reported status marks a trade `filled`; the `ReconcileOrders` job follows up on `submitted` trades.
 
 #### `trade_batches` / `trade_batch_orders`
-A previewed set of orders (`kind`: `initial_buy` | `rebalance` | `full_sell`). The preview stores the exact orders, a SHA-256 of the single-use batch token (valid 120 s) and a hash of the order payload. Status: `previewed → confirmed → executing → completed | partial | failed`, or `expired` / `cancelled`. Orders are placed exactly as previewed, never recomputed.
+A previewed set of orders (`kind`: `initial_buy` | `rebalance` | `full_sell` | `add_funds` | `withdraw`; add/withdraw batches carry `membership_id` and `amount`). The preview stores the exact orders, a SHA-256 of the single-use batch token (valid 120 s) and a hash of the order payload. Status: `previewed → confirmed → executing → completed | partial | failed`, or `expired` / `cancelled`. Orders are placed exactly as previewed, never recomputed.
 
 #### `user_confirmations`
 One per confirmed batch (unique `batch_id`): when, the payload hash, the step-up token's `jti`, the session, the disclaimer version shown, IP and user agent. `OrderGateway` refuses a batch without one whose payload hash matches.
@@ -282,7 +285,8 @@ Immutable log of all login attempts (success and failure) with IP and user agent
 4. Joining with money goes through the trade flow instead: `POST /trades/preview` (`kind: initial_buy`, amount, brokerage connection) then swipe-to-confirm. The membership is created when the batch is confirmed. `POST /portfolios/join` with an amount returns `400 PREVIEW_REQUIRED`.
 5. User's Dashboard now shows the portfolio card.
 6. To leave, user taps "Leave" on the detail screen — `DELETE /portfolios/{id}/leave`. `left_at` is set.
-7. Leaving cancels the user's previewed batches for that portfolio. To sell the copy's shares, use a `full_sell` preview and confirm; a completed full sell sets `left_at` itself.
+7. The minimum to start is the `min_investment` app setting (default $100, `GET/PUT /admin/settings`). Adding money (`add_funds`) buys toward targets without selling; withdrawing (`withdraw`) sells part of the copy starting with the most overweight positions and leaves the cash in the account. Both need at least $10, go through preview + swipe, and only ever touch the copy's own `membership_positions`. A withdrawal of 95% or more is refused with `WITHDRAW_ALL` (use a full sell). With several copies of one portfolio, `brokerage_connection_id` picks which.
+8. Leaving cancels the user's previewed batches for that portfolio. To sell the copy's shares, use a `full_sell` preview and confirm; a completed full sell sets `left_at` itself.
 
 ### Rebalancing
 Rebalancing brings a user's actual brokerage holdings back into alignment with the portfolio's target allocations.
@@ -311,7 +315,7 @@ Rebalancing brings a user's actual brokerage holdings back into alignment with t
 ### Trade Execution (swipe-to-commit, LEGAL.md C)
 No order is ever placed without the user approving that exact batch.
 
-1. **Preview** — `POST /trades/preview` plans the orders (`helper/OrderPlanning.py`, all `Decimal`), runs the checks (live-trading switch, per-order and daily limits, shares held by this copy, buying power) and returns the orders, the checks, the disclaimer text and a single-use `batch_token` (120 s; `null` when a blocking check failed).
+1. **Preview** — `POST /trades/preview` plans the orders (`helper/OrderPlanning.py`, all `Decimal`), runs the checks (live-trading switch, per-order and daily limits, shares held by this copy, buying power less cash already set aside for confirmed buys still waiting in that account) and returns the orders, the checks, the disclaimer text and a single-use `batch_token` (120 s; `null` when a blocking check failed).
 2. **Confirm** — `POST /trades/confirm { batch_token, acknowledged: true }` with `X-Step-Up-Token`. The batch is claimed atomically (`previewed` and unexpired only), its payload hash re-checked, a `user_confirmations` row written, then handed to `OrderGateway`.
 3. **Place** — `services/OrderGateway.py` is the **only** code allowed to call `adapter.place_order` (a test enforces this). It re-checks everything at placement time, places sells before buys (buys that need sale proceeds are `deferred` and retried), refuses short sales, writes each trade as `submitting` before the broker call, and audits every attempt in `brokerage_audit_logs`.
 4. **Receipt** — `GET /trades/batches/{id}`.
@@ -438,7 +442,7 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 |---|---|---|---|---|
 | GET | `/portfolios/marketplace` | Bearer | Yes | List joinable portfolios |
 | GET | `/portfolios/mine` | Bearer | No | List user's current portfolios |
-| GET | `/portfolios/{id}` | Bearer | No | Portfolio detail |
+| GET | `/portfolios/{id}` | Bearer | No | Portfolio detail, plus `min_investment` and the user's own copies (`my_copies`: amount put in, cost of shares held) |
 | POST | `/portfolios/join` | Bearer | Yes | Join a portfolio |
 | DELETE | `/portfolios/{id}/leave` | Bearer | No | Leave a portfolio |
 
@@ -467,7 +471,7 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/trades/history` | Bearer | Paginated trade history for user |
-| POST | `/trades/preview` | Bearer | Plan a batch (`initial_buy`, `rebalance`, `full_sell`) and get a single-use token |
+| POST | `/trades/preview` | Bearer | Plan a batch (`initial_buy`, `rebalance`, `full_sell`, `add_funds`, `withdraw`) and get a single-use token |
 | POST | `/trades/confirm` | Bearer + step-up | Confirm a previewed batch and place it |
 | GET | `/trades/batches/{id}` | Bearer | Receipt for a batch |
 
@@ -487,6 +491,7 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | GET | `/admin/logs` | admin | Paginated server error logs |
 | GET | `/admin/revenue` | admin | Revenue stats (MRR, total, active subscriptions) |
 | GET | `/admin/changelog` | admin | Paginated admin action changelog |
+| GET/PUT | `/admin/settings` | admin | The minimum amount to start a portfolio (`min_investment`, $10–$100,000) |
 
 ### Admin congress — `/admin/congress` (role: `admin` or `ultimate_admin`)
 | Method | Path | Purpose |

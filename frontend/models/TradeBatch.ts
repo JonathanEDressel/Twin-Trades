@@ -2,14 +2,14 @@
 // Money and share amounts arrive as decimal strings; never do math on them as floats
 // beyond display formatting.
 
-export type TradeBatchKind = 'initial_buy' | 'rebalance' | 'full_sell';
+export type TradeBatchKind = 'initial_buy' | 'rebalance' | 'full_sell' | 'add_funds' | 'withdraw';
 
 export interface PreviewRequest {
   kind: TradeBatchKind;
   portfolio_id?: number;
   rebalance_event_id?: number;
   brokerage_connection_id?: number;
-  /** Decimal string, e.g. "250.00". Required for initial_buy. */
+  /** Decimal string, e.g. "250.00". Required for initial_buy, add_funds and withdraw. */
   amount?: string;
 }
 
