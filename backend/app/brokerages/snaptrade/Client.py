@@ -77,20 +77,37 @@ class SnapTradeClient:
             raise BadRequestError("SnapTrade did not return a user secret")
         return {"user_id": str(returned_id), "user_secret": str(secret)}
 
-    async def login_portal_url(self, user_id: str, user_secret: str, redirect_uri: str | None = None) -> str:
+    async def login_portal_url(self, user_id: str, user_secret: str, redirect_uri: str | None = None, *,
+                               connection_type: str = "trade-if-available", reconnect: str | None = None) -> str:
+        """A short-lived Connection Portal link. By default it asks for trading access where
+        the brokerage offers it and falls back to read-only; `reconnect` re-authorises an
+        existing login (e.g. to upgrade it to trading)."""
         sdk = self._client()
-        body: dict = {}
+        kwargs: dict = {"user_id": user_id, "user_secret": user_secret, "connection_type": connection_type}
         if redirect_uri:
-            body["custom_redirect"] = redirect_uri
-        resp = await sdk.authentication.alogin_snap_trade_user(
-            query_params={"user_id": user_id, "user_secret": user_secret},
-            body=body,
-        )
+            kwargs["custom_redirect"] = redirect_uri
+        if reconnect:
+            kwargs["reconnect"] = reconnect
+        resp = await sdk.authentication.alogin_snap_trade_user(**kwargs)
         data = _body(resp)
         url = _get(data, "redirect_uri", "redirectURI", "redirectUri")
         if not url:
             raise BadRequestError("SnapTrade did not return a connection portal URL")
         return str(url)
+
+    async def list_authorizations(self, user_id: str, user_secret: str) -> dict[str, dict]:
+        """Each brokerage login: whether it can trade ("trade" type, not disabled)."""
+        sdk = self._client()
+        resp = await sdk.connections.alist_brokerage_authorizations(user_id=user_id, user_secret=user_secret)
+        out: dict[str, dict] = {}
+        for auth in _body(resp) or []:
+            auth_id = _get(auth, "id")
+            if not auth_id:
+                continue
+            kind = str(_get(auth, "type", default="") or "").lower()
+            disabled = bool(_get(auth, "disabled", default=False))
+            out[str(auth_id)] = {"type": kind, "disabled": disabled, "can_trade": kind == "trade" and not disabled}
+        return out
 
     async def list_accounts(self, user_id: str, user_secret: str) -> list[dict]:
         sdk = self._client()
@@ -98,9 +115,15 @@ class SnapTradeClient:
             user_id=user_id, user_secret=user_secret
         )
         accounts = _body(resp) or []
+        try:
+            authorizations = await self.list_authorizations(user_id, user_secret)
+        except Exception:  # noqa: BLE001 - capability unknown; the broker still decides
+            authorizations = {}
         out: list[dict] = []
         for acct in accounts:
+            auth_id = str(_get(acct, "brokerage_authorization")) if _get(acct, "brokerage_authorization") else None
             out.append({
+                "can_trade": authorizations[auth_id]["can_trade"] if auth_id in authorizations else None,
                 "snaptrade_account_id": str(_get(acct, "id", default="")),
                 "brokerage_name": _get(acct, "institution_name", "brokerage_name"),
                 "account_name": _get(acct, "name"),

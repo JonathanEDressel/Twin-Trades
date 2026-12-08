@@ -177,6 +177,8 @@ class OrderGateway:
     async def _check(self, user: User, batch: TradeBatch, order: TradeBatchOrder,
                      account: _Account, spent_today: Decimal) -> None:
         """Placement-time checks. Raise OrderBlocked(reason) to refuse."""
+        if account.connection.can_trade is False:
+            raise OrderBlocked("read_only_account")
         if account.adapter.IS_LIVE and not user.live_trading_enabled:
             raise OrderBlocked("live_trading_off")
         if order.est_amount > Decimal(user.per_order_limit):

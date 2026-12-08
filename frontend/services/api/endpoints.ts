@@ -56,6 +56,8 @@ export const endpoints = {
   // SnapTrade
   snapTradePortal: () => '/brokerages/snaptrade/portal',
   syncSnapTradeAccounts: () => '/brokerages/snaptrade/accounts/sync',
+  snapTradeEnableTrading: (connectionId: number) =>
+    `/brokerages/snaptrade/connections/${connectionId}/enable-trading`,
   brokerageBalance: (id: number) => `/brokerages/connections/${id}/balance`,
   brokeragePositions: (id: number) => `/brokerages/connections/${id}/positions`,
 

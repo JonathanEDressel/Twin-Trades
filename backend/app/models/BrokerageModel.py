@@ -28,6 +28,11 @@ class BrokerageConnection(Base):
     # SnapTrade's id for the brokerage login behind this account (removed at
     # SnapTrade when the user disconnects).
     brokerage_authorization_id = Column(String(255), nullable=True)
+    # Whether orders can be placed through this connection. SnapTrade logins are
+    # "read" or "trade" (standard Robinhood and Fidelity are read-only; Robinhood
+    # trading needs an Agentic Trading login). False = refused before any order;
+    # null = not known yet (the broker decides).
+    can_trade = Column(Boolean, nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)
     # Set when the user disconnects. A revoked row is never reactivated by an
     # account sync; reconnecting through the portal creates a new authorization.

@@ -12,6 +12,7 @@ class BrokerageConnectionResponse(BaseModel):
     brokerage_name: str | None = None
     account_name: str | None = None
     account_number_masked: str | None = None
+    can_trade: bool | None = None       # False = read-only; null = not known
     is_active: bool
     token_expires_at: datetime | None
     created_at: datetime

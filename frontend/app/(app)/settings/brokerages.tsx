@@ -12,7 +12,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import { fetchBrokerageConnections, disconnectBrokerage, fetchAvailableBrokerages } from '@/services/brokerage';
-import { connectBrokerage, ConnectError } from '@/services/brokerageConnect';
+import { connectBrokerage, ConnectError, enableTrading } from '@/services/brokerageConnect';
 import { ApiError } from '@/services/api/errors';
 import { BrokerageConnection } from '@/models/Brokerage';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
@@ -57,6 +57,25 @@ export default function BrokeragesScreen() {
       const message =
         e instanceof ConnectError || e instanceof ApiError ? e.message : 'Could not connect the brokerage.';
       setToast({ message, variant: 'error' });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleEnableTrading(connection: BrokerageConnection) {
+    setLoading(true);
+    try {
+      await enableTrading(connection.id);
+      const { data } = await refetchBrokerages();
+      const now = data?.find((b) => b.id === connection.id);
+      setToast(
+        now?.can_trade
+          ? { message: 'Trading is on for this account.', variant: 'success' }
+          : { message: "This account is still read-only. Your brokerage may not offer trading here yet.", variant: 'error' },
+      );
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') return;
+      setToast({ message: e instanceof ApiError || e instanceof ConnectError ? e.message : 'Could not reconnect.', variant: 'error' });
     } finally {
       setLoading(false);
     }
@@ -110,6 +129,18 @@ export default function BrokeragesScreen() {
                     <Text style={styles.disconnectText}>Disconnect</Text>
                   </TouchableOpacity>
                 </View>
+                {b.can_trade === false && (
+                  <View style={styles.readOnlyRow}>
+                    <Text style={styles.readOnlyText}>
+                      Read-only: holdings show here, but orders can't be placed.
+                    </Text>
+                    {b.brokerage_slug === 'snaptrade' && (
+                      <TouchableOpacity onPress={() => handleEnableTrading(b)} accessibilityRole="button">
+                        <Text style={styles.enableText}>Enable trading</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
                 {i < brokerages.length - 1 && <View style={styles.divider} />}
               </View>
             ))}
@@ -184,6 +215,16 @@ const styles = StyleSheet.create({
   },
   brokerageSlug: { flex: 1, ...typography.body, color: colors.textPrimary },
   disconnectText: { ...typography.body, color: colors.danger, fontWeight: '600' },
+  readOnlyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingBottom: spacing.md,
+    marginTop: -spacing.xs,
+  },
+  readOnlyText: { ...typography.caption, color: colors.textMuted, flex: 1 },
+  enableText: { ...typography.caption, color: colors.accent, fontWeight: '700' },
   divider: { height: 1, backgroundColor: colors.border },
   connectSection: { marginTop: spacing.lg },
   sectionLabel: {

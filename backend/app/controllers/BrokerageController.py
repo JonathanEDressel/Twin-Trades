@@ -55,6 +55,14 @@ async def snaptrade_portal(request: Request, current_user=Depends(require_step_u
     return await SnapTradeService(session).get_connection_portal(current_user)
 
 
+@router.post("/snaptrade/connections/{connection_id}/enable-trading", response_model=SnapTradePortalResponse)
+@brokerage_auth_limiter
+async def snaptrade_enable_trading(request: Request, connection_id: int, current_user=Depends(require_step_up),
+                                   session: AsyncSession = Depends(get_session)):
+    """Re-authorise a read-only account with trading access (step-up required)."""
+    return await SnapTradeService(session).enable_trading_portal(current_user, connection_id)
+
+
 @router.post("/snaptrade/accounts/sync", response_model=list[BrokerageConnectionResponse])
 async def snaptrade_sync_accounts(current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
     return await SnapTradeService(session).sync_accounts(current_user)

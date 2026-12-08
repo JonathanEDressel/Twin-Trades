@@ -264,7 +264,7 @@ Every placement attempt and result, hash-chained (`prev_hash` → `entry_hash`) 
 The per-copy position book: the units and cost basis each `user_portfolios` membership bought. Rebalances and full sells size from this, never from the whole brokerage account, so two portfolios in one account never sell each other's shares.
 
 #### `brokerage_connections`
-OAuth tokens stored sealed with the owner's data key (see `DataKeyService`). `brokerage_slug` is one of: `alpaca`, `schwab`, `webull`. A user can have multiple connections; (`user_id`, `brokerage_slug`, `account_id`) is unique. Disconnecting sets `revoked_at` (and removes the SnapTrade authorization when no other active account shares `brokerage_authorization_id`); an account sync never reactivates a revoked row.
+OAuth tokens stored sealed with the owner's data key (see `DataKeyService`). `brokerage_slug` is one of: `alpaca`, `schwab`, `webull`. A user can have multiple connections; (`user_id`, `brokerage_slug`, `account_id`) is unique. Disconnecting sets `revoked_at` (and removes the SnapTrade authorization when no other active account shares `brokerage_authorization_id`); an account sync never reactivates a revoked row. `can_trade` comes from SnapTrade's authorization type (`trade` and not disabled): `false` means read-only and every order is refused (`READ_ONLY_ACCOUNT` at preview, `read_only_account` in `OrderGateway`); `null` means not known yet and the broker decides.
 
 #### `congress_members` / `congress_filings` / `congress_trades` / `congress_holdings`
 Parsed STOCK Act disclosures. A filing is unique on (`source`, `source_id`) and keeps its parse `status`; trades are unique on (`filing_id`, `row_no`). Holdings come from annual reports and seed each member's starting positions.
@@ -492,6 +492,7 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | POST | `/brokerages/oauth/initiate` | Bearer | Start OAuth flow for a brokerage |
 | POST | `/brokerages/oauth/callback` | Bearer | Complete OAuth flow |
 | DELETE | `/brokerages/connections/{id}` | Bearer | Disconnect a brokerage |
+| POST | `/brokerages/snaptrade/connections/{id}/enable-trading` | Bearer + step-up | Portal link that re-authorises a read-only SnapTrade login with trading (`reconnect`, `connectionType=trade`) |
 
 ### Trades — `/trades`
 | Method | Path | Auth | Purpose |
@@ -579,5 +580,7 @@ Each adapter must implement:
 - `revoke_token(access_token_enc)` — revokes at the brokerage
 - `place_order(access_token_enc, ticker, action, quantity)` → `{ broker_order_id, status, filled_price }`
 - `get_positions(access_token_enc)` → `[{ ticker, quantity, market_value }]`
+
+**SnapTrade capabilities:** the portal asks for `connectionType=trade-if-available`. Fidelity and standard Robinhood logins come back read-only (holdings and balances only). Robinhood trading goes through SnapTrade's Robinhood Agentic Trading login, reached with "Enable trading" (needs SnapTrade to grant the app access).
 
 Secrets are decrypted by `build_creds` (app/brokerages/Credentials.py) with the owner's data key and handed to the adapter in a short-lived `BrokerageCreds` (secret fields are excluded from `repr`). Adapters never handle keys or ciphertext; `refresh_token(token)` receives the decrypted refresh token. Monetary values must use `Decimal`, never `float`.

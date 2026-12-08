@@ -17,6 +17,7 @@ import {
   handleOAuthCallback,
   initiateOAuth,
   openSnapTradePortal,
+  openEnableTradingPortal,
   syncSnapTradeAccounts,
 } from '@/services/brokerage';
 
@@ -74,6 +75,17 @@ async function finish(p: PendingConnection, params: Record<string, string>): Pro
     throw new ConnectError("That sign-in didn't match the one started here. Please try again.");
   }
   await handleOAuthCallback({ code, state, brokerage_slug: p.slug });
+}
+
+/** Re-authorise a read-only SnapTrade account with trading access (for Robinhood, an
+ * Agentic Trading login), then re-read the accounts to pick up the new capability. */
+export async function enableTrading(connectionId: number): Promise<void> {
+  const { portal_url } = await openEnableTradingPortal(connectionId);
+  requireHttps(portal_url);
+  pending = { slug: 'snaptrade', state: null, startedAt: Date.now() };
+  await WebBrowser.openAuthSessionAsync(portal_url, REDIRECT_URL);
+  const p = takePending();
+  if (p) await finish(p, {});
 }
 
 /** Start linking `slug`, and finish it if the provider redirects back. */

@@ -5,6 +5,8 @@ export interface BrokerageConnection {
   brokerage_name: string | null;
   account_name: string | null;
   account_number_masked: string | null;
+  /** false = connected read-only (orders refused); null = not known yet. */
+  can_trade?: boolean | null;
   is_active: boolean;
   token_expires_at: string | null;
   created_at: string;

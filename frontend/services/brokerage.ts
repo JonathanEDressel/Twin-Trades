@@ -45,6 +45,12 @@ export async function openSnapTradePortal(): Promise<SnapTradePortalResponse> {
   return data;
 }
 
+/** A portal link that re-authorises a read-only account with trading access (step-up). */
+export async function openEnableTradingPortal(connectionId: number): Promise<SnapTradePortalResponse> {
+  const { data } = await apiClient.post<SnapTradePortalResponse>(endpoints.snapTradeEnableTrading(connectionId));
+  return data;
+}
+
 /** Pull and persist all SnapTrade-connected brokerage accounts for the user. */
 export async function syncSnapTradeAccounts(): Promise<BrokerageConnection[]> {
   const { data } = await apiClient.post<BrokerageConnection[]>(endpoints.syncSnapTradeAccounts());

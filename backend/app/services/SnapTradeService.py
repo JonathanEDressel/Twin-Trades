@@ -46,6 +46,17 @@ class SnapTradeService:
         url = await self.client.login_portal_url(snap_user_id, secret, settings.SNAPTRADE_REDIRECT_URI)
         return {"portal_url": url}
 
+    async def enable_trading_portal(self, user, connection_id: int) -> dict:
+        """A portal link that re-authorises a read-only login with trading access. For
+        Robinhood this is SnapTrade's Agentic Trading connection (no password shared)."""
+        conn = await self._owned_connection(user, connection_id)
+        if conn.brokerage_slug != SNAPTRADE_SLUG or not conn.brokerage_authorization_id:
+            raise BadRequestError("This account can't be reconnected here")
+        snap_user_id, secret = await self.ensure_registered(user)
+        url = await self.client.login_portal_url(snap_user_id, secret, settings.SNAPTRADE_REDIRECT_URI,
+                                                 connection_type="trade", reconnect=conn.brokerage_authorization_id)
+        return {"portal_url": url}
+
     async def sync_accounts(self, user) -> list[BrokerageConnection]:
         """Pull all SnapTrade-connected accounts and upsert them locally.
 
@@ -64,6 +75,7 @@ class SnapTradeService:
                 account_name=acct.get("account_name"),
                 account_number_masked=acct.get("account_number_masked"),
                 brokerage_authorization_id=acct.get("brokerage_authorization_id"),
+                can_trade=acct.get("can_trade"),
             )
         await self.session.commit()
         return await self.brokerage_db.find_by_user(user.id)

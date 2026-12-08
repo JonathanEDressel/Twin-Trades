@@ -101,6 +101,7 @@ class BrokerageDbContext:
         account_name: str | None,
         account_number_masked: str | None,
         brokerage_authorization_id: str | None = None,
+        can_trade: bool | None = None,
     ) -> BrokerageConnection | None:
         """Insert or refresh a SnapTrade-connected brokerage account for a user.
 
@@ -130,6 +131,8 @@ class BrokerageDbContext:
             existing.account_number_masked = account_number_masked
             if brokerage_authorization_id:
                 existing.brokerage_authorization_id = brokerage_authorization_id
+            if can_trade is not None:
+                existing.can_trade = can_trade
             existing.is_active = True
             await self.session.flush()
             return existing
@@ -141,6 +144,7 @@ class BrokerageDbContext:
             account_name=account_name,
             account_number_masked=account_number_masked,
             brokerage_authorization_id=brokerage_authorization_id,
+            can_trade=can_trade,
         )
         self.session.add(conn)
         await self.session.flush()

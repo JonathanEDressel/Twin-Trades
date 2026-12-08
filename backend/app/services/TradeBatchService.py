@@ -45,6 +45,7 @@ REASON_TEXT = {
     "not_enough_cash": "Not enough cash in the account.",
     "awaiting_settlement": "Waiting for sale proceeds to settle; it will be placed automatically.",
     "connection_unavailable": "That brokerage account is no longer connected.",
+    "read_only_account": "That brokerage account is connected read-only. Enable trading for it in Settings › Brokerages.",
     "broker_error": "The brokerage didn't accept the order.",
     "deferred_window_ended": "Sale proceeds didn't settle in time.",
     "no_confirmation": "No confirmation was recorded.",
@@ -442,6 +443,9 @@ class TradeBatchService:
             checks.append(PreviewCheck(ok=False, code="NOTHING_TO_TRADE",
                                        text="Nothing to trade: this copy already matches the portfolio."))
             return checks
+
+        if any(leg.connection.can_trade is False for leg in legs if leg.plan.orders):
+            checks.append(PreviewCheck(ok=False, code="READ_ONLY_ACCOUNT", text=REASON_TEXT["read_only_account"]))
 
         live_accounts = [leg for leg in legs if BrokerageFactory.get(leg.connection.brokerage_slug).IS_LIVE]
         if live_accounts and not user.live_trading_enabled:
