@@ -86,8 +86,12 @@ class _Account:
 
 class OrderGateway:
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, direct_sessions: dict | None = None):
         self.session = session
+        # Signed-in sessions for user-present accounts (Fidelity), opened by
+        # TradeBatchService.confirm while the user approves. Absent otherwise.
+        self.direct_sessions = direct_sessions or {}
+        self._unavailable: dict[int, str] = {}
 
     # ── Entry points ─────────────────────────────────────────────────────────
 
@@ -147,7 +151,8 @@ class OrderGateway:
         for order in sorted(orders, key=lambda o: o.seq):
             account = await self._account(accounts, batch, order)
             if account is None:
-                await self._block(batch, order, confirmation, "connection_unavailable")
+                reason = self._unavailable.get(order.brokerage_connection_id, "connection_unavailable")
+                await self._block(batch, order, confirmation, reason)
                 continue
             try:
                 try:
@@ -170,6 +175,7 @@ class OrderGateway:
                 if order.action == "buy" and account.buying_power is not None:
                     account.buying_power -= order.est_amount
 
+        await self._reconcile_present(accounts)
         await self._finish(batch)
         await self.session.commit()
         return batch
@@ -320,6 +326,23 @@ class OrderGateway:
 
     # ── Reconciliation (called by the ReconcileOrders job) ─────────────────
 
+    async def _reconcile_present(self, accounts: dict) -> None:
+        """While a user-present session is open, bring that account's submitted trades
+        up to date: there's no other chance to ask (no session is kept)."""
+        for conn_id, account in accounts.items():
+            if account is None or not account.adapter.USER_PRESENT:
+                continue
+            trades = (await self.session.execute(
+                select(Trade).where(Trade.brokerage_connection_id == conn_id, Trade.status == TradeStatus.submitted,
+                                    Trade.broker_order_id.is_not(None)).limit(200)
+            )).scalars().all()
+            for trade in trades:
+                try:
+                    await self.reconcile_trade(trade)
+                except Exception as exc:  # noqa: BLE001 - best effort
+                    await self.session.rollback()
+                    logger.warning("present_reconcile_failed", trade_id=trade.id, error=type(exc).__name__)
+
     async def reconcile_trade(self, trade: Trade) -> None:
         """Bring one submitted trade up to date with the broker."""
         order = (await self.session.execute(
@@ -331,7 +354,7 @@ class OrderGateway:
         if connection is None or not trade.broker_order_id:
             return
         adapter = BrokerageFactory.get(connection.brokerage_slug)
-        creds = await build_creds(self.session, connection)
+        creds = await build_creds(self.session, connection, direct=self.direct_sessions.get(connection.id))
         info = await adapter.get_order(creds, trade.broker_order_id)
         if not info:
             return
@@ -410,7 +433,13 @@ class OrderGateway:
             accounts[conn_id] = None
             return None
         adapter = BrokerageFactory.get(connection.brokerage_slug)
-        account = _Account(connection, adapter, await build_creds(self.session, connection))
+        direct = self.direct_sessions.get(conn_id)
+        if adapter.USER_PRESENT and direct is None:
+            # No stored session by design: these orders go out only while the user approves.
+            self._unavailable[conn_id] = "user_present_required"
+            accounts[conn_id] = None
+            return None
+        account = _Account(connection, adapter, await build_creds(self.session, connection, direct=direct))
         # Sells from earlier in this batch (or an earlier run of it) fund later buys.
         account.has_sells = any(
             o.action == "sell" and o.brokerage_connection_id == conn_id and o.status in _PLACED

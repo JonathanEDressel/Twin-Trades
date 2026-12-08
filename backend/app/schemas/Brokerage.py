@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
 from decimal import Decimal
 
@@ -49,3 +49,23 @@ class PositionResponse(BaseModel):
     quantity: Decimal
     market_value: Decimal
     price: Decimal | None = None
+
+
+class DirectConsentResponse(BaseModel):
+    broker: str
+    version: str
+    text: str
+    enabled: bool
+
+
+class DirectLinkPayload(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    username: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=200)
+    # The authenticator app's secret (base32), so later approvals need no code.
+    totp_secret: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z2-7 =]+$")
+    # Or a one-time code for this sign-in only.
+    code: str | None = Field(default=None, pattern=r"^[0-9]{6,8}$")
+    consent: bool
+    consent_version: str = Field(max_length=30)

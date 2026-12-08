@@ -100,6 +100,24 @@ def _decrypt(key: bytes, blob: bytes, aad: bytes | None) -> bytes:
         raise CryptoError("Decryption failed") from None
 
 
+# ── Keys split between the server and the user's phone ──────────────────────
+
+DEVICE_KEY_BYTES = 32
+
+
+def device_bound_key(dek: bytes, device_key: bytes, user_id: int, purpose: str) -> bytes:
+    """A key that needs both the user's data key (server) and a key that only lives
+    in their phone's keychain. Neither half alone opens what it seals, so a copy of
+    the database plus the master key still can't read a device-bound secret."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+    if len(dek) != _DEK_BYTES or len(device_key) != DEVICE_KEY_BYTES:
+        raise CryptoError("Bad key length")
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=b"twintrades-device-bound-v1",
+                info=f"{purpose}:{user_id}".encode()).derive(dek + device_key)
+
+
 # ── Field sealing ────────────────────────────────────────────────────────────
 
 def field_aad(table: str, column: str, user_id: int) -> bytes:

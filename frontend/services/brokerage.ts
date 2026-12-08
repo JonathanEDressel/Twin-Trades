@@ -7,6 +7,8 @@ import {
   SnapTradePortalResponse,
   AccountBalance,
   Position,
+  DirectConsent,
+  DirectLinkPayload,
 } from '@/models/Brokerage';
 
 export async function fetchAvailableBrokerages(): Promise<string[]> {
@@ -65,5 +67,24 @@ export async function fetchBrokerageBalance(connectionId: number): Promise<Accou
 
 export async function fetchBrokeragePositions(connectionId: number): Promise<Position[]> {
   const { data } = await apiClient.get<Position[]>(endpoints.brokeragePositions(connectionId));
+  return data;
+}
+
+// ── Direct, user-present logins (Fidelity) ──────────────────────────────────
+
+export async function fetchDirectConsent(broker: string): Promise<DirectConsent> {
+  const { data } = await apiClient.get<DirectConsent>(endpoints.directConsent(broker));
+  return data;
+}
+
+/** Link a direct login (step-up). The device key goes in a header and is never stored by the server. */
+export async function linkDirectLogin(
+  broker: string,
+  payload: DirectLinkPayload,
+  deviceKey: string,
+): Promise<BrokerageConnection[]> {
+  const { data } = await apiClient.post<BrokerageConnection[]>(endpoints.directLink(broker), payload, {
+    headers: { 'X-Device-Key': deviceKey },
+  });
   return data;
 }

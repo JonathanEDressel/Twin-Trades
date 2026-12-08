@@ -23,7 +23,8 @@ REDACTED = "[REDACTED]"
 # Keys whose values are never logged, wherever they appear (nested too).
 _SENSITIVE_KEY = re.compile(
     r"token|secret|password|passwd|otp|authorization|account|cookie|session|"
-    r"phone|email|ssn|api[_-]?key|private[_-]?key|credential|dek|signature",
+    r"phone|email|ssn|api[_-]?key|private[_-]?key|device[_-]?key|username|credential|dek|signature|"
+    r"totp|login_blob",
     re.IGNORECASE,
 )
 # Values that look like secrets or personal data inside free text.

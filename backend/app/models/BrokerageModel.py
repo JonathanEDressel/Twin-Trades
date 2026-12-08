@@ -33,6 +33,10 @@ class BrokerageConnection(Base):
     # trading needs an Agentic Trading login). False = refused before any order;
     # null = not known yet (the broker decides).
     can_trade = Column(Boolean, nullable=True)
+    # Direct connectors (Fidelity): the login and full account number, sealed with a
+    # key that also needs the user's phone (DataKeyService.seal_with_device). Cleared
+    # on disconnect. Never readable by the server alone.
+    direct_login_enc = Column(Text, nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)
     # Set when the user disconnects. A revoked row is never reactivated by an
     # account sync; reconnecting through the portal creates a new authorization.
@@ -63,3 +67,17 @@ class BrokeragePositionCache(Base):
     quantity = Column(Numeric(18, 4), nullable=False)
     market_value = Column(Numeric(18, 2), nullable=False)
     last_synced_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class DirectConsent(Base):
+    """A user's recorded consent to a direct (unofficial) broker connection: which
+    text version they agreed to, when, and from where."""
+    __tablename__ = "direct_consents"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    broker = Column(String(30), nullable=False)
+    version = Column(String(30), nullable=False)
+    consented_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+    ip_address = Column(String(64), nullable=True)
+    user_agent = Column(String(255), nullable=True)

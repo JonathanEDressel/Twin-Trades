@@ -189,6 +189,11 @@ export default function JoinFlowScreen() {
   // ── Brokerage step ─────────────────────────────────────────────────────────
 
   async function handleConnectBrokerage(slug: string) {
+    // Fidelity links on its own screen; coming back, the refreshed list includes it.
+    if (slug === 'fidelity') {
+      router.push('/settings/fidelity');
+      return;
+    }
     setConnectingSlug(slug);
     // If the redirect comes back as a deep link, oauth/callback returns here.
     setPendingJoin(portfolioId);

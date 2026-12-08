@@ -490,7 +490,9 @@ class TestOldPathsAndSettings:
             rel = path.relative_to(app_dir).as_posix()
             if rel == "services/OrderGateway.py" or rel.startswith("brokerages/"):
                 continue
-            if re.search(r"\.place_order\(", path.read_text(encoding="utf-8")):
+            text = path.read_text(encoding="utf-8")
+            # Adapter orders, and a direct session's "place" call (app/direct/Session.py).
+            if re.search(r"\.place_order\(", text) or re.search(r"""\.call\(\s*["']place["']""", text):
                 offenders.append(rel)
         assert offenders == []
 

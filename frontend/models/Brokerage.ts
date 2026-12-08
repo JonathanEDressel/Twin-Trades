@@ -38,3 +38,20 @@ export interface Position {
   market_value: string;
   price: string | null;
 }
+
+/** The notice shown before linking a direct (user-present) brokerage login. */
+export interface DirectConsent {
+  broker: string;
+  version: string;
+  text: string;
+  enabled: boolean;
+}
+
+export interface DirectLinkPayload {
+  username: string;
+  password: string;
+  totp_secret?: string | null;
+  code?: string | null;
+  consent: boolean;
+  consent_version: string;
+}

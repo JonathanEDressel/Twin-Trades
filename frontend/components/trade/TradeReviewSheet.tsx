@@ -1,6 +1,7 @@
 import React, { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Modal,
   Pressable,
   ScrollView,
@@ -12,6 +13,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { previewTrades, confirmTrades } from '@/services/trade';
 import { confirmDeviceOwner } from '@/services/biometrics';
+import { DeviceKeyError, readDeviceKey } from '@/services/deviceKey';
 import { ApiError } from '@/services/api/errors';
 import { PreviewRequest, TradePreview, TradeReceipt, PreviewOrder, ReceiptOrder } from '@/models/TradeBatch';
 import { SwipeToConfirm } from '@/components/ui/SwipeToConfirm';
@@ -46,6 +48,23 @@ interface TradeReviewSheetProps {
  * ticks the acknowledgement, passes Face ID / passcode, swipes, and confirms
  * their password (step-up, handled by the API client).
  */
+/** iOS text prompt for a brokerage's one-time sign-in code. */
+function askForCode(): Promise<string | null> {
+  return new Promise((resolve) => {
+    Alert.prompt(
+      'Sign-in code',
+      'Enter the code from your authenticator app or text message.',
+      [
+        { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+        { text: 'Continue', onPress: (value?: string) => resolve(value && /^[0-9]{6,8}$/.test(value.trim()) ? value.trim() : null) },
+      ],
+      'plain-text',
+      '',
+      'number-pad',
+    );
+  });
+}
+
 export function TradeReviewSheet({ request, title, header, footer, onClose, onComplete }: TradeReviewSheetProps) {
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
   const [acknowledged, setAcknowledged] = useState(false);
@@ -94,16 +113,48 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
     const token = phase.preview.batch_token;
     const count = phase.preview.orders.length;
 
-    const owner = await confirmDeviceOwner(`Approve ${count} ${count === 1 ? 'order' : 'orders'}`);
-    if (owner === 'failed') {
-      setNotice("Couldn't confirm it's you. Nothing was sent.");
-      setSwipeReset((n) => n + 1);
-      return;
+    const prompt = `Approve ${count} ${count === 1 ? 'order' : 'orders'}`;
+    // Accounts that trade only while you're here (Fidelity): reading the device key from
+    // the keychain is the Face ID check. Everything else uses the plain owner check.
+    let deviceKey: string | null = null;
+    if (phase.preview.needs_device_key) {
+      try {
+        deviceKey = await readDeviceKey(prompt);
+      } catch (e) {
+        setNotice(e instanceof DeviceKeyError ? e.message : "Couldn't confirm it's you. Nothing was sent.");
+        setSwipeReset((n) => n + 1);
+        return;
+      }
+      if (!deviceKey) {
+        setPhase({ name: 'error', message: 'Link this account from this phone first (Settings › Brokerages).', canRetry: false });
+        return;
+      }
+    } else {
+      const owner = await confirmDeviceOwner(prompt);
+      if (owner === 'failed') {
+        setNotice("Couldn't confirm it's you. Nothing was sent.");
+        setSwipeReset((n) => n + 1);
+        return;
+      }
     }
 
     setPhase({ name: 'placing' });
     try {
-      const receipt = await confirmTrades(token);
+      let receipt;
+      try {
+        receipt = await confirmTrades(token, deviceKey ? { deviceKey } : undefined);
+      } catch (e) {
+        // The brokerage wants a one-time code. Nothing was claimed, so ask and retry the same review.
+        if (!(deviceKey && e instanceof ApiError && e.serverCode === 'DIRECT_CODE_REQUIRED')) throw e;
+        const code = await askForCode();
+        if (!code) {
+          setPhase(phase);
+          setNotice('Cancelled. Nothing was sent.');
+          setSwipeReset((n) => n + 1);
+          return;
+        }
+        receipt = await confirmTrades(token, { deviceKey, code });
+      }
       setPhase({ name: 'receipt', receipt });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') {

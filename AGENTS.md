@@ -264,7 +264,10 @@ Every placement attempt and result, hash-chained (`prev_hash` → `entry_hash`) 
 The per-copy position book: the units and cost basis each `user_portfolios` membership bought. Rebalances and full sells size from this, never from the whole brokerage account, so two portfolios in one account never sell each other's shares.
 
 #### `brokerage_connections`
-OAuth tokens stored sealed with the owner's data key (see `DataKeyService`). `brokerage_slug` is one of: `alpaca`, `schwab`, `webull`. A user can have multiple connections; (`user_id`, `brokerage_slug`, `account_id`) is unique. Disconnecting sets `revoked_at` (and removes the SnapTrade authorization when no other active account shares `brokerage_authorization_id`); an account sync never reactivates a revoked row. `can_trade` comes from SnapTrade's authorization type (`trade` and not disabled): `false` means read-only and every order is refused (`READ_ONLY_ACCOUNT` at preview, `read_only_account` in `OrderGateway`); `null` means not known yet and the broker decides.
+OAuth tokens stored sealed with the owner's data key (see `DataKeyService`). `brokerage_slug` is one of: `alpaca`, `schwab`, `webull`. A user can have multiple connections; (`user_id`, `brokerage_slug`, `account_id`) is unique. Disconnecting sets `revoked_at` (and removes the SnapTrade authorization when no other active account shares `brokerage_authorization_id`); an account sync never reactivates a revoked row. `can_trade` comes from SnapTrade's authorization type (`trade` and not disabled): `false` means read-only and every order is refused (`READ_ONLY_ACCOUNT` at preview, `read_only_account` in `OrderGateway`); `null` means not known yet and the broker decides. `direct_login_enc` holds a direct (Fidelity) login sealed with the device key (see Direct connectors); disconnecting clears it.
+
+#### `direct_consents`
+One row per accepted direct-connector notice: user, broker, `version` (`DIRECT_CONSENT_VERSION`), IP, user agent, time.
 
 #### `congress_members` / `congress_filings` / `congress_trades` / `congress_holdings`
 Parsed STOCK Act disclosures. A filing is unique on (`source`, `source_id`) and keeps its parse `status`; trades are unique on (`filing_id`, `row_no`). Holdings come from annual reports and seed each member's starting positions.
@@ -359,6 +362,14 @@ Per-user trading settings: `live_trading_enabled` (off by default), `per_order_l
 - Results under 80% price coverage are `reliable = false` and kept off the marketplace cards.
 - Every screen that shows a figure must show the response's `label` ("Hypothetical, … past performance does not guarantee future results").
 - Prices come from `PriceProvider` (`app/prices/Providers.py`): Alpaca Market Data (licensed) when keys are set; Yahoo's unofficial endpoint only outside production (`PRICE_PROVIDER=yahoo` refuses to start in production). Only ticker symbols are sent.
+
+### Direct connectors: Fidelity (`app/direct`, `app/brokerages/fidelity`)
+Fidelity has no official trading API, so orders go through an unofficial client with the user's own login, usable **only while the user is present**.
+- Linking (`POST /brokerages/direct/fidelity/link`, step-up, `X-Device-Key`): the app makes a 32-byte device key kept in the iOS Keychain behind Face ID / passcode, this device only (`services/deviceKey.ts`). The server seals the login with `DataKeyService.seal_with_device` (HKDF over the user's data key and the device key) and never stores the device key, a broker session or cookies. Consent with the current `DIRECT_CONSENT_VERSION` is required and recorded in `direct_consents`.
+- Trading: the preview returns `needs_device_key`; at confirm the app sends the device key (and `direct_code` when Fidelity asks for one, `409 DIRECT_CODE_REQUIRED`). `TradeBatchService.confirm` opens the sessions **before** the batch is claimed and `OrderGateway` closes them when done. Without a session, an order is refused (`user_present_required`). Fills are reconciled while the session is open; afterwards the trade stays `submitted` until the user is next present.
+- Each session (`DirectSession`) runs in a spawned child process that gets only the decrypted login, can resolve only the broker's hosts and answers a fixed set of calls (`accounts`, `positions`, `buying_power`, `place`, `order_status`). Never call the connector in the API process.
+- Whole shares only (`USER_PRESENT = True` on the adapter). Off unless `FIDELITY_DIRECT_ENABLED` (kill switch). The `fidelity-trader-api` library is not installed: review it and pin it by hash before turning the flag on.
+- Error codes: `DEVICE_KEY_REQUIRED`, `DEVICE_KEY_INVALID`, `DIRECT_CODE_REQUIRED`, `DIRECT_SIGN_IN_FAILED`, `DIRECT_DISABLED`, `DIRECT_NOT_LINKED`, `DIRECT_UNAVAILABLE`.
 
 ### Rebalance Notifications
 Controlled by the user's `rebalance_confirmation` preference:
@@ -492,6 +503,8 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | POST | `/brokerages/oauth/initiate` | Bearer | Start OAuth flow for a brokerage |
 | POST | `/brokerages/oauth/callback` | Bearer | Complete OAuth flow |
 | DELETE | `/brokerages/connections/{id}` | Bearer | Disconnect a brokerage |
+| GET | `/brokerages/direct/{broker}/consent` | Bearer | The notice to accept before linking a direct login (`enabled` mirrors the flag) |
+| POST | `/brokerages/direct/{broker}/link` | Bearer + step-up + `X-Device-Key` | Sign in once, list accounts, store the login sealed with the device key |
 | POST | `/brokerages/snaptrade/connections/{id}/enable-trading` | Bearer + step-up | Portal link that re-authorises a read-only SnapTrade login with trading (`reconnect`, `connectionType=trade`) |
 
 ### Trades — `/trades`
@@ -564,14 +577,14 @@ Fund drafts are reviewed through `/admin/congress/drafts`.
 | `password_reset_limiter` | 5 req / hour per IP | `/auth/forgot-password`, `/auth/reset-password` |
 | `api_limiter` | 100 req / min per IP | All other protected user endpoints |
 | `admin_limiter` | 200 req / min per IP | All `/admin/*` endpoints |
-| `brokerage_auth_limiter` | 10 req / hour per IP | `/brokerages/oauth/initiate` |
+| `brokerage_auth_limiter` | 10 req / hour per IP | `/brokerages/oauth/initiate`, `/brokerages/direct/{broker}/link` |
 | `trade_limiter` | 20 req / hour | `/trades/confirm` |
 
 ---
 
 ## Brokerage Integrations
 
-All integrations implement `IBrokerageAdapter` (see `brokerages/Base.py`). Supported slugs: `alpaca`, `schwab`, `webull`. The `BrokerageFactory` selects the correct adapter at runtime.
+All integrations implement `IBrokerageAdapter` (see `brokerages/Base.py`). Supported slugs: `alpaca`, `schwab`, `webull`, `snaptrade`, and `fidelity` (direct, user-present; see Direct connectors). The `BrokerageFactory` selects the correct adapter at runtime.
 
 Each adapter must implement:
 - `get_auth_url(state)` — returns the OAuth URL
@@ -581,6 +594,6 @@ Each adapter must implement:
 - `place_order(access_token_enc, ticker, action, quantity)` → `{ broker_order_id, status, filled_price }`
 - `get_positions(access_token_enc)` → `[{ ticker, quantity, market_value }]`
 
-**SnapTrade capabilities:** the portal asks for `connectionType=trade-if-available`. Fidelity and standard Robinhood logins come back read-only (holdings and balances only). Robinhood trading goes through SnapTrade's Robinhood Agentic Trading login, reached with "Enable trading" (needs SnapTrade to grant the app access).
+**SnapTrade capabilities:** the portal asks for `connectionType=trade-if-available`. Fidelity and standard Robinhood logins come back read-only (holdings and balances only). Robinhood trading goes through SnapTrade's Robinhood Agentic Trading login, reached with "Enable trading" (needs SnapTrade to grant the app access). Fidelity trading goes through the direct connector instead.
 
 Secrets are decrypted by `build_creds` (app/brokerages/Credentials.py) with the owner's data key and handed to the adapter in a short-lived `BrokerageCreds` (secret fields are excluded from `repr`). Adapters never handle keys or ciphertext; `refresh_token(token)` receives the decrypted refresh token. Monetary values must use `Decimal`, never `float`.

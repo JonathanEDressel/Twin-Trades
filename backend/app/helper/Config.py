@@ -81,6 +81,10 @@ class Settings(BaseSettings):
     # Safety gate: when False, order placement raises instead of sending live
     # orders to a real brokerage (SnapTrade has no universal paper-trading mode).
     SNAPTRADE_TRADING_ENABLED: bool = False
+    # Fidelity through a direct, user-present connector (unofficial API; plan 4.2).
+    # Off by default; turning it off is the kill switch (linking and orders stop at once).
+    FIDELITY_DIRECT_ENABLED: bool = False
+    DIRECT_CONSENT_VERSION: str = "2026-12-07"
 
     # Alpaca (stub)
     ALPACA_CLIENT_ID: str = ""

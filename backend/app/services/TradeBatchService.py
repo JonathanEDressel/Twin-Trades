@@ -45,6 +45,7 @@ REASON_TEXT = {
     "not_enough_cash": "Not enough cash in the account.",
     "awaiting_settlement": "Waiting for sale proceeds to settle; it will be placed automatically.",
     "connection_unavailable": "That brokerage account is no longer connected.",
+    "user_present_required": "This account only trades while you approve. Review the trades again.",
     "read_only_account": "That brokerage account is connected read-only. Enable trading for it in Settings › Brokerages.",
     "broker_error": "The brokerage didn't accept the order.",
     "deferred_window_ended": "Sale proceeds didn't settle in time.",
@@ -232,7 +233,32 @@ class TradeBatchService:
     # ── Confirmation ─────────────────────────────────────────────────────────
 
     async def confirm(self, user: User, session_id: str, step_up_jti: str, batch_token: str,
-                      acknowledged: bool, ip_address: str | None, user_agent: str | None) -> TradeReceiptResponse:
+                      acknowledged: bool, ip_address: str | None, user_agent: str | None,
+                      device_key: str | None = None, direct_code: str | None = None) -> TradeReceiptResponse:
+        """Sign in to any user-present account first (nothing is claimed if that fails, so
+        the same review can be retried with a code), then confirm and place."""
+        from app.services.DirectLoginService import DirectLoginService, close_all
+        if not acknowledged:
+            raise BadRequestError("Please tick the acknowledgement to continue")
+        conn_ids = (await self.session.execute(
+            select(TradeBatchOrder.brokerage_connection_id).join(TradeBatch, TradeBatch.id == TradeBatchOrder.batch_id)
+            .where(TradeBatch.token_hash == Security.hash_opaque_token(batch_token), TradeBatch.user_id == user.id,
+                   TradeBatch.status == TradeBatchStatus.previewed)
+            .distinct()
+        )).scalars().all()
+        connections = (await self.session.execute(
+            select(BrokerageConnection).where(BrokerageConnection.id.in_(conn_ids), BrokerageConnection.user_id == user.id)
+        )).scalars().all() if conn_ids else []
+        sessions = await DirectLoginService(self.session).open_for(user.id, list(connections), device_key, direct_code)
+        try:
+            return await self._confirm(user, session_id, step_up_jti, batch_token, acknowledged, ip_address,
+                                       user_agent, sessions)
+        finally:
+            await close_all(sessions)
+
+    async def _confirm(self, user: User, session_id: str, step_up_jti: str, batch_token: str,
+                       acknowledged: bool, ip_address: str | None, user_agent: str | None,
+                       direct_sessions: dict) -> TradeReceiptResponse:
         if not acknowledged:
             raise BadRequestError("Please tick the acknowledgement to continue")
 
@@ -322,7 +348,7 @@ class TradeBatchService:
             raise ConflictError("You've already responded to this update")
         await self.session.commit()
 
-        batch = await OrderGateway(self.session).execute(batch.id)
+        batch = await OrderGateway(self.session, direct_sessions).execute(batch.id)
         return await self.receipt(user.id, batch.id)
 
     async def receipt(self, user_id: int, batch_id: int) -> TradeReceiptResponse:
@@ -433,6 +459,7 @@ class TradeBatchService:
             disclaimer=disclaimer_for(len(batch_orders)),
             acknowledgement=ACKNOWLEDGEMENT_TEXT,
             disclaimer_version=DISCLAIMER_VERSION,
+            needs_device_key=any(BrokerageFactory.get(leg.connection.brokerage_slug).USER_PRESENT for leg in legs),
         )
 
     async def _checks(self, user: User, legs: list[_Leg], orders: list[TradeBatchOrder],
@@ -472,6 +499,11 @@ class TradeBatchService:
             label = _account_label(leg.connection)
             buys = sum((o.est_amount for o in leg.plan.buys), ZERO)
             sells = sum((o.est_amount for o in leg.plan.sells), ZERO)
+            if adapter.USER_PRESENT:
+                # No session until the user approves: holdings and cash are checked then.
+                checks.append(PreviewCheck(ok=True, blocking=False, code="CHECKED_AT_APPROVAL",
+                                           text=f"{label}'s shares and cash are checked when you approve"))
+                continue
             if leg.plan.sells:
                 positions = await adapter.get_positions(creds)
                 held = {p["ticker"].upper(): Decimal(str(p["quantity"])) for p in positions}
@@ -513,7 +545,7 @@ class TradeBatchService:
         tickers = [t.upper() for t in tickers]
         prices = {k.upper(): v for k, v in (await adapter.get_quotes(creds, tickers)).items()}
         missing = [t for t in tickers if t not in prices]
-        if missing:
+        if missing and not adapter.USER_PRESENT:
             # Fall back to the price the broker reports on positions it holds.
             for p in await adapter.get_positions(creds):
                 t = p["ticker"].upper()

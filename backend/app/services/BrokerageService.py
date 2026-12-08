@@ -89,6 +89,7 @@ class BrokerageService:
         except Exception as e:
             logger.warning("token_revocation_failed", connection_id=connection_id, error=type(e).__name__)
         await self.brokerage_db.deactivate(connection_id)
+        connection.direct_login_enc = None      # a direct login is deleted, not just switched off
         await self.session.commit()
 
     async def refresh_expiring_tokens(self) -> int:

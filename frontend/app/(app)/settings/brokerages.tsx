@@ -47,6 +47,11 @@ export default function BrokeragesScreen() {
   });
 
   async function handleConnect(slug: string) {
+    // Fidelity has no OAuth: its own screen takes the login and seals it with this phone's key.
+    if (slug === 'fidelity') {
+      router.push('/settings/fidelity');
+      return;
+    }
     setLoading(true);
     try {
       const outcome = await connectBrokerage(slug);
@@ -103,7 +108,7 @@ export default function BrokeragesScreen() {
   const connectedSlugs = new Set(brokerages.map((b) => b.brokerage_slug));
   // SnapTrade stays available so users can link additional brokerage accounts.
   const unconnectedSlugs = availableSlugs.filter(
-    (slug) => slug === 'snaptrade' || !connectedSlugs.has(slug)
+    (slug) => slug === 'snaptrade' || slug === 'fidelity' || !connectedSlugs.has(slug)
   );
 
   return (
@@ -156,7 +161,11 @@ export default function BrokeragesScreen() {
                   ? brokerages.length > 0
                     ? 'Connect Another Account'
                     : 'Connect a Brokerage Account'
-                  : `Connect ${slug.charAt(0).toUpperCase() + slug.slice(1)}`;
+                  : slug === 'fidelity'
+                    ? connectedSlugs.has('fidelity')
+                      ? 'Link Fidelity Again'
+                      : 'Connect Fidelity (Trading)'
+                    : `Connect ${slug.charAt(0).toUpperCase() + slug.slice(1)}`;
               return (
                 <PrimaryButton
                   key={slug}

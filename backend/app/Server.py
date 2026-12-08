@@ -30,6 +30,7 @@ from app.brokerages.webull.Adapter import WebullAdapter
 from app.brokerages.alpaca.Adapter import AlpacaAdapter
 from app.brokerages.schwab.Adapter import SchwabAdapter
 from app.brokerages.simulated.Adapter import SimulatedAdapter
+from app.brokerages.fidelity.Adapter import FidelityDirectAdapter
 
 scheduler = AsyncIOScheduler()
 
@@ -49,6 +50,7 @@ async def lifespan(app: FastAPI):
     BrokerageFactory.register(AlpacaAdapter())
     BrokerageFactory.register(SchwabAdapter())
     BrokerageFactory.register(SimulatedAdapter())
+    BrokerageFactory.register(FidelityDirectAdapter())
 
     # Schedule cron jobs
     scheduler.add_job(expire_pending_rebalances, "interval", minutes=5, id="expire_rebalances")

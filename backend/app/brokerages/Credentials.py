@@ -5,7 +5,7 @@ from app.models.BrokerageModel import BrokerageConnection
 from app.services.DataKeyService import DataKeyService, ACCESS_TOKEN, SNAPTRADE_SECRET
 
 
-async def build_creds(session: AsyncSession, connection: BrokerageConnection) -> BrokerageCreds:
+async def build_creds(session: AsyncSession, connection: BrokerageConnection, direct=None) -> BrokerageCreds:
     """Resolve the credentials an adapter needs from a connection + its owner.
 
     Secrets are decrypted here with the owner's data key, so adapters never
@@ -22,4 +22,5 @@ async def build_creds(session: AsyncSession, connection: BrokerageConnection) ->
             await keys.unseal_optional(user.id, SNAPTRADE_SECRET, user.snaptrade_user_secret_enc)
             if user else None
         ),
+        direct=direct,
     )

@@ -29,13 +29,18 @@ export async function previewTrades(request: PreviewRequest): Promise<TradePrevi
  * The swipe. Places exactly the previewed orders. The server asks for a step-up
  * token; the API client prompts for the password and replays the request.
  */
-export async function confirmTrades(batchToken: string): Promise<TradeReceipt> {
-  const { data } = await apiClient.post<TradeReceipt>(
-    endpoints.tradeConfirm(),
-    { batch_token: batchToken, acknowledged: true },
-    // Placing orders can take a while across several accounts.
-    { timeout: 60000 }
-  );
+export async function confirmTrades(
+  batchToken: string,
+  direct?: { deviceKey: string; code?: string },
+): Promise<TradeReceipt> {
+  const body: Record<string, unknown> = { batch_token: batchToken, acknowledged: true };
+  if (direct?.code) body.direct_code = direct.code;
+  const { data } = await apiClient.post<TradeReceipt>(endpoints.tradeConfirm(), body, {
+    // Placing orders can take a while across several accounts (and a broker sign-in).
+    timeout: direct ? 120000 : 60000,
+    // Only for accounts that trade while the user is present (Fidelity); never stored.
+    headers: direct ? { 'X-Device-Key': direct.deviceKey } : undefined,
+  });
   return data;
 }
 

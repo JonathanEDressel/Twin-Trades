@@ -18,6 +18,25 @@ PHONE_NUMBER = ("users", "phone_number")
 ACCESS_TOKEN = ("brokerage_connections", "access_token")
 REFRESH_TOKEN = ("brokerage_connections", "refresh_token")
 SEALED_FIELDS = (SNAPTRADE_SECRET, PHONE_NUMBER, ACCESS_TOKEN, REFRESH_TOKEN)
+# Sealed with a key that also needs the phone's device key (not re-wrappable by
+# rotate_keys without the phone, and deliberately absent from SEALED_FIELDS).
+DIRECT_LOGIN = ("brokerage_connections", "direct_login")
+
+
+def parse_device_key(value: str | None) -> bytes:
+    """The phone's device key, base64url without padding (43 characters)."""
+    import base64
+    import binascii
+    import re
+    if not value or not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+        raise Crypto.CryptoError("Bad device key")
+    try:
+        raw = base64.urlsafe_b64decode(value + "=")
+    except (binascii.Error, ValueError):
+        raise Crypto.CryptoError("Bad device key") from None
+    if len(raw) != Crypto.DEVICE_KEY_BYTES:
+        raise Crypto.CryptoError("Bad device key")
+    return raw
 
 
 class DataKeyService:
@@ -73,3 +92,18 @@ class DataKeyService:
 
     async def unseal_optional(self, user_id: int, field: tuple[str, str], token: str | None) -> str | None:
         return None if token is None else await self.unseal(user_id, field, token)
+
+    # ── Device-bound secrets (need the user's phone) ────────────────────────
+
+    async def seal_with_device(self, user_id: int, field: tuple[str, str], plaintext: str, device_key: bytes) -> str:
+        dek = await self._dek_for_write(user_id)
+        key = Crypto.device_bound_key(dek, device_key, user_id, f"{field[0]}:{field[1]}")
+        return Crypto.seal(key, plaintext, field[0], field[1], user_id)
+
+    async def unseal_with_device(self, user_id: int, field: tuple[str, str], token: str, device_key: bytes) -> str:
+        """Raises CryptoError for a wrong device key as for any tampering."""
+        dek = await self._load_dek(user_id)
+        if dek is None:
+            raise Crypto.CryptoError("No data key for this user")
+        key = Crypto.device_bound_key(dek, device_key, user_id, f"{field[0]}:{field[1]}")
+        return Crypto.unseal(key, token, field[0], field[1], user_id)

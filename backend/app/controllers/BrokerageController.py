@@ -6,7 +6,9 @@ from app.middleware.RateLimiters import brokerage_auth_limiter
 from app.schemas.Brokerage import (
     BrokerageConnectionResponse, OAuthInitiateResponse, OAuthCallbackPayload,
     OAuthInitiatePayload, SnapTradePortalResponse, AccountBalanceResponse, PositionResponse,
+    DirectConsentResponse, DirectLinkPayload,
 )
+from app.services.DirectLoginService import DirectLoginService
 from app.controllers.BrokerageDbContext import BrokerageDbContext
 from app.services.BrokerageService import BrokerageService
 from app.services.SnapTradeService import SnapTradeService
@@ -61,6 +63,30 @@ async def snaptrade_enable_trading(request: Request, connection_id: int, current
                                    session: AsyncSession = Depends(get_session)):
     """Re-authorise a read-only account with trading access (step-up required)."""
     return await SnapTradeService(session).enable_trading_portal(current_user, connection_id)
+
+
+# ── Direct, user-present connectors (Fidelity) ───────────────────────────────
+
+@router.get("/direct/{broker}/consent", response_model=DirectConsentResponse)
+async def direct_consent(broker: str, current_user=Depends(get_current_user)):
+    """The notice a user must accept before linking (terms-of-use and lockout risk)."""
+    return DirectLoginService.consent(broker)
+
+
+@router.post("/direct/{broker}/link", response_model=list[BrokerageConnectionResponse])
+@brokerage_auth_limiter
+async def direct_link(request: Request, broker: str, body: DirectLinkPayload,
+                      current_user=Depends(require_step_up), session: AsyncSession = Depends(get_session)):
+    """Sign in once to list the accounts, then keep the login sealed with this phone's
+    device key (X-Device-Key). Step-up and the recorded consent are required."""
+    return await DirectLoginService(session).link(
+        current_user, broker, username=body.username, password=body.password,
+        totp_secret=body.totp_secret.replace(" ", "").upper() if body.totp_secret else None, code=body.code,
+        device_key=request.headers.get("x-device-key"), consented=body.consent,
+        consent_version=body.consent_version,
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
 
 
 @router.post("/snaptrade/accounts/sync", response_model=list[BrokerageConnectionResponse])

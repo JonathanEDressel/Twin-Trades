@@ -20,6 +20,9 @@ class BrokerageCreds:
     account_id: str | None = None                                         # brokerage account identifier
     snaptrade_user_id: str | None = None                                  # SnapTrade
     snaptrade_user_secret: str | None = field(default=None, repr=False)   # SnapTrade
+    # Direct connectors: the signed-in session for this batch (app/direct). Only
+    # exists while the user is confirming; None otherwise.
+    direct: object | None = field(default=None, repr=False)
 
 
 class IBrokerageAdapter(ABC):
@@ -28,6 +31,10 @@ class IBrokerageAdapter(ABC):
     SLUG: str            # e.g. "snaptrade"
     IS_AVAILABLE: bool   # False for stubs / disabled adapters
     IS_ADMIN_ONLY: bool = False  # True hides the adapter from non-admin users
+    # True for connectors that can only act while the user is present with their
+    # phone's device key (no stored session). Holdings and cash are checked at
+    # placement, not at preview.
+    USER_PRESENT: bool = False
 
     # ── OAuth connection flow (used by OAuth brokerages; SnapTrade uses its own
     #    hosted portal flow via SnapTradeService and leaves these unimplemented) ──

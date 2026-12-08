@@ -46,6 +46,8 @@ export interface TradePreview {
   disclaimer: string;
   acknowledgement: string;
   disclaimer_version: string;
+  /** An account here only trades while you approve: send the phone's device key. */
+  needs_device_key?: boolean;
 }
 
 export type BatchOrderStatus =

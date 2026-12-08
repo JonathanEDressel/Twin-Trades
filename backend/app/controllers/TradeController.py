@@ -86,6 +86,9 @@ async def confirm_trades(
         acknowledged=body.acknowledged,
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
+        # The phone's device key (after Face ID), only for user-present accounts.
+        device_key=request.headers.get("x-device-key"),
+        direct_code=body.direct_code,
     )
 
 

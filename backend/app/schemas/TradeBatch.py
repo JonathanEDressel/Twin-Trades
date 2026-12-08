@@ -51,6 +51,9 @@ class ConfirmPayload(BaseModel):
 
     batch_token: str = Field(min_length=20, max_length=200)
     acknowledged: bool
+    # A one-time sign-in code for a direct brokerage (Fidelity) with no saved
+    # authenticator secret, asked for when the confirm answers DIRECT_CODE_REQUIRED.
+    direct_code: str | None = Field(default=None, pattern=r"^[0-9]{6,8}$")
 
 
 class PreviewOrder(BaseModel):
@@ -85,6 +88,9 @@ class TradePreviewResponse(BaseModel):
     disclaimer: str
     acknowledgement: str
     disclaimer_version: str
+    # True when an account in this batch can only trade while the user is present
+    # (the app must send its device key, unlocked with Face ID, with the confirm).
+    needs_device_key: bool = False
 
 
 class ReceiptOrder(BaseModel):
