@@ -76,4 +76,10 @@ export const endpoints = {
     `/admin/users/${userId}/billing-history?page=${page}&page_size=${pageSize}`,
   adminCancelSubscription: (userId: number) =>
     `/admin/users/${userId}/subscription/cancel`,
+  adminTradeBatches: () => '/admin/trades/batches',
+  adminTradeBatch: (id: number) => `/admin/trades/batches/${id}`,
+  adminTradeSummary: () => '/admin/trades/summary',
+  adminSystem: () => '/admin/system',
+  adminBrokerages: () => '/admin/brokerages',
+  adminSettings: () => '/admin/settings',
 } as const;

@@ -1,89 +1,124 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { RefreshControl } from 'react-native';
 import { router } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { adminFetchRevenue as fetchRevenue } from '@/services/admin';
+import { adminFetchRevenue as fetchRevenue, adminFetchSystem } from '@/services/admin';
 import { formatCurrency } from '@/helpers/formatters';
-import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { colors } from '@/helpers/designTokens';
 import { Screen, SectionLabel } from '@/components/ui/Screen';
+import { Badge } from '@/components/ui/Card';
 import { ListGroup, ListRow } from '@/components/ui/ListRow';
 import { Reveal } from '@/components/ui/Reveal';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { StatGrid, StatTile } from '@/components/admin/AdminKit';
 
-function StatTile({ label, value }: { label: string; value?: string }) {
-  return (
-    <View style={styles.tile}>
-      <Text style={styles.tileLabel}>{label}</Text>
-      {value === undefined ? (
-        <Skeleton width="70%" height={20} style={{ marginTop: 6 }} />
-      ) : (
-        <Text style={styles.tileValue} numberOfLines={1} adjustsFontSizeToFit>
-          {value}
-        </Text>
-      )}
-    </View>
-  );
-}
+const go = (path: string) => () => router.push(path as any);
 
 export default function AdminDashboard() {
-  const { data: revenue, isError } = useQuery({
-    queryKey: ['admin-revenue'],
-    queryFn: fetchRevenue,
-  });
+  const revenue = useQuery({ queryKey: ['admin-revenue'], queryFn: fetchRevenue });
+  const system = useQuery({ queryKey: ['admin-system'], queryFn: adminFetchSystem });
 
-  const show = !isError;
+  const r = revenue.data;
+  const c = system.data?.counts;
+  const jobErrors = system.data?.jobs.filter((j) => j.last_error).length ?? 0;
+  const healthy = system.data ? system.data.database_ok && jobErrors === 0 : undefined;
 
   return (
-    <Screen title="Admin" subtitle="Revenue, people and portfolios.">
-      {show && (
-        <Reveal style={styles.tiles}>
-          <StatTile label="MRR" value={revenue ? formatCurrency(parseFloat(revenue.monthly_revenue)) : undefined} />
-          <StatTile label="Total" value={revenue ? formatCurrency(parseFloat(revenue.total_revenue)) : undefined} />
-          <StatTile label="Subs" value={revenue ? String(revenue.active_subscriptions) : undefined} />
+    <Screen
+      title="Admin"
+      subtitle="Revenue, people, portfolios and operations."
+      refreshControl={
+        <RefreshControl
+          refreshing={revenue.isRefetching || system.isRefetching}
+          onRefresh={() => {
+            revenue.refetch();
+            system.refetch();
+          }}
+          tintColor={colors.textMuted}
+        />
+      }
+    >
+      {!revenue.isError && (
+        <Reveal>
+          <StatGrid>
+            <StatTile label="MRR" value={r ? formatCurrency(r.monthly_revenue) : '…'} />
+            <StatTile label="Total" value={r ? formatCurrency(r.total_revenue) : '…'} />
+            <StatTile label="Subs" value={r ? String(r.active_subscriptions) : '…'} />
+          </StatGrid>
         </Reveal>
       )}
 
       <SectionLabel>Manage</SectionLabel>
       <Reveal delay={60}>
         <ListGroup>
-          <ListRow title="Users" icon="people-outline" onPress={() => router.push('/(app)/admin/users')} />
-          <ListRow title="Portfolios" icon="briefcase-outline" onPress={() => router.push('/(app)/admin/portfolios')} />
+          <ListRow
+            title="Users"
+            subtitle={c ? `${c.users} accounts · ${c.active_users} active` : undefined}
+            icon="people-outline"
+            onPress={go('/(app)/admin/users')}
+          />
+          <ListRow
+            title="Portfolios"
+            subtitle={c ? `${c.portfolios} total · ${c.public_portfolios} public` : undefined}
+            icon="briefcase-outline"
+            onPress={go('/(app)/admin/portfolios')}
+          />
           <ListRow
             title="Trackers"
             subtitle="Congress and 13F drafts"
             icon="business-outline"
-            onPress={() => router.push('/(app)/admin/congress' as any)}
+            trailing={c && c.open_drafts > 0 ? <Badge label={`${c.open_drafts} to review`} tone="warning" /> : undefined}
+            onPress={go('/(app)/admin/congress')}
           />
         </ListGroup>
       </Reveal>
 
-      <SectionLabel>Logs</SectionLabel>
-      <Reveal delay={120}>
+      <SectionLabel>Operations</SectionLabel>
+      <Reveal delay={100}>
         <ListGroup>
-          <ListRow title="Change Logs" icon="time-outline" onPress={() => router.push('/(app)/admin/changelog')} />
           <ListRow
-            title="Error Logs"
+            title="Trades"
+            subtitle="Order batches, failures and reasons"
+            icon="swap-vertical-outline"
+            trailing={
+              c && c.failed_trades_last_24h > 0 ? <Badge label={`${c.failed_trades_last_24h} failed`} tone="danger" /> : undefined
+            }
+            onPress={go('/(app)/admin/trades')}
+          />
+          <ListRow
+            title="Brokerages"
+            subtitle={c ? `${c.active_connections} linked accounts` : 'Linked accounts by brokerage'}
+            icon="link-outline"
+            onPress={go('/(app)/admin/brokerages')}
+          />
+          <ListRow
+            title="System health"
+            subtitle="Jobs, database and data freshness"
+            icon="pulse-outline"
+            iconColor={healthy === false ? colors.danger : undefined}
+            trailing={
+              healthy === undefined ? undefined : (
+                <Badge label={healthy ? 'OK' : 'Check'} tone={healthy ? 'success' : 'danger'} />
+              )
+            }
+            onPress={go('/(app)/admin/system')}
+          />
+          <ListRow title="Settings" subtitle="Minimum to start, feature switches" icon="options-outline" onPress={go('/(app)/admin/settings')} />
+        </ListGroup>
+      </Reveal>
+
+      <SectionLabel>Logs</SectionLabel>
+      <Reveal delay={140}>
+        <ListGroup>
+          <ListRow title="Change log" subtitle="Every admin action" icon="time-outline" onPress={go('/(app)/admin/changelog')} />
+          <ListRow
+            title="Error logs"
+            subtitle="Server errors by request"
             icon="warning-outline"
             iconColor={colors.warning}
-            onPress={() => router.push('/(app)/admin/logs')}
+            onPress={go('/(app)/admin/logs')}
           />
         </ListGroup>
       </Reveal>
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  tiles: { flexDirection: 'row', gap: spacing.sm },
-  tile: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: spacing.sm + 6,
-    paddingHorizontal: spacing.sm + 4,
-  },
-  tileLabel: { ...typography.overline, color: colors.textMuted },
-  tileValue: { ...typography.headline, ...typography.number, color: colors.textPrimary, marginTop: 6 },
-});

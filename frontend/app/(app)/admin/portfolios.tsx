@@ -1,15 +1,10 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -26,16 +21,24 @@ import {
 import { AdminPortfolio } from '@/models/Portfolio';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
 import { Toast } from '@/components/ui/Toast';
-import { IconButton, Screen } from '@/components/ui/Screen';
+import { Screen } from '@/components/ui/Screen';
 import { Badge } from '@/components/ui/Card';
 import { TextField } from '@/components/ui/TextField';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { EmptyState, SkeletonCard } from '@/components/ui/Skeleton';
+import { AdminSheet, FilterChips, TAP, confirmAction, errorMessage } from '@/components/admin/AdminKit';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { formatCurrency, formatPercent } from '@/helpers/formatters';
 
 const PAGE_SIZE = 20;
+
+type Visibility = 'all' | 'public' | 'private';
+const VISIBILITY: { value: Visibility; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'public', label: 'Public' },
+  { value: 'private', label: 'Private' },
+];
 
 export default function AdminPortfoliosScreen() {
   const qc = useQueryClient();
@@ -44,6 +47,7 @@ export default function AdminPortfoliosScreen() {
   const [draftName, setDraftName] = useState('');
   const [draftDescription, setDraftDescription] = useState('');
   const [draftIconUrl, setDraftIconUrl] = useState('');
+  const [visibility, setVisibility] = useState<Visibility>('all');
 
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, isRefetching, refetch } =
     useInfiniteQuery({
@@ -53,7 +57,10 @@ export default function AdminPortfoliosScreen() {
       getNextPageParam: (last, all) => (last.portfolios.length === PAGE_SIZE ? all.length + 1 : undefined),
     });
 
-  const portfolios = data?.pages.flatMap((p) => p.portfolios) ?? [];
+  const allPortfolios = data?.pages.flatMap((p) => p.portfolios) ?? [];
+  const total = data?.pages[0]?.total;
+  const portfolios =
+    visibility === 'all' ? allPortfolios : allPortfolios.filter((p) => p.is_active === (visibility === 'public'));
 
   const createMutation = useMutation({
     mutationFn: () =>
@@ -68,13 +75,13 @@ export default function AdminPortfoliosScreen() {
       resetDraft();
       router.push(`/(app)/admin/portfolios/${created.id}` as any);
     },
-    onError: () => setToast({ message: 'Failed to create portfolio', variant: 'error' }),
+    onError: (e) => setToast({ message: errorMessage(e, 'Failed to create portfolio') ?? 'Cancelled', variant: 'error' }),
   });
 
   const toggleMutation = useMutation({
     mutationFn: (id: number) => adminTogglePortfolio(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin-portfolios'] }),
-    onError: () => setToast({ message: 'Failed to update portfolio', variant: 'error' }),
+    onError: (e) => setToast({ message: errorMessage(e, 'Failed to update portfolio') ?? 'Cancelled', variant: 'error' }),
   });
 
   const deleteMutation = useMutation({
@@ -83,7 +90,10 @@ export default function AdminPortfoliosScreen() {
       qc.invalidateQueries({ queryKey: ['admin-portfolios'] });
       setToast({ message: 'Portfolio deleted', variant: 'success' });
     },
-    onError: () => setToast({ message: 'Failed to delete portfolio', variant: 'error' }),
+    onError: (e) => {
+      const message = errorMessage(e, 'Failed to delete portfolio');
+      if (message) setToast({ message, variant: 'error' });
+    },
   });
 
   function resetDraft() {
@@ -92,15 +102,19 @@ export default function AdminPortfoliosScreen() {
     setDraftIconUrl('');
   }
 
-  function confirmDelete(p: AdminPortfolio) {
-    Alert.alert(
-      'Delete Portfolio',
-      `Delete "${p.name}"? This will remove all ${p.user_count} user(s) and cannot be undone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: () => deleteMutation.mutate(p.id) },
-      ],
-    );
+  async function confirmDelete(p: AdminPortfolio) {
+    const ok = await confirmAction({
+      title: 'Delete portfolio',
+      message: `Delete "${p.name}"? This removes all ${p.user_count} follower(s) and cannot be undone.`,
+      confirmText: 'Delete',
+      destructive: true,
+    });
+    if (ok) deleteMutation.mutate(p.id);
+  }
+
+  function closeCreate() {
+    setShowCreate(false);
+    resetDraft();
   }
 
   function renderItem({ item: p }: { item: AdminPortfolio }) {
@@ -132,7 +146,7 @@ export default function AdminPortfoliosScreen() {
                 <Text style={styles.portfolioName} numberOfLines={1}>
                   {p.name}
                 </Text>
-                <Badge label={p.is_active ? 'Active' : 'Inactive'} tone={p.is_active ? 'success' : 'neutral'} />
+                <Badge label={p.is_active ? 'Public' : 'Private'} tone={p.is_active ? 'success' : 'neutral'} />
               </View>
               {p.description ? (
                 <Text style={styles.description} numberOfLines={2}>
@@ -174,10 +188,10 @@ export default function AdminPortfoliosScreen() {
 
         <View style={styles.cardActions}>
           <Pressable
-            style={styles.actionBtn}
+            style={({ pressed }) => [styles.actionBtn, pressed && styles.actionPressed]}
             onPress={() => toggleMutation.mutate(p.id)}
             accessibilityRole="button"
-            hitSlop={4}
+            accessibilityLabel={`${p.is_active ? 'Make private' : 'Make public'}: ${p.name}`}
           >
             <Ionicons
               name={p.is_active ? 'eye-off-outline' : 'eye-outline'}
@@ -185,11 +199,16 @@ export default function AdminPortfoliosScreen() {
               color={p.is_active ? colors.warning : colors.success}
             />
             <Text style={[styles.actionText, { color: p.is_active ? colors.warning : colors.success }]}>
-              {p.is_active ? 'Deactivate' : 'Activate'}
+              {p.is_active ? 'Make private' : 'Make public'}
             </Text>
           </Pressable>
           <View style={styles.actionDivider} />
-          <Pressable style={styles.actionBtn} onPress={() => confirmDelete(p)} accessibilityRole="button" hitSlop={4}>
+          <Pressable
+            style={({ pressed }) => [styles.actionBtn, pressed && styles.actionPressed]}
+            onPress={() => confirmDelete(p)}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete ${p.name}`}
+          >
             <Ionicons name="trash-outline" size={15} color={colors.danger} />
             <Text style={[styles.actionText, { color: colors.danger }]}>Delete</Text>
           </Pressable>
@@ -203,9 +222,11 @@ export default function AdminPortfoliosScreen() {
   return (
     <Screen
       title="Portfolios"
+      subtitle={total != null ? `${total} portfolio${total === 1 ? '' : 's'}` : undefined}
       scroll={false}
-      right={<IconButton name="add" label="New portfolio" onPress={() => setShowCreate(true)} />}
+      footer={<PrimaryButton title="New portfolio" onPress={() => setShowCreate(true)} />}
     >
+      <FilterChips label="Visibility" options={VISIBILITY} value={visibility} onChange={setVisibility} />
       <FlatList
         data={portfolios}
         keyExtractor={(p) => String(p.id)}
@@ -229,73 +250,50 @@ export default function AdminPortfoliosScreen() {
           ) : (
             <EmptyState
               icon="briefcase-outline"
-              title="No portfolios yet"
-              message="Create one to start building its holdings."
-              action={<PrimaryButton title="New portfolio" onPress={() => setShowCreate(true)} />}
+              title={visibility === 'all' ? 'No portfolios yet' : `No ${visibility} portfolios`}
+              message={visibility === 'all' ? 'Create one to start building its holdings.' : 'Try another filter.'}
             />
           )
         }
         ListFooterComponent={isFetchingNextPage ? <ActivityIndicator color={colors.textMuted} style={styles.more} /> : null}
       />
 
-      {/* Create sheet */}
-      <Modal visible={showCreate} animationType="slide" transparent onRequestClose={() => setShowCreate(false)}>
-        <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={styles.backdrop} />
-          <View style={styles.sheet}>
-            <View style={styles.grabber} />
-            <ScrollView keyboardShouldPersistTaps="handled" bounces={false} showsVerticalScrollIndicator={false}>
-              <Text style={styles.sheetTitle}>New portfolio</Text>
-
-              <TextField
-                label="Name *"
-                value={draftName}
-                onChangeText={setDraftName}
-                placeholder="e.g. Tech Growth"
-                maxLength={200}
-              />
-              <TextField
-                label="Description"
-                value={draftDescription}
-                onChangeText={setDraftDescription}
-                placeholder="Optional description"
-                multiline
-                numberOfLines={3}
-                style={styles.multiline}
-              />
-              <TextField
-                label="Icon URL"
-                value={draftIconUrl}
-                onChangeText={setDraftIconUrl}
-                placeholder="https://…"
-                autoCapitalize="none"
-                keyboardType="url"
-              />
-
-              <View style={styles.modalActions}>
-                <PrimaryButton
-                  title="Cancel"
-                  variant="secondary"
-                  style={{ flex: 1 }}
-                  onPress={() => {
-                    setShowCreate(false);
-                    resetDraft();
-                  }}
-                />
-                <PrimaryButton
-                  title="Create"
-                  style={{ flex: 1 }}
-                  loading={createMutation.isPending}
-                  disabled={!draftName.trim() || createMutation.isPending}
-                  onPress={() => {
-                    if (draftName.trim()) createMutation.mutate();
-                  }}
-                />
-              </View>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <AdminSheet
+        visible={showCreate}
+        title="New portfolio"
+        subtitle="Starts private. Add holdings, then make it public."
+        onClose={closeCreate}
+        footer={
+          <PrimaryButton
+            title="Create"
+            loading={createMutation.isPending}
+            disabled={!draftName.trim() || createMutation.isPending}
+            onPress={() => {
+              if (draftName.trim()) createMutation.mutate();
+            }}
+          />
+        }
+      >
+        <TextField label="Name" value={draftName} onChangeText={setDraftName} placeholder="e.g. Tech Growth" maxLength={200} />
+        <TextField
+          label="Description"
+          value={draftDescription}
+          onChangeText={setDraftDescription}
+          placeholder="Optional"
+          multiline
+          numberOfLines={3}
+          style={styles.multiline}
+        />
+        <TextField
+          label="Image URL"
+          value={draftIconUrl}
+          onChangeText={setDraftIconUrl}
+          placeholder="https://…"
+          autoCapitalize="none"
+          keyboardType="url"
+          hint="Must be https."
+        />
+      </AdminSheet>
 
       {isBusy && <LoadingOverlay />}
       {toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
@@ -304,7 +302,7 @@ export default function AdminPortfoliosScreen() {
 }
 
 const styles = StyleSheet.create({
-  list: { paddingBottom: spacing.xl },
+  list: { paddingTop: spacing.xs, paddingBottom: spacing.lg },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
@@ -343,39 +341,24 @@ const styles = StyleSheet.create({
   cardActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: spacing.sm + 4,
-    paddingTop: spacing.sm,
+    marginTop: spacing.sm,
+    paddingTop: spacing.xs,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.borderStrong,
   },
-  actionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 6 },
+  actionBtn: {
+    flex: 1,
+    minHeight: TAP,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: radius.sm,
+  },
+  actionPressed: { backgroundColor: colors.surfacePressed },
   actionDivider: { width: StyleSheet.hairlineWidth, alignSelf: 'stretch', backgroundColor: colors.borderStrong },
   actionText: { ...typography.caption, fontWeight: '600' },
   more: { marginVertical: spacing.md },
 
-  // Sheet
-  modalRoot: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.overlay },
-  sheet: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.xl,
-    maxHeight: '90%',
-  },
-  grabber: {
-    alignSelf: 'center',
-    width: 36,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: colors.borderStrong,
-    marginBottom: spacing.md,
-  },
-  sheetTitle: { ...typography.headline, color: colors.textPrimary, marginBottom: spacing.md },
   multiline: { minHeight: 80, textAlignVertical: 'top' },
-  modalActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
 });

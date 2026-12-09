@@ -1,18 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -32,20 +26,10 @@ import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { EmptyState, SkeletonCard } from '@/components/ui/Skeleton';
-import { ApiError } from '@/services/api/errors';
+import { AdminSheet, FilterChips, SearchField, TAP, confirmAction, errorMessage } from '@/components/admin/AdminKit';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
-import { haptic } from '@/helpers/motion';
 
 const PAGE_SIZE = 20;
-
-/** The server's reason, or the fallback. Returns null when the user cancelled the password prompt. */
-function errorMessage(e: unknown, fallback: string): string | null {
-  if (e instanceof ApiError) {
-    if (e.code === 'STEP_UP_CANCELLED') return null;
-    return e.userMessage || fallback;
-  }
-  return fallback;
-}
 
 const ROLE_LABELS: Record<string, string> = {
   user: 'User',
@@ -81,42 +65,6 @@ const SORTS: { col: string; label: string }[] = [
   { col: 'is_active', label: 'Active' },
 ];
 
-function SortChips({
-  sortBy,
-  sortOrder,
-  onSort,
-}: {
-  sortBy: string;
-  sortOrder: 'asc' | 'desc';
-  onSort: (col: string) => void;
-}) {
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-      {SORTS.map((s) => {
-        const active = sortBy === s.col;
-        return (
-          <Pressable
-            key={s.col}
-            onPress={() => {
-              haptic.select();
-              onSort(s.col);
-            }}
-            style={[styles.chip, active && styles.chipActive]}
-            accessibilityRole="button"
-            accessibilityState={{ selected: active }}
-            accessibilityLabel={`Sort by ${s.label}`}
-          >
-            <Text style={[styles.chipText, active && styles.chipTextActive]}>{s.label}</Text>
-            {active && (
-              <Ionicons name={sortOrder === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} color={colors.textPrimary} />
-            )}
-          </Pressable>
-        );
-      })}
-    </ScrollView>
-  );
-}
-
 function SwitchRow({
   label,
   value,
@@ -129,7 +77,13 @@ function SwitchRow({
   tint: string;
 }) {
   return (
-    <View style={styles.switchRow}>
+    <Pressable
+      style={styles.switchRow}
+      onPress={() => onValueChange(!value)}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value }}
+      accessibilityLabel={label}
+    >
       <Text style={styles.switchLabel}>{label}</Text>
       <Switch
         value={value}
@@ -138,7 +92,7 @@ function SwitchRow({
         thumbColor={colors.textPrimary}
         ios_backgroundColor={colors.borderStrong}
       />
-    </View>
+    </Pressable>
   );
 }
 
@@ -193,6 +147,7 @@ export default function AdminUsersScreen() {
     });
 
   const users = data?.pages.flatMap((p) => p.users) ?? [];
+  const total = data?.pages[0]?.total;
 
   const updateMutation = useMutation({
     mutationFn: ({ id, payload }: { id: number; payload: AdminUserUpdate }) => updateUser(id, payload),
@@ -249,35 +204,38 @@ export default function AdminUsersScreen() {
     updateMutation.mutate({ id: editing.id, payload });
   }
 
-  function confirmDelete() {
+  async function confirmDelete() {
     if (!editing) return;
-    Alert.alert('Delete User', `Permanently delete @${editing.username}? This cannot be undone.`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => deleteMutation.mutate(editing.id) },
-    ]);
+    const target = editing;
+    const ok = await confirmAction({
+      title: 'Delete user',
+      message: `Permanently delete @${target.username}? This cannot be undone.`,
+      confirmText: 'Delete',
+      destructive: true,
+    });
+    if (ok) deleteMutation.mutate(target.id);
   }
 
   const roleOptions = isSiteAdmin ? ['user', 'admin', 'ultimate_admin'] : ['user', 'admin'];
 
   return (
-    <Screen title="Users" scroll={false}>
-      <View style={styles.search}>
-        <Ionicons name="search" size={17} color={colors.textMuted} />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Search by username or email…"
-          placeholderTextColor={colors.textFaint}
-          selectionColor={colors.accent}
-          keyboardAppearance="dark"
-          value={searchInput}
-          onChangeText={setSearchInput}
-          autoCapitalize="none"
-          autoCorrect={false}
-          clearButtonMode="while-editing"
-          accessibilityLabel="Search users"
-        />
-      </View>
-      <SortChips sortBy={sortBy} sortOrder={sortOrder} onSort={handleSort} />
+    <Screen title="Users" subtitle={total != null ? `${total} account${total === 1 ? '' : 's'}` : undefined} scroll={false}>
+      <SearchField
+        value={searchInput}
+        onChangeText={setSearchInput}
+        placeholder="Search username or email"
+        label="Search users"
+      />
+      <FilterChips
+        label="Sort users"
+        options={SORTS.map((o) => ({
+          value: o.col,
+          label: o.label,
+          icon: o.col === sortBy ? (sortOrder === 'asc' ? 'arrow-up' : 'arrow-down') : undefined,
+        }))}
+        value={sortBy}
+        onChange={handleSort}
+      />
 
       <FlatList
         data={users}
@@ -354,91 +312,91 @@ export default function AdminUsersScreen() {
         contentContainerStyle={styles.list}
       />
 
-      {/* Edit sheet */}
-      <Modal visible={!!editing} animationType="slide" transparent onRequestClose={() => setEditing(null)}>
-        <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <Pressable style={styles.overlay} onPress={() => setEditing(null)} accessibilityLabel="Close" />
-          <View style={styles.sheet}>
-            <View style={styles.grabber} />
-            {editing && (
-              <ScrollView bounces={false} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-                <Text style={styles.sheetTitle}>Edit @{editing.username}</Text>
-
-                <TextField
-                  label="Username"
-                  value={draftUsername}
-                  onChangeText={setDraftUsername}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-                <TextField
-                  label="Email"
-                  value={draftEmail}
-                  onChangeText={setDraftEmail}
-                  autoCapitalize="none"
-                  keyboardType="email-address"
-                  autoCorrect={false}
-                />
-                <TextField
-                  label="Display name"
-                  value={draftDisplayName}
-                  onChangeText={setDraftDisplayName}
-                  placeholder="(none)"
-                />
-                <TextField
-                  label="New password"
-                  value={draftPassword}
-                  onChangeText={setDraftPassword}
-                  secure
-                  placeholder="Leave blank to keep unchanged"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  hint={
-                    draftPassword.length > 0
-                      ? "They'll be signed out everywhere and must choose a new password when they next sign in."
-                      : undefined
-                  }
-                />
-
-                <Text style={styles.fieldLabel}>Role</Text>
-                <SegmentedControl
-                  options={roleOptions.map((r) => ({ value: r, label: ROLE_LABELS[r] }))}
-                  value={draftRole}
-                  onChange={setDraftRole}
-                />
-
-                <View style={styles.switches}>
-                  <SwitchRow label="Active" value={draftActive} onValueChange={setDraftActive} tint={colors.success} />
-                  <View style={styles.hairline} />
-                  <SwitchRow
-                    label="Subscription exempt"
-                    value={draftExempt}
-                    onValueChange={setDraftExempt}
-                    tint={colors.accent}
-                  />
-                </View>
-
+      <AdminSheet
+        visible={!!editing}
+        title={editing ? `Edit @${editing.username}` : ''}
+        subtitle={editing ? `User #${editing.id}` : undefined}
+        onClose={() => setEditing(null)}
+        footer={
+          editing ? (
+            <>
+              <PrimaryButton
+                title={updateMutation.isPending ? 'Saving…' : 'Save changes'}
+                onPress={handleSave}
+                loading={updateMutation.isPending}
+                disabled={updateMutation.isPending || deleteMutation.isPending}
+              />
+              {isSiteAdmin && editing.id !== currentUser?.id ? (
                 <PrimaryButton
-                  title={updateMutation.isPending ? 'Saving…' : 'Save changes'}
-                  onPress={handleSave}
-                  disabled={updateMutation.isPending}
-                  style={{ marginTop: spacing.lg }}
+                  title="Delete user"
+                  variant="ghost"
+                  onPress={confirmDelete}
+                  loading={deleteMutation.isPending}
+                  disabled={deleteMutation.isPending || updateMutation.isPending}
                 />
+              ) : null}
+            </>
+          ) : null
+        }
+      >
+        {editing ? (
+          <>
+          <TextField
+            label="Username"
+            value={draftUsername}
+            onChangeText={setDraftUsername}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <TextField
+            label="Email"
+            value={draftEmail}
+            onChangeText={setDraftEmail}
+            autoCapitalize="none"
+            keyboardType="email-address"
+            autoCorrect={false}
+          />
+          <TextField
+            label="Display name"
+            value={draftDisplayName}
+            onChangeText={setDraftDisplayName}
+            placeholder="(none)"
+          />
+          <TextField
+            label="New password"
+            value={draftPassword}
+            onChangeText={setDraftPassword}
+            secure
+            placeholder="Leave blank to keep unchanged"
+            autoCapitalize="none"
+            autoCorrect={false}
+            hint={
+              draftPassword.length > 0
+                ? "They'll be signed out everywhere and must choose a new password when they next sign in."
+                : undefined
+            }
+          />
 
-                {isSiteAdmin && editing.id !== currentUser?.id && (
-                  <PrimaryButton
-                    title="Delete user"
-                    variant="danger"
-                    onPress={confirmDelete}
-                    disabled={deleteMutation.isPending}
-                    style={{ marginTop: spacing.sm }}
-                  />
-                )}
-              </ScrollView>
-            )}
+          <Text style={styles.fieldLabel}>Role</Text>
+          <SegmentedControl
+            options={roleOptions.map((r) => ({ value: r, label: ROLE_LABELS[r] }))}
+            value={draftRole}
+            onChange={setDraftRole}
+          />
+
+          <View style={styles.switches}>
+            <SwitchRow label="Active" value={draftActive} onValueChange={setDraftActive} tint={colors.success} />
+            <View style={styles.hairline} />
+            <SwitchRow
+              label="Subscription exempt"
+              value={draftExempt}
+              onValueChange={setDraftExempt}
+              tint={colors.accent}
+            />
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+          </>
+        ) : null}
+      </AdminSheet>
 
       {toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
     </Screen>
@@ -446,33 +404,7 @@ export default function AdminUsersScreen() {
 }
 
 const styles = StyleSheet.create({
-  list: { paddingBottom: spacing.xl },
-  search: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.surface,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-  },
-  searchInput: { flex: 1, ...typography.callout, color: colors.textPrimary, paddingVertical: 11 },
-  chips: { gap: spacing.xs + 2, paddingVertical: spacing.sm + 4 },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  chipActive: { backgroundColor: colors.surfaceRaised, borderColor: colors.borderStrong },
-  chipText: { ...typography.caption, fontWeight: '600', color: colors.textMuted },
-  chipTextActive: { color: colors.textPrimary },
-
+  list: { paddingTop: spacing.xs, paddingBottom: spacing.xl },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -482,6 +414,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.sm + 6,
+    minHeight: 72,
     marginBottom: spacing.sm,
   },
   avatar: {
@@ -509,29 +442,6 @@ const styles = StyleSheet.create({
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: spacing.sm },
   more: { marginVertical: spacing.md },
 
-  // Sheet
-  modalRoot: { flex: 1, justifyContent: 'flex-end' },
-  overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.overlay },
-  sheet: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.xl,
-    maxHeight: '88%',
-  },
-  grabber: {
-    alignSelf: 'center',
-    width: 36,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: colors.borderStrong,
-    marginBottom: spacing.md,
-  },
-  sheetTitle: { ...typography.headline, color: colors.textPrimary, marginBottom: spacing.md },
   fieldLabel: { ...typography.caption, color: colors.textMuted, marginBottom: 6, fontWeight: '500' },
   switches: {
     marginTop: spacing.md,
@@ -539,7 +449,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
   },
-  switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: spacing.sm + 2 },
+  switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: TAP + 8 },
   switchLabel: { ...typography.body, color: colors.textPrimary },
   hairline: { height: StyleSheet.hairlineWidth, backgroundColor: colors.borderStrong },
 });
