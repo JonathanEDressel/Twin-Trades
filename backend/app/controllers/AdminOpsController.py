@@ -1,4 +1,5 @@
-"""Admin: trade-batch monitor, system health and brokerage connection overview (read-only)."""
+"""Admin: trade-batch monitor, rebalances, subscriptions, system health and brokerage
+connection overview (read-only)."""
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -8,7 +9,8 @@ from app.helper.Database import get_session
 from app.middleware.RateLimiters import admin_limiter
 from app.middleware.RoleMiddleware import require_role
 from app.schemas.AdminOps import (
-    AdminBatchDetail, AdminBrokeragesResponse, AdminSystemResponse, AdminTradeSummary, PaginatedAdminBatches,
+    AdminBatchDetail, AdminBrokeragesResponse, AdminSubscriptionsResponse, AdminSystemResponse, AdminTradeSummary,
+    PaginatedAdminBatches, PaginatedAdminRebalances,
 )
 from app.services.AdminOpsService import AdminOpsService
 
@@ -61,3 +63,27 @@ async def brokerages(request: Request, current_user=Depends(require_role(*ADMINS
                      session: AsyncSession = Depends(get_session)):
     """Connection counts per brokerage and the latest links/disconnects (masked)."""
     return await AdminOpsService(session).brokerages()
+
+
+@router.get("/rebalances", response_model=PaginatedAdminRebalances)
+@admin_limiter
+async def rebalances(request: Request,
+                     page: int = Query(1, ge=1),
+                     page_size: int = Query(20, ge=1, le=100),
+                     open: Optional[bool] = Query(None),
+                     current_user=Depends(require_role(*ADMINS)),
+                     session: AsyncSession = Depends(get_session)):
+    """Portfolio updates, newest first, with how followers answered (counts only)."""
+    return await AdminOpsService(session).list_rebalances(page, page_size, open)
+
+
+@router.get("/subscriptions", response_model=AdminSubscriptionsResponse)
+@admin_limiter
+async def subscriptions(request: Request,
+                        page: int = Query(1, ge=1),
+                        page_size: int = Query(25, ge=1, le=100),
+                        status: Optional[str] = Query(None, max_length=20),
+                        current_user=Depends(require_role(*ADMINS)),
+                        session: AsyncSession = Depends(get_session)):
+    """Purchases by status and plan, the list, and recent App Store notices (no transaction ids)."""
+    return await AdminOpsService(session).subscriptions(page, page_size, status)

@@ -168,3 +168,55 @@ async def test_brokerages_overview_is_aggregate_and_masked(client, session):
     assert SECRET_TOKEN not in response.text
     assert "Jane Q Public" not in response.text       # account nicknames can hold names
     assert owner.email not in response.text
+
+
+class TestRebalancesAndSubscriptions:
+
+    async def test_rebalance_answers_are_counted(self, client, session):
+        from app.models.PortfolioModel import PortfolioHolding, UserPortfolio
+        from app.models.TradeModel import RebalanceEvent, RebalanceEventHolding, RebalanceEventStatus, UserRebalanceDecision
+        admin = await _user(session, UserRole.admin)
+        portfolio = Portfolio(name=f"R{uuid.uuid4().hex[:6]}", is_active=True)
+        session.add(portfolio)
+        await session.flush()
+        session.add(PortfolioHolding(portfolio_id=portfolio.id, ticker="AAPL", target_pct=Decimal("100")))
+        earlier = datetime.now(timezone.utc) - timedelta(days=1)
+        users = [await _user(session) for _ in range(3)]
+        for u in users:
+            session.add(UserPortfolio(user_id=u.id, portfolio_id=portfolio.id, joined_at=earlier))
+        event = RebalanceEvent(portfolio_id=portfolio.id, triggered_by_id=admin.id,
+                               status=RebalanceEventStatus.pending_confirmation,
+                               expires_at=datetime.now(timezone.utc) + timedelta(hours=72))
+        session.add(event)
+        await session.flush()
+        session.add(RebalanceEventHolding(event_id=event.id, ticker="AAPL", target_pct=Decimal("100"),
+                                          previous_target_pct=Decimal("60")))
+        session.add(UserRebalanceDecision(user_id=users[0].id, event_id=event.id, decision="confirmed"))
+        session.add(UserRebalanceDecision(user_id=users[1].id, event_id=event.id, decision="ignored"))
+        await session.commit()
+
+        headers = await auth_headers(session, admin)
+        body = (await client.get("/admin/rebalances?open=true", headers=headers)).json()
+        row = next(e for e in body["events"] if e["id"] == event.id)
+        assert (row["followers"], row["approved"], row["skipped"], row["waiting"]) == (3, 1, 1, 1)
+        assert row["triggered_by"] == admin.username and row["changes"][0]["ticker"] == "AAPL"
+        closed = (await client.get("/admin/rebalances?open=false", headers=headers)).json()
+        assert all(e["id"] != event.id for e in closed["events"])
+
+    async def test_subscriptions_overview_has_no_transaction_ids(self, client, session):
+        from app.models.SubscriptionModel import Subscription, SubscriptionPlan, SubscriptionStatus
+        admin = await _user(session, UserRole.admin)
+        buyer = await _user(session)
+        session.add(Subscription(user_id=buyer.id, plan=SubscriptionPlan.monthly, status=SubscriptionStatus.active,
+                                 apple_transaction_id="TXN-SECRET-1", apple_original_transaction_id="ORIG-SECRET-1",
+                                 amount_paid=Decimal("8.99"), product_id="com.twintrades.app.monthly",
+                                 expires_at=datetime.now(timezone.utc) + timedelta(days=3)))
+        await session.commit()
+        resp = await client.get("/admin/subscriptions", headers=await auth_headers(session, admin))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["by_plan"].get("monthly", 0) >= 1 and body["renewing_soon"] >= 1
+        assert any(s["user"]["id"] == buyer.id for s in body["subscriptions"])
+        assert "SECRET" not in resp.text
+        regular = await _user(session)
+        assert (await client.get("/admin/subscriptions", headers=await auth_headers(session, regular))).status_code == 403

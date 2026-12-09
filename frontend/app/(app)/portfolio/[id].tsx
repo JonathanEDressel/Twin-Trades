@@ -16,6 +16,7 @@ import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
 import { CopyChange, MyCopies } from '@/components/portfolio/MyCopies';
 import { PerformanceChart } from '@/components/portfolio/PerformanceChart';
 import { PortfolioAvatar } from '@/components/portfolio/PortfolioCard';
+import { CommunityInvested } from '@/components/portfolio/CommunityInvested';
 import { PreviewRequest, TradeReceipt } from '@/models/TradeBatch';
 import { Toast } from '@/components/ui/Toast';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
@@ -26,7 +27,7 @@ import { Skeleton, SkeletonCard } from '@/components/ui/Skeleton';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { easing, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
-import { formatPercent, formatDate, formatQuarter } from '@/helpers/formatters';
+import { formatCurrency, formatPercent, formatDate, formatQuarter } from '@/helpers/formatters';
 import { MemberAvatar } from '@/components/congress/MemberAvatar';
 import { Portfolio, TrackerInfo } from '@/models/Portfolio';
 import { chooseAction } from '@/helpers/confirm';
@@ -185,7 +186,14 @@ export default function PortfolioDetailScreen() {
       <Screen
         footer={
           !isFollowing ? (
-            <PrimaryButton title="Follow this portfolio" onPress={() => router.push(`/join/${portfolioId}`)} />
+            <PrimaryButton
+              title={
+                portfolio.min_investment
+                  ? `Follow · from ${formatCurrency(portfolio.min_investment).replace('.00', '')}`
+                  : 'Follow this portfolio'
+              }
+              onPress={() => router.push(`/join/${portfolioId}`)}
+            />
           ) : undefined
         }
       >
@@ -227,6 +235,7 @@ export default function PortfolioDetailScreen() {
             {portfolio.name}
           </Text>
           {portfolio.description ? <Text style={styles.description}>{portfolio.description}</Text> : null}
+          {portfolio.community_invested ? <CommunityInvested amount={portfolio.community_invested} /> : null}
         </Reveal>
 
         {/* Key figures */}

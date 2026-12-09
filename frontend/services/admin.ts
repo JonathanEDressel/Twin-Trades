@@ -21,7 +21,9 @@ import {
   AdminSettings,
   AdminSystem,
   AdminTradeSummary,
+  AdminSubscriptions,
   PaginatedAdminBatches,
+  PaginatedAdminRebalances,
 } from '@/models/AdminOps';
 import { withSafeIcon } from '@/helpers/safeUrl';
 
@@ -158,5 +160,15 @@ export async function adminFetchSettings(): Promise<AdminSettings> {
 
 export async function adminUpdateSettings(minInvestment: string): Promise<AdminSettings> {
   const { data } = await apiClient.put<AdminSettings>(endpoints.adminSettings(), { min_investment: minInvestment });
+  return data;
+}
+
+export async function adminFetchRebalances(page: number, open?: boolean): Promise<PaginatedAdminRebalances> {
+  const { data } = await apiClient.get<PaginatedAdminRebalances>(endpoints.adminRebalances(page, open));
+  return data;
+}
+
+export async function adminFetchSubscriptions(page: number, status?: string): Promise<AdminSubscriptions> {
+  const { data } = await apiClient.get<AdminSubscriptions>(endpoints.adminSubscriptions(page, status));
   return data;
 }

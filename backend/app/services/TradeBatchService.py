@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.brokerages.Credentials import build_creds
 from app.brokerages.Factory import BrokerageFactory
+from app.helper.Logger import logger
 from app.helper import AppSettings, OrderPlanning
 from app.helper.ErrorHandler import AppError, BadRequestError, ConflictError, ForbiddenError, NotFoundError
 from app.helper.Security import Security
@@ -41,18 +42,21 @@ REASON_TEXT = {
     "sim_trading_off": "Simulated trading is off for your account.",
     "left_portfolio": "You stopped following this portfolio.",
     "account_closed": "This account is closed.",
+    # Limits were removed in December 2026; kept so older blocked orders still read well.
     "over_per_order_limit": "Over your per-order limit.",
     "over_daily_limit": "Over your daily trading limit.",
     "not_enough_shares_in_copy": "This portfolio doesn't hold that many shares.",
     "not_enough_shares_at_broker": "Your brokerage account doesn't hold that many shares.",
     "not_enough_cash": "Not enough cash in the account.",
-    "awaiting_settlement": "Waiting for sale proceeds to settle; it will be placed automatically.",
+    "awaiting_settlement": "Waiting for sale proceeds to settle; it goes out as soon as they do.",
     "connection_unavailable": "That brokerage account is no longer connected.",
     "user_present_required": "This account only trades while you approve. Review the trades again.",
     "read_only_account": "That brokerage account is connected read-only. Enable trading for it in Settings › Brokerages.",
     "broker_error": "The brokerage didn't accept the order.",
     "deferred_window_ended": "Sale proceeds didn't settle in time.",
     "no_confirmation": "No confirmation was recorded.",
+    "not_placed": "The app stopped before this order was sent. Nothing was placed.",
+    "outcome_unknown": "We couldn't confirm whether this order went through. Check your brokerage.",
 }
 
 
@@ -193,6 +197,7 @@ class TradeBatchService:
         holdings = await rebalance_db.find_event_holdings(event_id)
         weights = OrderPlanning.weights_from_pcts({h.ticker: h.target_pct for h in holdings})
         legs: list[_Leg] = []
+        fully_priced: list[bool] = []
         skipped = 0
         for membership in memberships:
             connection = await self._usable_connection(user.id, membership.brokerage_connection_id)
@@ -202,9 +207,25 @@ class TradeBatchService:
             positions = await self._positions(membership.id)
             adapter = BrokerageFactory.get(connection.brokerage_slug)
             creds = await build_creds(self.session, connection)
-            prices = await self._prices(adapter, creds, sorted(set(weights) | set(positions)))
+            needed = sorted(set(weights) | set(positions))
+            prices = await self._prices(adapter, creds, needed)
             plan = OrderPlanning.plan_rebalance(weights, positions, prices, adapter.SUPPORTS_FRACTIONAL)
             legs.append(_Leg(connection, membership.id, plan))
+            fully_priced.append(bool(positions) and all(prices.get(t) for t in needed))
+        # "Already matches" only when it truly does: every copy holds shares, every price was
+        # known and nothing was left out. A price outage must never close an update unseen.
+        if legs and not skipped and all(fully_priced) and not any(
+                leg.plan.orders or leg.plan.dropped or not leg.plan.plan_value for leg in legs):
+            # Every copy already matches the new targets (within the rebalance threshold):
+            # nothing to place, so the update is done for this user. Without this it would
+            # stay "waiting for you" until it expired, with nothing to approve.
+            await rebalance_db.insert_user_decision(user.id, event_id, "confirmed")
+            await self.session.commit()
+            return await self._store_preview(user, TradeBatchKind.rebalance, portfolio, legs,
+                                             rebalance_event_id=event_id, extra_checks=[PreviewCheck(
+                                                 ok=True, blocking=False, code="ALREADY_ALIGNED",
+                                                 text="Your copy already matches the new targets, so there's "
+                                                      "nothing to buy or sell. This update is done.")])
         extra = []
         if skipped:
             extra.append(PreviewCheck(
@@ -359,8 +380,31 @@ class TradeBatchService:
             raise ConflictError("You've already responded to this update")
         await self.session.commit()
 
-        batch = await OrderGateway(self.session, direct_sessions).execute(batch.id)
+        gateway = OrderGateway(self.session, direct_sessions)
+        batch = await gateway.execute(batch.id)
+        await self._retry_waiting(user.id, batch.id, gateway, direct_sessions)
         return await self.receipt(user.id, batch.id)
+
+    async def _retry_waiting(self, user_id: int, current_batch_id: int, gateway: OrderGateway,
+                             direct_sessions: dict) -> None:
+        """Buys in a user-present account (Robinhood, Fidelity) that were waiting for sale
+        proceeds can only go out while the user is here: try them now, with this session."""
+        if not direct_sessions:
+            return
+        batch_ids = (await self.session.execute(
+            select(TradeBatchOrder.batch_id).distinct()
+            .join(TradeBatch, TradeBatch.id == TradeBatchOrder.batch_id)
+            .where(TradeBatch.user_id == user_id, TradeBatch.status == TradeBatchStatus.partial,
+                   TradeBatch.id != current_batch_id,
+                   TradeBatchOrder.status == BatchOrderStatus.deferred,
+                   TradeBatchOrder.brokerage_connection_id.in_(list(direct_sessions)))
+        )).scalars().all()
+        for batch_id in batch_ids:
+            try:
+                await gateway.retry_deferred(batch_id)
+            except Exception as exc:  # noqa: BLE001 - the new batch already went out; best effort
+                await self.session.rollback()
+                logger.warning("present_retry_failed", batch_id=batch_id, error=type(exc).__name__)
 
     async def receipt(self, user_id: int, batch_id: int) -> TradeReceiptResponse:
         batch = (await self.session.execute(
@@ -376,7 +420,18 @@ class TradeBatchService:
         not_placed = len(orders) - placed - waiting
         parts = [f"{placed} of {len(orders)} orders sent to your brokerage."]
         if waiting:
-            parts.append(f"{waiting} waiting for sale proceeds to settle.")
+            present = any(
+                BrokerageFactory.get(slug).USER_PRESENT
+                for slug in (await self.session.execute(
+                    select(BrokerageConnection.brokerage_slug).where(BrokerageConnection.id.in_(
+                        [o.brokerage_connection_id for o in orders
+                         if o.status == BatchOrderStatus.deferred and o.brokerage_connection_id]))
+                )).scalars()
+            )
+            parts.append(
+                f"{waiting} waiting for sale proceeds to settle; they go out the next time you approve "
+                f"trades in that account (within 3 days)." if present else
+                f"{waiting} waiting for sale proceeds to settle; they'll be placed automatically.")
         if not_placed:
             parts.append(f"{not_placed} not placed.")
         return TradeReceiptResponse(
@@ -430,7 +485,8 @@ class TradeBatchService:
         for leg in legs:
             dropped += leg.plan.dropped
 
-        checks = list(extra_checks or []) + await self._checks(user, legs, batch_orders, dropped)
+        aligned = any(c.code == "ALREADY_ALIGNED" for c in extra_checks or [])
+        checks = list(extra_checks or []) + await self._checks(user, legs, batch_orders, dropped, aligned)
         blocked = any(not c.ok and c.blocking for c in checks)
 
         token = None
@@ -476,12 +532,14 @@ class TradeBatchService:
         )
 
     async def _checks(self, user: User, legs: list[_Leg], orders: list[TradeBatchOrder],
-                      dropped: list[dict]) -> list[PreviewCheck]:
+                      dropped: list[dict], aligned: bool = False) -> list[PreviewCheck]:
         """The same rules OrderGateway enforces at placement, shown up front."""
         checks: list[PreviewCheck] = []
         if not orders:
-            checks.append(PreviewCheck(ok=False, code="NOTHING_TO_TRADE",
-                                       text="Nothing to trade: this copy already matches the portfolio."))
+            if not aligned:
+                checks.append(PreviewCheck(ok=False, code="NOTHING_TO_TRADE",
+                                           text="Nothing to buy or sell right now. If you just approved orders "
+                                                "for this copy, they may still be going through: see Activity."))
             return checks
 
         if any(leg.connection.can_trade is False for leg in legs if leg.plan.orders):
@@ -495,21 +553,6 @@ class TradeBatchService:
         live_accounts = [leg for leg in legs if BrokerageFactory.get(leg.connection.brokerage_slug).IS_LIVE]
         if live_accounts and not user.live_trading_enabled:
             checks.append(PreviewCheck(ok=False, code="LIVE_TRADING_OFF", text=REASON_TEXT["live_trading_off"]))
-
-        largest = max(o.est_amount for o in orders)
-        per_order = Decimal(user.per_order_limit)
-        checks.append(PreviewCheck(
-            ok=largest <= per_order, code="PER_ORDER_LIMIT",
-            text=f"{'Each order is under' if largest <= per_order else 'An order is over'} your "
-                 f"{_money(per_order)} per-order limit",
-        ))
-        spent = await OrderGateway(self.session)._spent_today(user.id)
-        total = sum((o.est_amount for o in orders), ZERO)
-        daily = Decimal(user.daily_limit)
-        checks.append(PreviewCheck(
-            ok=spent + total <= daily, code="DAILY_LIMIT",
-            text=f"Today's trading would be {_money(spent + total)} of your {_money(daily)} daily limit",
-        ))
 
         for leg in legs:
             adapter = BrokerageFactory.get(leg.connection.brokerage_slug)
@@ -611,10 +654,15 @@ class TradeBatchService:
         )).scalar_one() or 0)
 
     async def _positions(self, membership_id: int) -> dict[str, Decimal]:
+        """What this copy holds and isn't already selling (see open_sell_units)."""
+        from app.services.OrderGateway import open_sell_units
         rows = (await self.session.execute(
             select(MembershipPosition).where(MembershipPosition.membership_id == membership_id)
         )).scalars()
-        return {r.ticker.upper(): Decimal(r.units) for r in rows if r.units and Decimal(r.units) > 0}
+        selling = await open_sell_units(self.session, membership_id)
+        held = {r.ticker.upper(): Decimal(r.units) - selling.get(r.ticker.upper(), ZERO)
+                for r in rows if r.units}
+        return {t: u for t, u in held.items() if u > 0}
 
     async def _memberships(self, user_id: int, portfolio_id: int) -> list[UserPortfolio]:
         return list((await self.session.execute(

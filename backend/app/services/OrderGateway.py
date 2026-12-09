@@ -99,14 +99,57 @@ async def cancel_open_orders(session: AsyncSession, user_id: int, portfolio_id: 
             update(TradeBatch).where(TradeBatch.id.in_(previewed))
             .values(status=TradeBatchStatus.cancelled).execution_options(synchronize_session=False)
         )
-    open_ids = (await session.execute(batches)).scalars().all()
-    if open_ids:
+    waiting = (await session.execute(
+        select(TradeBatchOrder.batch_id).distinct()
+        .where(TradeBatchOrder.batch_id.in_(batches), TradeBatchOrder.status == BatchOrderStatus.deferred)
+    )).scalars().all()
+    if waiting:
         await session.execute(
             update(TradeBatchOrder)
-            .where(TradeBatchOrder.batch_id.in_(open_ids), TradeBatchOrder.status == BatchOrderStatus.deferred)
+            .where(TradeBatchOrder.batch_id.in_(waiting), TradeBatchOrder.status == BatchOrderStatus.deferred)
             .values(status=BatchOrderStatus.cancelled, block_reason=reason)
             .execution_options(synchronize_session=False)
         )
+        # Give those batches their final status, so the retry job stops looking at them.
+        gateway = OrderGateway(session)
+        for batch_id in waiting:
+            batch = await session.get(TradeBatch, batch_id, populate_existing=True)
+            if batch is not None and batch.status == TradeBatchStatus.partial:
+                await gateway._finish(batch)
+    if portfolio_id is None:
+        # The account is closing: its copies end too (no more update notices, and they
+        # no longer count toward a portfolio's followers or money invested).
+        await session.execute(
+            update(UserPortfolio)
+            .where(UserPortfolio.user_id == user_id, UserPortfolio.left_at.is_(None))
+            .values(left_at=_now())
+            .execution_options(synchronize_session=False)
+        )
+
+
+async def open_sell_units(session: AsyncSession, membership_id: int | None,
+                          exclude_batch_id: int | None = None) -> dict[str, Decimal]:
+    """Units of this copy already on their way out: sells sent to the broker but not
+    filled yet, and confirmed sells not sent yet. The position book only drops when a
+    fill is recorded, so without this the same shares could be sold twice (a direct
+    broker's fill is only seen the next time the user is present)."""
+    if membership_id is None:
+        return {}
+    rows = (await session.execute(
+        select(TradeBatchOrder.ticker, func.coalesce(func.sum(TradeBatchOrder.units), 0))
+        .join(TradeBatch, TradeBatch.id == TradeBatchOrder.batch_id)
+        .where(
+            TradeBatchOrder.membership_id == membership_id,
+            TradeBatchOrder.action == "sell",
+            TradeBatch.id != (exclude_batch_id or -1),
+            (TradeBatchOrder.status.in_((BatchOrderStatus.submitting, BatchOrderStatus.submitted)))
+            | (TradeBatchOrder.status.in_((BatchOrderStatus.planned, BatchOrderStatus.deferred))
+               & TradeBatch.status.in_((TradeBatchStatus.confirmed, TradeBatchStatus.executing,
+                                        TradeBatchStatus.partial))),
+        )
+        .group_by(TradeBatchOrder.ticker)
+    )).all()
+    return {t.upper(): Decimal(u or 0) for t, u in rows if u}
 
 
 class OrderGateway:
@@ -171,32 +214,33 @@ class OrderGateway:
 
         user = (await self.session.execute(select(User).where(User.id == batch.user_id))).scalar_one()
         accounts: dict[int, _Account] = {}
-        spent_today = await self._spent_today(user.id)
 
         for order in sorted(orders, key=lambda o: o.seq):
             account = await self._account(accounts, batch, order)
             if account is None:
                 reason = self._unavailable.get(order.brokerage_connection_id, "connection_unavailable")
+                if retry and reason == "user_present_required":
+                    continue   # stays deferred: retried the next time the user approves in this account
                 await self._block(batch, order, confirmation, reason)
                 continue
             try:
                 try:
-                    await self._check(user, batch, order, account, spent_today)
+                    await self._check(user, batch, order, account)
                 except OrderBlocked:
                     raise
                 except Exception as exc:  # broker unreachable while checking: don't guess
                     raise OrderBlocked(f"check_failed:{type(exc).__name__}")
             except OrderBlocked as blocked:
                 if blocked.reason == "awaiting_settlement":
-                    order.status = BatchOrderStatus.deferred
-                    order.block_reason = blocked.reason
-                    await self._audit(batch, order, "deferred", confirmation, detail=blocked.reason)
+                    if order.status != BatchOrderStatus.deferred:   # audit once, not on every retry
+                        order.status = BatchOrderStatus.deferred
+                        order.block_reason = blocked.reason
+                        await self._audit(batch, order, "deferred", confirmation, detail=blocked.reason)
                     await self.session.commit()
                 else:
                     await self._block(batch, order, confirmation, blocked.reason)
                 continue
             if await self._place(batch, order, account, confirmation):
-                spent_today += order.est_amount
                 if order.action == "buy" and account.buying_power is not None:
                     account.buying_power -= order.est_amount
 
@@ -206,7 +250,7 @@ class OrderGateway:
         return batch
 
     async def _check(self, user: User, batch: TradeBatch, order: TradeBatchOrder,
-                     account: _Account, spent_today: Decimal) -> None:
+                     account: _Account) -> None:
         """Placement-time checks. Raise OrderBlocked(reason) to refuse."""
         if account.connection.can_trade is False:
             raise OrderBlocked("read_only_account")
@@ -220,13 +264,11 @@ class OrderGateway:
             raise OrderBlocked("sim_trading_off")
         if account.adapter.IS_LIVE and not user.live_trading_enabled:
             raise OrderBlocked("live_trading_off")
-        if order.est_amount > Decimal(user.per_order_limit):
-            raise OrderBlocked("over_per_order_limit")
-        if spent_today + order.est_amount > Decimal(user.daily_limit):
-            raise OrderBlocked("over_daily_limit")
 
         if order.action == "sell":
             held = await self._membership_units(order.membership_id, order.ticker)
+            held -= (await open_sell_units(self.session, order.membership_id, exclude_batch_id=batch.id)).get(
+                order.ticker.upper(), ZERO)
             if order.units is None or order.units > held:
                 raise OrderBlocked("not_enough_shares_in_copy")
             if account.broker_units is None:
@@ -336,18 +378,23 @@ class OrderGateway:
         await self.session.flush()
 
     async def _finish(self, batch: TradeBatch) -> None:
+        """Set the batch's status from its orders. Safe to run again as fills come in."""
         orders = await self._orders(batch.id)
+        before = batch.status
         placed = [o for o in orders if o.status in _PLACED]
         waiting = [o for o in orders if o.status in (BatchOrderStatus.deferred, BatchOrderStatus.planned)]
         if orders and len(placed) == len(orders):
             batch.status = TradeBatchStatus.completed
-            batch.completed_at = _now()
+            batch.completed_at = batch.completed_at or _now()
         elif waiting or placed:
             batch.status = TradeBatchStatus.partial
         else:
             batch.status = TradeBatchStatus.failed
-        # Selling a whole copy ends the membership once every sale went through.
-        if batch.kind == TradeBatchKind.full_sell and batch.status == TradeBatchStatus.completed:
+        if batch.status == TradeBatchStatus.failed and before != TradeBatchStatus.failed:
+            await self._undo_amounts(batch, orders)
+        # Selling a whole copy ends the membership once every sale has filled (not just
+        # been accepted: a sale the broker later cancels leaves shares in the copy).
+        if batch.kind == TradeBatchKind.full_sell and orders and all(o.status == BatchOrderStatus.filled for o in orders):
             membership_ids = {o.membership_id for o in orders if o.membership_id}
             if membership_ids:
                 await self.session.execute(
@@ -356,6 +403,31 @@ class OrderGateway:
                     .values(left_at=_now())
                     .execution_options(synchronize_session=False)
                 )
+
+    async def _undo_amounts(self, batch: TradeBatch, orders: list[TradeBatchOrder]) -> None:
+        """Nothing in the batch went through: take back the money recorded at confirmation.
+        A start that bought nothing closes the copy, so it isn't shown as money put in
+        and the user can start again in that account."""
+        if batch.amount is None:
+            return
+        membership_id = batch.membership_id or next((o.membership_id for o in orders if o.membership_id), None)
+        membership = await self.session.get(UserPortfolio, membership_id) if membership_id else None
+        if membership is None:
+            return
+        amount = Decimal(batch.amount)
+        current = Decimal(membership.allocated_amount) if membership.allocated_amount is not None else None
+        if batch.kind == TradeBatchKind.initial_buy:
+            holds = (await self.session.execute(
+                select(func.coalesce(func.sum(MembershipPosition.units), 0))
+                .where(MembershipPosition.membership_id == membership.id)
+            )).scalar_one()
+            if not holds and membership.left_at is None:
+                membership.left_at = _now()
+            membership.allocated_amount = ZERO
+        elif batch.kind == TradeBatchKind.add_funds and current is not None:
+            membership.allocated_amount = max(ZERO, current - amount)
+        elif batch.kind == TradeBatchKind.withdraw and current is not None:
+            membership.allocated_amount = current + amount
 
     # ── Reconciliation (called by the ReconcileOrders job) ─────────────────
 
@@ -416,6 +488,16 @@ class OrderGateway:
         elif word in _DEAD_WORDS:
             trade.status = TradeStatus.cancelled if word.startswith("cancel") else TradeStatus.failed
             trade.error_message = f"broker_{word}"
+            # A day order can fill in part before it's cancelled or expires: those shares exist.
+            part = Decimal(str(info.get("filled_units") or 0))
+            if part > 0:
+                price = Decimal(str(info["filled_price"])) if info.get("filled_price") else (
+                    Decimal(order.est_price) if order is not None and order.est_price else None)
+                trade.filled_units = part
+                trade.price = price
+                if order is not None and order.membership_id:
+                    await self._adjust_position(order.membership_id, order.ticker, order.action, part,
+                                                (part * price) if price else ZERO)
             if order is not None:
                 order.status = BatchOrderStatus.failed
                 order.block_reason = f"broker_{word}"
@@ -424,6 +506,8 @@ class OrderGateway:
         if order is not None:
             batch = await self._load_batch(order.batch_id)
             await self._audit(batch, order, "reconciled", detail=word, broker_order_id=trade.broker_order_id)
+            if batch.status in (TradeBatchStatus.completed, TradeBatchStatus.partial, TradeBatchStatus.failed):
+                await self._finish(batch)
         await self.session.commit()
 
     # ── Helpers ──────────────────────────────────────────────────────────────
@@ -493,20 +577,6 @@ class OrderGateway:
             )
         )).scalar_one_or_none()
         return Decimal(units or 0)
-
-    async def _spent_today(self, user_id: int) -> Decimal:
-        start = _now().replace(hour=0, minute=0, second=0, microsecond=0)
-        total = (await self.session.execute(
-            select(func.coalesce(func.sum(TradeBatchOrder.est_amount), 0))
-            .join(TradeBatch, TradeBatch.id == TradeBatchOrder.batch_id)
-            .join(Trade, Trade.id == TradeBatchOrder.trade_id)
-            .where(
-                TradeBatch.user_id == user_id,
-                Trade.created_at >= start,
-                Trade.status.in_([TradeStatus.submitting, TradeStatus.submitted, TradeStatus.filled]),
-            )
-        )).scalar_one()
-        return Decimal(total or 0)
 
     async def _confirmation(self, batch: TradeBatch) -> UserConfirmation | None:
         return (await self.session.execute(

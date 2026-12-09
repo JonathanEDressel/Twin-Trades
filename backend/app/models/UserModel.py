@@ -50,8 +50,6 @@ class User(Base):
     live_trading_enabled = Column(Boolean, nullable=False, default=False, server_default="0")
     # The simulated (test) brokerage: hidden and refused unless an admin turns it on for this user.
     sim_trading_enabled = Column(Boolean, nullable=False, default=False, server_default="0")
-    per_order_limit = Column(Numeric(18, 2), nullable=False, default=5000, server_default="5000.00")
-    daily_limit = Column(Numeric(18, 2), nullable=False, default=25000, server_default="25000.00")
     # The user's data key, wrapped by the master key named in dek_kek_id.
     dek_wrapped = Column(Text, nullable=True)
     dek_kek_id = Column(String(255), nullable=True)

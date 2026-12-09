@@ -144,3 +144,69 @@ class AdminConnectionRow(BaseModel):
 class AdminBrokeragesResponse(BaseModel):
     by_brokerage: list[BrokerageSlugStats]
     recent: list[AdminConnectionRow]
+
+
+# ── Rebalances ───────────────────────────────────────────────────────────────
+
+class AdminRebalanceChange(BaseModel):
+    ticker: str
+    target_pct: Decimal
+    previous_target_pct: Optional[Decimal] = None
+
+
+class AdminRebalanceRow(BaseModel):
+    id: int
+    portfolio_id: int
+    portfolio_name: Optional[str] = None
+    status: str
+    triggered_by: Optional[str] = None     # the admin's username
+    created_at: datetime
+    expires_at: datetime
+    followers: int                          # users following when it was sent
+    approved: int
+    skipped: int
+    waiting: int                            # no answer yet (or never, once closed)
+    traded: int                             # approved with orders sent
+    changes: list[AdminRebalanceChange]
+
+
+class PaginatedAdminRebalances(BaseModel):
+    events: list[AdminRebalanceRow]
+    total: int
+    page: int
+    page_size: int
+
+
+# ── Subscriptions ────────────────────────────────────────────────────────────
+
+class AdminSubscriptionRow(BaseModel):
+    id: int
+    user: AdminUserRef
+    plan: str
+    product_id: Optional[str] = None
+    status: str
+    amount_paid: Decimal
+    expires_at: Optional[datetime] = None
+    renews_to_product_id: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AdminAppleNotice(BaseModel):
+    notification_type: str
+    subtype: Optional[str] = None
+    outcome: str
+    received_at: datetime
+    user: Optional[AdminUserRef] = None
+
+
+class AdminSubscriptionsResponse(BaseModel):
+    by_status: dict[str, int]
+    by_plan: dict[str, int]                 # paying now (active, grace, or cancelled but not lapsed)
+    exempt_users: int
+    renewing_soon: int                      # monthly/annual ending within 7 days
+    subscriptions: list[AdminSubscriptionRow]
+    total: int
+    page: int
+    page_size: int
+    notices: list[AdminAppleNotice]

@@ -186,10 +186,12 @@ class TestPreview:
         assert data["batch_token"] is None
         assert any(c["code"] == "LIVE_TRADING_OFF" and not c["ok"] for c in data["checks"])
 
-    async def test_per_order_limit_blocks_preview(self, client, session):
-        user = await _user(session, per_order_limit=P("500"))
-        _, _, _, resp = await _join_preview(client, session, user)
-        assert resp.json()["batch_token"] is None
+    async def test_no_trading_limits(self, client, session):
+        # Per-order and daily limits were removed: a large batch isn't blocked for size.
+        user = await _user(session)
+        _, _, _, resp = await _join_preview(client, session, user, amount="90000")
+        data = resp.json()
+        assert not any(c["code"] in ("PER_ORDER_LIMIT", "DAILY_LIMIT") for c in data["checks"])
 
     async def test_not_enough_cash_blocks_preview(self, client, session):
         user = await _user(session)
@@ -386,6 +388,24 @@ class TestRebalance:
         await session.refresh(event)
         assert event.status == RebalanceEventStatus.pending_confirmation
 
+    async def test_rebalance_already_aligned_is_done(self, client, session):
+        # The copy already matches the new targets: nothing to approve, and the update
+        # must not linger as "waiting for you" until it expires.
+        user = await _user(session)
+        portfolio = await _portfolio(session, {"AAPL": 100})
+        conn = await _connection(session, user)
+        await _membership(session, user, portfolio, conn, {"AAPL": 10})
+        BROKER.positions = {"AAPL": P("10")}
+        event = await _event(session, portfolio, {"AAPL": 100})
+        headers = await auth_headers(session, user)
+        data = (await _preview(client, headers, kind="rebalance", rebalance_event_id=event.id)).json()
+        assert data["orders"] == [] and data["batch_token"] is None
+        assert any(c["code"] == "ALREADY_ALIGNED" and c["ok"] for c in data["checks"])
+        assert not any(c["code"] == "NOTHING_TO_TRADE" for c in data["checks"])
+        pending = (await client.get("/rebalances/pending", headers=headers)).json()
+        assert all(e["id"] != event.id for e in pending)
+        assert BROKER.calls == []
+
     async def test_no_short_selling(self, client, session):
         user = await _user(session)
         portfolio = await _portfolio(session, {"AAPL": 100})
@@ -476,12 +496,13 @@ class TestOldPathsAndSettings:
         resp = await client.put("/users/me/trading", json={"live_trading_enabled": True}, headers=stepped)
         assert resp.status_code == 200 and resp.json()["live_trading_enabled"] is True
 
-    async def test_limit_bounds(self, client, session):
+    async def test_limits_are_not_settings(self, client, session):
         user = await _user(session)
         headers = await auth_headers(session, user, step_up=True)
-        resp = await client.put("/users/me/trading", json={"per_order_limit": "30000", "daily_limit": "20000"},
-                                headers=headers)
-        assert resp.status_code == 400
+        resp = await client.put("/users/me/trading", json={"per_order_limit": "30000"}, headers=headers)
+        assert resp.status_code == 422
+        body = (await client.get("/users/me/trading", headers=headers)).json()
+        assert "per_order_limit" not in body and "daily_limit" not in body
 
     async def test_place_order_only_called_by_gateway(self):
         app_dir = pathlib.Path(__file__).resolve().parents[2] / "app"
@@ -528,3 +549,37 @@ class TestDisconnect:
         headers = await auth_headers(session, intruder, step_up=True)
         resp = await client.delete(f"/brokerages/connections/{conn.id}", headers=headers)
         assert resp.status_code == 404
+
+
+# ── What members have put in, on the portfolio page ─────────────────────────
+
+class TestCommunityInvested:
+
+    async def _copy(self, session, portfolio, amount, left=False):
+        user = await _user(session)
+        m = UserPortfolio(user_id=user.id, portfolio_id=portfolio.id, allocated_amount=P(amount),
+                          left_at=datetime.now(timezone.utc) if left else None)
+        session.add(m)
+        await session.commit()
+        return user
+
+    async def test_hidden_at_or_below_50k(self, client, session):
+        portfolio = await _portfolio(session, {"AAPL": 100})
+        viewer = await self._copy(session, portfolio, "30000")
+        await self._copy(session, portfolio, "20000")
+        await self._copy(session, portfolio, "90000", left=True)   # left: doesn't count
+        body = (await client.get(f"/portfolios/{portfolio.id}", headers=await auth_headers(session, viewer))).json()
+        assert body["community_invested"] is None
+
+    async def test_rounded_to_nearest_thousand_above_50k(self, client, session):
+        portfolio = await _portfolio(session, {"AAPL": 100})
+        viewer = await self._copy(session, portfolio, "40000.00")
+        await self._copy(session, portfolio, "13499.99")
+        body = (await client.get(f"/portfolios/{portfolio.id}", headers=await auth_headers(session, viewer))).json()
+        assert P(body["community_invested"]) == P("53000")
+        await self._copy(session, portfolio, "500.01")   # 54,000.00 exactly
+        body = (await client.get(f"/portfolios/{portfolio.id}", headers=await auth_headers(session, viewer))).json()
+        assert P(body["community_invested"]) == P("54000")
+        await self._copy(session, portfolio, "500")      # 54,500.00 rounds half up
+        body = (await client.get(f"/portfolios/{portfolio.id}", headers=await auth_headers(session, viewer))).json()
+        assert P(body["community_invested"]) == P("55000")

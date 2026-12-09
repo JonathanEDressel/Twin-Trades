@@ -73,6 +73,8 @@ class PortfolioResponse(BaseModel):
     tracker: TrackerInfo | None = None  # where a tracker's allocation comes from
     min_investment: Decimal | None = None   # detail only: the least to start a copy
     my_copies: list[MyCopyResponse] = []    # detail only: the user's own copies
+    # detail only: what followers have put in, to the nearest $1,000; only above $50,000
+    community_invested: Decimal | None = None
 
 
 class AdminPortfolioResponse(PortfolioResponse):

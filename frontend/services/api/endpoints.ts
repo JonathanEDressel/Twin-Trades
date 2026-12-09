@@ -81,5 +81,9 @@ export const endpoints = {
   adminTradeSummary: () => '/admin/trades/summary',
   adminSystem: () => '/admin/system',
   adminBrokerages: () => '/admin/brokerages',
+  adminRebalances: (page: number, open?: boolean) =>
+    `/admin/rebalances?page=${page}&page_size=20${open === undefined ? '' : `&open=${open}`}`,
+  adminSubscriptions: (page: number, status?: string) =>
+    `/admin/subscriptions?page=${page}&page_size=25${status ? `&status=${encodeURIComponent(status)}` : ''}`,
   adminSettings: () => '/admin/settings',
 } as const;

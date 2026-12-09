@@ -87,8 +87,8 @@ export default function AccountTab() {
             />
             <ListRow
               icon="speedometer-outline"
-              title="Trading limits"
-              subtitle="Live trading switch and order limits"
+              title="Trading"
+              subtitle="Live and simulated trading"
               onPress={() => router.push('/(app)/settings/trading')}
             />
           </ListGroup>

@@ -69,6 +69,18 @@ export default function AdminDashboard() {
             trailing={c && c.open_drafts > 0 ? <Badge label={`${c.open_drafts} to review`} tone="warning" /> : undefined}
             onPress={go('/(app)/admin/congress')}
           />
+          <ListRow
+            title="Rebalances"
+            subtitle="Updates sent and how followers answered"
+            icon="git-compare-outline"
+            onPress={go('/(app)/admin/rebalances')}
+          />
+          <ListRow
+            title="Subscriptions"
+            subtitle={r ? `${r.active_subscriptions} paying · plans and App Store notices` : 'Plans and App Store notices'}
+            icon="card-outline"
+            onPress={go('/(app)/admin/subscriptions')}
+          />
         </ListGroup>
       </Reveal>
 

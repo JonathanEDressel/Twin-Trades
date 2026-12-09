@@ -319,3 +319,121 @@ class AdminOpsService:
                 "created_at": r.created_at, "revoked_at": r.revoked_at,
             } for r in recent],
         }
+
+    # ── Rebalances ──────────────────────────────────────────────────────────
+
+    async def list_rebalances(self, page: int, page_size: int, open_only: Optional[bool]) -> dict:
+        from app.models.PortfolioModel import UserPortfolio
+        from app.models.TradeModel import RebalanceEventHolding, UserRebalanceDecision
+        filters = []
+        if open_only is True:
+            filters.append(RebalanceEvent.status == RebalanceEventStatus.pending_confirmation)
+        elif open_only is False:
+            filters.append(RebalanceEvent.status != RebalanceEventStatus.pending_confirmation)
+        total = (await self.session.execute(
+            select(func.count(RebalanceEvent.id)).where(*filters)
+        )).scalar_one()
+        admin = User.__table__.alias("admin")
+        rows = (await self.session.execute(
+            select(RebalanceEvent, Portfolio.name, admin.c.username)
+            .outerjoin(Portfolio, Portfolio.id == RebalanceEvent.portfolio_id)
+            .outerjoin(admin, admin.c.id == RebalanceEvent.triggered_by_id)
+            .where(*filters)
+            .order_by(RebalanceEvent.created_at.desc(), RebalanceEvent.id.desc())
+            .offset((page - 1) * page_size).limit(page_size)
+        )).all()
+        events = []
+        for event, portfolio_name, admin_name in rows:
+            followers = (await self.session.execute(
+                select(func.count(distinct(UserPortfolio.user_id))).where(
+                    UserPortfolio.portfolio_id == event.portfolio_id,
+                    UserPortfolio.joined_at <= event.created_at,
+                    (UserPortfolio.left_at.is_(None)) | (UserPortfolio.left_at > event.created_at),
+                )
+            )).scalar_one()
+            decisions = dict((await self.session.execute(
+                select(UserRebalanceDecision.decision, func.count(UserRebalanceDecision.id))
+                .where(UserRebalanceDecision.event_id == event.id)
+                .group_by(UserRebalanceDecision.decision)
+            )).all())
+            traded = (await self.session.execute(
+                select(func.count(distinct(TradeBatch.user_id))).where(
+                    TradeBatch.rebalance_event_id == event.id,
+                    TradeBatch.status.in_((TradeBatchStatus.completed, TradeBatchStatus.partial,
+                                           TradeBatchStatus.executing)),
+                )
+            )).scalar_one()
+            changes = (await self.session.execute(
+                select(RebalanceEventHolding).where(RebalanceEventHolding.event_id == event.id)
+                .order_by(RebalanceEventHolding.target_pct.desc())
+            )).scalars().all()
+            approved = int(decisions.get("confirmed", 0))
+            skipped = int(decisions.get("ignored", 0)) + int(decisions.get("rejected", 0))
+            events.append({
+                "id": event.id, "portfolio_id": event.portfolio_id, "portfolio_name": portfolio_name,
+                "status": _enum(event.status), "triggered_by": admin_name,
+                "created_at": event.created_at, "expires_at": event.expires_at,
+                "followers": int(followers), "approved": approved, "skipped": skipped,
+                "waiting": max(0, int(followers) - approved - skipped), "traded": int(traded),
+                "changes": [{"ticker": h.ticker, "target_pct": h.target_pct,
+                             "previous_target_pct": h.previous_target_pct} for h in changes],
+            })
+        return {"events": events, "total": total, "page": page, "page_size": page_size}
+
+    # ── Subscriptions ───────────────────────────────────────────────────────
+
+    async def subscriptions(self, page: int, page_size: int, status: Optional[str]) -> dict:
+        from app.models.SubscriptionModel import AppleNotification
+        filters = []
+        if status:
+            try:
+                filters.append(Subscription.status == SubscriptionStatus(status))
+            except ValueError:
+                raise BadRequestError("Unknown subscription status") from None
+        now = datetime.now(timezone.utc)
+        by_status = {_enum(s): int(n) for s, n in (await self.session.execute(
+            select(Subscription.status, func.count(Subscription.id)).group_by(Subscription.status)
+        )).all()}
+        paying = (Subscription.status.in_((SubscriptionStatus.active, SubscriptionStatus.grace_period))) | (
+            (Subscription.status == SubscriptionStatus.cancelled) & (Subscription.expires_at > now))
+        by_plan = {_enum(p): int(n) for p, n in (await self.session.execute(
+            select(Subscription.plan, func.count(Subscription.id)).where(paying).group_by(Subscription.plan)
+        )).all()}
+        exempt = (await self.session.execute(
+            select(func.count(User.id)).where(User.subscription_exempt.is_(True), User.deleted_at.is_(None))
+        )).scalar_one()
+        renewing_soon = (await self.session.execute(
+            select(func.count(Subscription.id)).where(
+                Subscription.status == SubscriptionStatus.active,
+                Subscription.expires_at.is_not(None),
+                Subscription.expires_at <= now + timedelta(days=7),
+            )
+        )).scalar_one()
+        total = (await self.session.execute(select(func.count(Subscription.id)).where(*filters))).scalar_one()
+        rows = (await self.session.execute(
+            select(Subscription, User.username).join(User, User.id == Subscription.user_id).where(*filters)
+            .order_by(Subscription.updated_at.desc(), Subscription.id.desc())
+            .offset((page - 1) * page_size).limit(page_size)
+        )).all()
+        notices = (await self.session.execute(
+            select(AppleNotification, Subscription.user_id, User.username)
+            .outerjoin(Subscription, Subscription.apple_original_transaction_id == AppleNotification.original_transaction_id)
+            .outerjoin(User, User.id == Subscription.user_id)
+            .order_by(AppleNotification.received_at.desc(), AppleNotification.id.desc()).limit(25)
+        )).all()
+        return {
+            "by_status": by_status, "by_plan": by_plan, "exempt_users": int(exempt),
+            "renewing_soon": int(renewing_soon),
+            "subscriptions": [{
+                "id": s.id, "user": {"id": s.user_id, "username": username}, "plan": _enum(s.plan),
+                "product_id": s.product_id, "status": _enum(s.status), "amount_paid": s.amount_paid,
+                "expires_at": s.expires_at, "renews_to_product_id": s.renews_to_product_id,
+                "created_at": s.created_at, "updated_at": s.updated_at,
+            } for s, username in rows],
+            "total": total, "page": page, "page_size": page_size,
+            "notices": [{
+                "notification_type": n.notification_type, "subtype": n.subtype, "outcome": n.outcome,
+                "received_at": n.received_at,
+                "user": {"id": uid, "username": uname} if uid else None,
+            } for n, uid, uname in notices],
+        }

@@ -5,11 +5,14 @@
 * submitting orders older than 10 minutes: the app stopped between writing the
   trade and hearing back from the broker. Never re-sent automatically (it may
   have gone through); marked for the user to check at their brokerage;
-* deferred buys of confirmed batches: try again once sale proceeds settle.
+* deferred buys of confirmed batches: try again once sale proceeds settle (not in
+  user-present accounts, which wait for the user's next approval there);
+* batches left confirmed or executing by a crash: their unsent orders are failed,
+  so they stop holding cash back and get a final status.
 """
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 
 from app.helper.Database import SessionFactory
 from app.helper.Logger import logger
@@ -18,6 +21,8 @@ from app.models.TradeModel import Trade, TradeStatus
 from app.services.OrderGateway import OrderGateway
 
 STUCK_AFTER = timedelta(minutes=10)
+# A confirm places its orders within the request; anything older never ran.
+ABANDONED_AFTER = timedelta(minutes=30)
 
 
 async def reconcile_orders() -> None:
@@ -30,7 +35,7 @@ async def reconcile_orders() -> None:
 
 async def run_reconciliation(session) -> dict:
     gateway = OrderGateway(session)
-    counts = {"checked": 0, "stuck": 0, "retried": 0}
+    counts = {"checked": 0, "stuck": 0, "retried": 0, "abandoned": 0}
 
     # Ids, not rows: a rollback after one failure expires every loaded row.
     submitted = (await session.execute(
@@ -63,8 +68,32 @@ async def run_reconciliation(session) -> dict:
         counts["stuck"] += 1
     await session.commit()
 
+    abandoned = (await session.execute(
+        select(TradeBatch.id).where(
+            TradeBatch.status.in_((TradeBatchStatus.confirmed, TradeBatchStatus.executing)),
+            TradeBatch.confirmed_at < datetime.now(timezone.utc) - ABANDONED_AFTER,
+        ).limit(200)
+    )).scalars().all()
+    for batch_id in abandoned:
+        batch = await session.get(TradeBatch, batch_id, populate_existing=True)
+        unsent = (await session.execute(
+            select(TradeBatchOrder).where(TradeBatchOrder.batch_id == batch_id,
+                                          TradeBatchOrder.status == BatchOrderStatus.planned)
+        )).scalars().all()
+        for order in unsent:
+            order.status = BatchOrderStatus.failed
+            order.block_reason = "not_placed"
+        await gateway._finish(batch)
+        counts["abandoned"] += 1
+    await session.commit()
+
+    # Only batches with buys still waiting: finished partial batches are never looked at again.
     batch_ids = (await session.execute(
-        select(TradeBatch.id).where(TradeBatch.status == TradeBatchStatus.partial).limit(200)
+        select(TradeBatch.id).where(
+            TradeBatch.status == TradeBatchStatus.partial,
+            exists().where(TradeBatchOrder.batch_id == TradeBatch.id,
+                           TradeBatchOrder.status == BatchOrderStatus.deferred),
+        ).order_by(TradeBatch.id).limit(200)
     )).scalars().all()
     for batch_id in batch_ids:
         try:

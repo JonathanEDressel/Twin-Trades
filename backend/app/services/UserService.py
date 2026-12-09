@@ -37,38 +37,23 @@ class UserService:
         await self.session.commit()
         return user
 
-    MAX_PER_ORDER_LIMIT = Decimal("100000.00")
-    MAX_DAILY_LIMIT = Decimal("250000.00")
-
     @staticmethod
     def trading_settings(user):
         from app.schemas.TradeBatch import TradingSettingsResponse
         return TradingSettingsResponse(
             live_trading_enabled=bool(user.live_trading_enabled),
             sim_trading_enabled=bool(user.sim_trading_enabled),
-            per_order_limit=user.per_order_limit,
-            daily_limit=user.daily_limit,
-            max_per_order_limit=UserService.MAX_PER_ORDER_LIMIT,
-            max_daily_limit=UserService.MAX_DAILY_LIMIT,
         )
 
     async def update_trading_settings(self, user, payload):
+        """The live-trading switch (step-up). Simulated trading is an admin's call."""
         from app.services.ChangeLogService import ChangeLogService
-        per_order = payload.per_order_limit if payload.per_order_limit is not None else Decimal(user.per_order_limit)
-        daily = payload.daily_limit if payload.daily_limit is not None else Decimal(user.daily_limit)
-        if per_order > self.MAX_PER_ORDER_LIMIT:
-            raise BadRequestError(f"The per-order limit can be at most ${self.MAX_PER_ORDER_LIMIT:,.0f}")
-        if daily > self.MAX_DAILY_LIMIT:
-            raise BadRequestError(f"The daily limit can be at most ${self.MAX_DAILY_LIMIT:,.0f}")
-        if per_order > daily:
-            raise BadRequestError("The per-order limit can't be higher than the daily limit")
-        updates = {"per_order_limit": per_order, "daily_limit": daily}
-        if payload.live_trading_enabled is not None:
-            updates["live_trading_enabled"] = payload.live_trading_enabled
-        updated = await self.user_db.update_by_id(user.id, **updates)
+        if payload.live_trading_enabled is None:
+            return self.trading_settings(user)
+        updated = await self.user_db.update_by_id(user.id, live_trading_enabled=payload.live_trading_enabled)
         await ChangeLogService(self.session).record(
             actor_id=user.id, entity_type="user", entity_id=user.id, action="trading_settings",
-            detail=f"live_trading={updated.live_trading_enabled}; per_order={per_order}; daily={daily}",
+            detail=f"live_trading={updated.live_trading_enabled}",
         )
         await self.session.commit()
         return self.trading_settings(updated)

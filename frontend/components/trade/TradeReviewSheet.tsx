@@ -334,6 +334,21 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
               swipeReset={swipeReset}
               onSwipe={handleSwipe}
               onRefresh={() => loadPreview()}
+              onClose={close}
+              onAligned={() => {
+                const preview = phase.preview;
+                // Nothing to trade, and the server has closed the update for this user.
+                dismiss(() =>
+                  onComplete({
+                    batch_id: 0,
+                    kind: preview.kind,
+                    status: 'completed',
+                    confirmed_at: null,
+                    orders: [],
+                    message: 'Your copy already matched the new targets. Nothing was traded.',
+                  }),
+                );
+              }}
             />
           )}
         </Animated.View>
@@ -364,6 +379,8 @@ interface ReviewViewProps {
   swipeReset: number;
   onSwipe: () => void;
   onRefresh: () => void;
+  onClose: () => void;
+  onAligned: () => void;
 }
 
 function ReviewView({
@@ -378,6 +395,8 @@ function ReviewView({
   swipeReset,
   onSwipe,
   onRefresh,
+  onClose,
+  onAligned,
 }: ReviewViewProps) {
   const [showChecks, setShowChecks] = useState(false);
   const blocking = preview.checks.filter((c) => !c.ok && c.blocking);
@@ -387,6 +406,24 @@ function ReviewView({
   const accounts = new Set(preview.orders.map((o) => o.account_label));
   const count = preview.orders.length;
   const lowTime = secondsLeft <= 20;
+
+  if (count === 0) {
+    // Nothing to buy or sell. A rebalance in this state is already done on the server.
+    const aligned = preview.checks.some((c) => c.code === 'ALREADY_ALIGNED');
+    const reason =
+      preview.checks.find((c) => c.code === 'ALREADY_ALIGNED' || (!c.ok && c.blocking))?.text ??
+      (preview.dropped.length ? preview.dropped.map((d) => `${d.ticker}: ${d.reason}`).join('\n') : null) ??
+      'There is nothing to buy or sell right now.';
+    return (
+      <>
+        <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: spacing.sm }} showsVerticalScrollIndicator={false}>
+          {header}
+          <NothingToTrade aligned={aligned} text={reason} />
+        </ScrollView>
+        <PrimaryButton title={aligned ? 'Done' : 'Close'} onPress={aligned ? onAligned : onClose} style={styles.wide} />
+      </>
+    );
+  }
 
   return (
     <>
@@ -510,6 +547,29 @@ function ReviewView({
       {!canConfirm && count > 0 && <PrimaryButton title="Check again" onPress={onRefresh} style={styles.wide} />}
       {footer}
     </>
+  );
+}
+
+/** A calm "all set" (or "nothing to do") state; the icon settles in with a small spring. */
+function NothingToTrade({ aligned, text }: { aligned: boolean; text: string }) {
+  const pop = useRef(new Animated.Value(prefersReducedMotion() ? 1 : 0.6)).current;
+  useEffect(() => {
+    if (aligned) haptic.success();
+    if (prefersReducedMotion()) return;
+    Animated.spring(pop, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 14, bounciness: 10 }).start();
+  }, []);
+  return (
+    <View style={styles.center}>
+      <Animated.View style={{ transform: [{ scale: pop }] }}>
+        <StateIcon
+          name={aligned ? 'checkmark-circle' : 'information-circle'}
+          tone={aligned ? colors.success : colors.textSecondary}
+          bg={aligned ? colors.tealSoft : colors.surfaceRaised}
+        />
+      </Animated.View>
+      <Text style={styles.headline}>{aligned ? 'Already lined up' : 'Nothing to trade'}</Text>
+      <Text style={styles.mutedCenter}>{text}</Text>
+    </View>
   );
 }
 

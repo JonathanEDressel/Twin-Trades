@@ -142,3 +142,65 @@ export interface AdminBrokerages {
 export interface AdminSettings {
   min_investment: string;
 }
+
+export interface AdminRebalanceChange {
+  ticker: string;
+  target_pct: string;
+  previous_target_pct: string | null;
+}
+
+export interface AdminRebalanceRow {
+  id: number;
+  portfolio_id: number;
+  portfolio_name: string | null;
+  status: string;
+  triggered_by: string | null;
+  created_at: string;
+  expires_at: string;
+  followers: number;
+  approved: number;
+  skipped: number;
+  waiting: number;
+  traded: number;
+  changes: AdminRebalanceChange[];
+}
+
+export interface PaginatedAdminRebalances {
+  events: AdminRebalanceRow[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface AdminSubscriptionRow {
+  id: number;
+  user: AdminUserRef;
+  plan: string;
+  product_id: string | null;
+  status: string;
+  amount_paid: string;
+  expires_at: string | null;
+  renews_to_product_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminAppleNotice {
+  notification_type: string;
+  subtype: string | null;
+  outcome: string;
+  received_at: string;
+  user: AdminUserRef | null;
+}
+
+export interface AdminSubscriptions {
+  by_status: Record<string, number>;
+  by_plan: Record<string, number>;
+  exempt_users: number;
+  renewing_soon: number;
+  subscriptions: AdminSubscriptionRow[];
+  total: number;
+  page: number;
+  page_size: number;
+  notices: AdminAppleNotice[];
+}

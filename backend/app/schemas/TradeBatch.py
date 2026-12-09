@@ -117,15 +117,9 @@ class TradeReceiptResponse(BaseModel):
 class TradingSettingsResponse(BaseModel):
     live_trading_enabled: bool
     sim_trading_enabled: bool   # set by an admin; read-only here
-    per_order_limit: Decimal
-    daily_limit: Decimal
-    max_per_order_limit: Decimal
-    max_daily_limit: Decimal
 
 
 class TradingSettingsPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     live_trading_enabled: bool | None = None
-    per_order_limit: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
-    daily_limit: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)

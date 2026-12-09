@@ -165,6 +165,7 @@ Subscription-exempt users pass these checks unconditionally.
 | Screen | File | Purpose |
 |---|---|---|
 | Portfolio Detail | `(app)/portfolio/[id].tsx` | Shows a specific portfolio's stats (return %, holdings count, created date), holdings list with target allocation percentages, and a "Leave Portfolio" button if the user is currently a member. |
+| Follow flow | `(app)/join/[id].tsx` | Subscription → account → amount → receipt. Steps slide in from the side they came from (fade only with Reduce Motion). Accounts that are read-only, already copy this portfolio, or simulated without the flag are shown but can't be picked. The amount accepts digits and cents only. Success shows the portfolio's picture, amount and orders sent, then opens the portfolio. |
 
 #### Change Password
 
@@ -187,6 +188,8 @@ Subscription-exempt users pass these checks unconditionally.
 | Portfolios | `admin/portfolios.tsx` | Paginated portfolio list with All / Public / Private chips and a pinned "New portfolio" (bottom sheet). Make public/private (`is_active`) or delete from each card; `portfolios/[id].tsx` edits details and holdings. |
 | Trades | `admin/trades.tsx`, `admin/trades/[id].tsx` | Order batches across users (last-7-days summary, status / Problems chips), drill-down into a batch's orders with each block or failure reason code. Users shown by username and id only. |
 | Brokerages | `admin/brokerages.tsx` | Linked and disconnected accounts per brokerage and recent link activity; account numbers as the stored last 4 only. |
+| Rebalances | `admin/rebalances.tsx` | Each update with an approved / skipped / no-answer bar, who sent it, time left and target changes (Open / Closed / All). Tap to open the portfolio. |
+| Subscriptions | `admin/subscriptions.tsx` | Paying, renewing within 7 days and exempt counts, plan split, purchases by status, recent App Store notices. |
 | System health | `admin/system.tsx` | Database check, scheduled jobs (next run, last run, last error), 24-hour and total counts, price and performance freshness. Refreshes every minute. |
 | Settings | `admin/settings.tsx` | `min_investment` (edit in a sheet) and the server's feature switches and price provider (read-only). |
 | Changelog | `admin/changelog.tsx` | Paginated audit log of all admin actions (create/update/delete events on users and portfolios). Each entry shows actor, entity type/ID, action, detail string, and timestamp. |
@@ -318,7 +321,10 @@ Immutable log of all login attempts (success and failure) with IP and user agent
 5. User's Dashboard now shows the portfolio card.
 6. To leave, user taps "Leave" on the detail screen — `DELETE /portfolios/{id}/leave`. `left_at` is set.
 7. The minimum to start is the `min_investment` app setting (default $100, `GET/PUT /admin/settings`). Adding money (`add_funds`) buys toward targets without selling; withdrawing (`withdraw`) sells part of the copy starting with the most overweight positions and leaves the cash in the account. Both need at least $10, go through preview + swipe, and only ever touch the copy's own `membership_positions`. A withdrawal of 95% or more is refused with `WITHDRAW_ALL` (use a full sell). With several copies of one portfolio, `brokerage_connection_id` picks which.
-8. Leaving (or being removed, or deleting the account) cancels the user's previewed batches and deferred orders for that portfolio (`OrderGateway.cancel_open_orders`); `OrderGateway` also refuses buys for a copy that has left and every order for an inactive or deleted user. To sell the copy's shares, use a `full_sell` preview and confirm; a completed full sell sets `left_at` itself.
+8. Leaving (or being removed, or deleting the account) cancels the user's previewed batches and deferred orders for that portfolio (`OrderGateway.cancel_open_orders`); `OrderGateway` also refuses buys for a copy that has left and every order for an inactive or deleted user. Deleting the account also ends all of its copies. To sell the copy's shares, use a `full_sell` preview and confirm; `left_at` is set once every sale has **filled** (not merely been accepted), so a sale the broker cancels leaves the copy open with its shares.
+9. Shares already on their way out (sells submitted but not filled, or confirmed but not sent) are excluded from what a copy can sell (`OrderGateway.open_sell_units`), in previews and at placement.
+10. A start (`initial_buy`) where nothing went through closes the new copy and zeroes its `allocated_amount`; a failed add or withdrawal is reversed (`OrderGateway._undo_amounts`). A cancelled order's partial fill is still recorded in the copy's positions.
+11. When a copy has more than $50,000 put in across all followers' open copies, `GET /portfolios/{id}` returns `community_invested` (rounded to the nearest $1,000, else null) and the detail screen shows it.
 
 ### Rebalancing
 Rebalancing brings a user's actual brokerage holdings back into alignment with the portfolio's target allocations.
@@ -328,7 +334,7 @@ Rebalancing brings a user's actual brokerage holdings back into alignment with t
 3. A `RebalanceEvent` is created with `status = pending_confirmation` and `expires_at = now + 72 hours`.
 4. Push/email/SMS notifications fan out to all currently enrolled users with the deep link.
 5. Each user sees the pending rebalance on their Dashboard. They can **Confirm** or **Reject** it. A newer rebalance of the same portfolio expires the older pending one, and a confirm is refused (`409 BATCH_EXPIRED`) once its event is no longer pending.
-6. **Confirm**: `POST /trades/preview` (`kind: rebalance`, `rebalance_event_id`) then `POST /trades/confirm`. The user's decision is recorded when the batch is confirmed. The old `POST /rebalances/{id}/confirm` returns `410 PREVIEW_REQUIRED`.
+6. **Confirm**: `POST /trades/preview` (`kind: rebalance`, `rebalance_event_id`) then `POST /trades/confirm`. The user's decision is recorded when the batch is confirmed. If every copy already matches the new targets (all prices known, nothing dropped), the preview records the decision itself and returns an `ALREADY_ALIGNED` check with no orders; the app shows "Already lined up" and a Done button. The old `POST /rebalances/{id}/confirm` returns `410 PREVIEW_REQUIRED`.
 7. **Reject** (`POST /rebalances/{id}/reject`): the user's decision → `rejected`. No trades are placed. Rejecting after confirming is `409`.
 8. If neither action is taken within 72 hours, the `PendingRebalances` job sets status → `expired`.
 9. The rebalance is per-portfolio but the confirmation/rejection is per-user — each enrolled user decides independently whether to participate.
@@ -347,12 +353,12 @@ Rebalancing brings a user's actual brokerage holdings back into alignment with t
 ### Trade Execution (swipe-to-commit, LEGAL.md C)
 No order is ever placed without the user approving that exact batch.
 
-1. **Preview** — `POST /trades/preview` plans the orders (`helper/OrderPlanning.py`, all `Decimal`), runs the checks (live-trading switch, per-order and daily limits, shares held by this copy, buying power less cash already set aside for confirmed buys still waiting in that account) and returns the orders, the checks, the disclaimer text and a single-use `batch_token` (120 s; `null` when a blocking check failed).
+1. **Preview** — `POST /trades/preview` plans the orders (`helper/OrderPlanning.py`, all `Decimal`), runs the checks (live-trading switch, shares held by this copy (less any already being sold), buying power less cash already set aside for confirmed buys still waiting in that account) and returns the orders, the checks, the disclaimer text and a single-use `batch_token` (120 s; `null` when a blocking check failed).
 2. **Confirm** — `POST /trades/confirm { batch_token, acknowledged: true }` with `X-Step-Up-Token`. The batch is claimed atomically (`previewed` and unexpired only), its payload hash re-checked, a `user_confirmations` row written, then handed to `OrderGateway`.
-3. **Place** — `services/OrderGateway.py` is the **only** code allowed to call `adapter.place_order` (a test enforces this). It re-checks everything at placement time, places sells before buys (buys that need sale proceeds are `deferred` and retried), refuses short sales, writes each trade as `submitting` before the broker call, and audits every attempt in `brokerage_audit_logs`.
+3. **Place** — `services/OrderGateway.py` is the **only** code allowed to call `adapter.place_order` (a test enforces this). It re-checks everything at placement time, places sells before buys (buys that need sale proceeds are `deferred` and retried by the job, or, in a user-present account, the next time the user approves a batch there), refuses short sales, writes each trade as `submitting` before the broker call, and audits every attempt in `brokerage_audit_logs`.
 4. **Receipt** — `GET /trades/batches/{id}`.
 
-Per-user trading settings: `sim_trading_enabled` (off by default; only an admin changes it, through `PATCH /admin/users/{id}`; without it the simulated broker is hidden and its orders are refused with `SIM_TRADING_OFF` / `sim_trading_off`), `live_trading_enabled` (off by default, real-money brokers only), `per_order_limit` (default $5,000, max $100,000) and `daily_limit` (default $25,000, max $250,000). `GET/PUT /users/me/trading`; the PUT needs step-up. Adapters return `{ broker_order_id, status, filled_price }` and receive decrypted credentials from `build_creds`.
+Per-user trading settings: `sim_trading_enabled` (off by default; only an admin changes it, through `PATCH /admin/users/{id}`; without it the simulated broker is hidden and its orders are refused with `SIM_TRADING_OFF` / `sim_trading_off`), and `live_trading_enabled` (off by default, real-money brokers only). There are no per-order or daily dollar limits (removed in migration `f1a3c5e7b9d2`); approving each batch is the control. `GET/PUT /users/me/trading`; the PUT needs step-up. Adapters return `{ broker_order_id, status, filled_price }` and receive decrypted credentials from `build_creds`.
 
 ### Congress Trackers (`app/congress`)
 1. `CongressFetch.fetch_congress` (every `CONGRESS_FETCH_HOURS`, only when `CONGRESS_FETCH_ENABLED`; Senate only when `CONGRESS_SENATE_ENABLED`) pulls new House (and Senate) filings, parses them, then `TrackerService.refresh_all` re-estimates every congress portfolio.
@@ -401,7 +407,7 @@ All jobs are scheduled via APScheduler and run server-side.
 | Job | Schedule | Purpose |
 |---|---|---|
 | `PendingRebalances.expire_pending_rebalances` | Every 5 minutes | Marks rebalance events and previewed trade batches past `expires_at` as `expired`. |
-| `ReconcileOrders.reconcile_orders` | Every 5 minutes | Updates `submitted` trades from the broker's order status; trades stuck in `submitting` for 10+ minutes become `failed` (`outcome_unknown_check_brokerage`). |
+| `ReconcileOrders.reconcile_orders` | Every 5 minutes | Updates `submitted` trades from the broker's order status; trades stuck in `submitting` for 10+ minutes become `failed` (`outcome_unknown_check_brokerage`); batches left `confirmed`/`executing` for 30+ minutes get their unsent orders failed (`not_placed`); deferred buys are retried (only batches that have some). |
 | `PortfolioSync.sync_portfolio_returns` | Daily at 22:15 UTC | Refreshes price histories, then simulates each portfolio's past year against SPY (`PerformanceService`) and stores the result. Single-flight; off unless `PERFORMANCE_SYNC_ENABLED`. |
 | `SnapshotValues.snapshot_portfolio_values` | Daily at 23:59 UTC | Computes end-of-day NAV for each active portfolio and inserts a `PortfolioSnapshot` record (used for performance charts). |
 | `RefreshBrokerageTokens.refresh_expiring_tokens` | Every 6 hours | Refreshes OAuth tokens of linked (not revoked) connections expiring within 1 hour (`BrokerageService.refresh_expiring_tokens`); a failed refresh is logged and skipped. Single-flight. |
@@ -485,8 +491,8 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 |---|---|---|---|
 | GET | `/users/me` | Bearer | Fetch own profile |
 | PATCH | `/users/me` | Bearer | Update own profile |
-| GET | `/users/me/trading` | Bearer | Live-trading switch and limits |
-| PUT | `/users/me/trading` | Bearer + step-up | Change live-trading switch and limits |
+| GET | `/users/me/trading` | Bearer | Live-trading and simulated-trading switches |
+| PUT | `/users/me/trading` | Bearer + step-up | Turn live trading on or off |
 | DELETE | `/users/me` | Bearer | Delete own account |
 
 ### Portfolios — `/portfolios`
@@ -494,7 +500,7 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 |---|---|---|---|---|
 | GET | `/portfolios/marketplace` | Bearer | Yes | List joinable portfolios |
 | GET | `/portfolios/mine` | Bearer | No | List user's current portfolios |
-| GET | `/portfolios/{id}` | Bearer | No | Portfolio detail, plus `min_investment` and the user's own copies (`my_copies`: amount put in, cost of shares held) |
+| GET | `/portfolios/{id}` | Bearer | No | Portfolio detail, plus `min_investment`, the user's own copies (`my_copies`: amount put in, cost of shares held) and `community_invested` (over $50k only, nearest $1,000) |
 | GET | `/portfolios/{id}/performance` | Bearer | No | Hypothetical past-year performance vs SPY with its label (404 until computed) |
 | POST | `/portfolios/join` | Bearer | Yes | Join a portfolio |
 | DELETE | `/portfolios/{id}/leave` | Bearer | No | Leave a portfolio |
@@ -555,6 +561,8 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | GET | `/admin/trades/summary?days=` | admin | Batches by status, problem orders by reason, trades by status (1–90 days) |
 | GET | `/admin/system` | admin | Database check, scheduled jobs, feature switches, price provider, headline counts (no secrets) |
 | GET | `/admin/brokerages` | admin | Connections per brokerage and the latest 25 links/disconnects (masked last 4, no tokens or account names) |
+| GET | `/admin/rebalances?open=` | admin | Portfolio updates, newest first: followers when sent, approved / skipped / no answer, traded, target changes |
+| GET | `/admin/subscriptions?status=` | admin | Counts by status and plan, renewing within 7 days, exempt users, purchases list and the latest 25 App Store notices (no transaction ids) |
 
 ### Admin congress — `/admin/congress` (role: `admin` or `ultimate_admin`)
 | Method | Path | Purpose |

@@ -83,14 +83,8 @@ export interface TradingSettings {
   live_trading_enabled: boolean;
   /** Set by an admin; read-only for the user. */
   sim_trading_enabled: boolean;
-  per_order_limit: string;
-  daily_limit: string;
-  max_per_order_limit: string;
-  max_daily_limit: string;
 }
 
 export interface TradingSettingsUpdate {
   live_trading_enabled?: boolean;
-  per_order_limit?: string;
-  daily_limit?: string;
 }

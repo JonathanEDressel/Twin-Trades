@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.controllers.PortfolioDbContext import PortfolioDbContext
 from app.controllers.SubscriptionDbContext import SubscriptionDbContext
@@ -69,7 +69,24 @@ class PortfolioService:
         from app.helper.AppSettings import min_investment
         response.min_investment = await min_investment(self.session)
         response.my_copies = await self._my_copies(user_id, portfolio_id)
+        response.community_invested = await self._community_invested(portfolio_id)
         return response
+
+    # Shown on a portfolio once followers have put more than this into it, rounded.
+    COMMUNITY_THRESHOLD = Decimal("50000")
+
+    async def _community_invested(self, portfolio_id: int) -> Decimal | None:
+        """Money followers have directed into open copies, to the nearest $1,000, or None
+        at or below the threshold (small totals would say too much about a few people)."""
+        from sqlalchemy import func, select
+        total = (await self.session.execute(
+            select(func.coalesce(func.sum(UserPortfolio.allocated_amount), 0))
+            .where(UserPortfolio.portfolio_id == portfolio_id, UserPortfolio.left_at.is_(None))
+        )).scalar_one()
+        total = Decimal(str(total or 0))
+        if total <= self.COMMUNITY_THRESHOLD:
+            return None
+        return (total / 1000).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * 1000
 
     async def performance(self, portfolio_id: int, user_id: int | None = None) -> dict:
         portfolio = (await self.portfolio_db.find_visible(portfolio_id, user_id) if user_id is not None

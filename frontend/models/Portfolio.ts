@@ -36,6 +36,8 @@ export interface Portfolio {
   min_investment?: string | null;
   /** Detail only: the signed-in user's own copies. */
   my_copies?: MyCopy[];
+  /** Detail only: what members have put in, to the nearest $1,000; only above $50,000. */
+  community_invested?: string | null;
 }
 
 export interface MyCopy {

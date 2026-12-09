@@ -30,6 +30,7 @@ import { duration, easing, haptic, prefersReducedMotion, NATIVE_DRIVER } from '@
 import { formatCurrency } from '@/helpers/formatters';
 import { BrokerageConnection } from '@/models/Brokerage';
 import { PortfolioHolding } from '@/models/Portfolio';
+import { PortfolioAvatar } from '@/components/portfolio/PortfolioCard';
 import { PreviewRequest, TradeReceipt } from '@/models/TradeBatch';
 import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
 
@@ -45,7 +46,21 @@ const BROKERAGE_LABELS: Record<string, string> = {
 };
 
 const DEFAULT_MIN_INVESTMENT = 100;
-const QUICK_AMOUNTS = [250, 500, 1000];
+const QUICK_AMOUNTS = [500, 1000, 5000];
+
+/** Digits and one decimal point, at most 2 decimals and $999,999,999. */
+function cleanAmount(text: string): string {
+  const digits = text.replace(/[^0-9.]/g, '');
+  const [whole, ...rest] = digits.split('.');
+  const cents = rest.join('').slice(0, 2);
+  const w = whole.replace(/^0+(?=\d)/, '').slice(0, 9);
+  return rest.length ? `${w || '0'}.${cents}` : w;
+}
+
+function accountLabel(conn: BrokerageConnection): string {
+  const name = conn.brokerage_name ?? BROKERAGE_LABELS[conn.brokerage_slug] ?? conn.brokerage_slug;
+  return conn.account_number_masked ? `${name} ${conn.account_number_masked}` : name;
+}
 
 export default function JoinFlowScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -53,7 +68,15 @@ export default function JoinFlowScreen() {
   const qc = useQueryClient();
   const { user } = useAuthStore();
 
-  const [step, setStep] = useState<Step>('subscription');
+  const [step, setStepState] = useState<Step>('subscription');
+  // Which way the next step slides in: forward from the right, back from the left.
+  const direction = useRef<1 | -1>(1);
+  const ORDER: Step[] = ['subscription', 'plan-full', 'brokerage', 'invest', 'success'];
+  function setStep(next: Step) {
+    direction.current = ORDER.indexOf(next) < ORDER.indexOf(step) ? -1 : 1;
+    if (next !== step) haptic.select();
+    setStepState(next);
+  }
   const [selectedConnectionId, setSelectedConnectionId] = useState<number | null>(null);
   const [investAmount, setInvestAmount] = useState('');
   const [reviewRequest, setReviewRequest] = useState<PreviewRequest | null>(null);
@@ -114,14 +137,22 @@ export default function JoinFlowScreen() {
     }
   }, [subscription, loadingSub, entitlement, loadingEntitlement, portfolio, loadingPortfolio, user]);
 
-  // After returning from OAuth, the brokerage connections list will refresh.
-  // If a new connection appeared, auto-select it.
+  /** Why an account can't start this portfolio (the server would refuse it), or null. */
+  function unusable(conn: BrokerageConnection): string | null {
+    if (conn.can_trade === false) return 'Read-only: this account can’t place orders';
+    if (portfolio?.my_copies?.some((c) => c.brokerage_connection_id === conn.id)) return 'Already following in this account';
+    if (conn.brokerage_slug === 'simulated' && !user?.sim_trading_enabled) return 'Simulated trading is off for you';
+    return null;
+  }
+  const usable = brokerages.filter((c: BrokerageConnection) => unusable(c) === null);
+  const selectedConnection = brokerages.find((c: BrokerageConnection) => c.id === selectedConnectionId) ?? null;
+
+  // Pick the first account that can buy (and again when the list changes, e.g. after linking).
   useEffect(() => {
-    if (step !== 'brokerage' || brokerages.length === 0) return;
-    if (selectedConnectionId == null) {
-      setSelectedConnectionId(brokerages[0].id);
-    }
-  }, [brokerages, step]);
+    if (step !== 'brokerage') return;
+    if (selectedConnection && unusable(selectedConnection) === null) return;
+    setSelectedConnectionId(usable[0]?.id ?? null);
+  }, [brokerages, step, portfolio]);
 
   function openReview() {
     if (selectedConnectionId == null) return;
@@ -255,7 +286,7 @@ export default function JoinFlowScreen() {
       <View style={styles.fill}>
         <Screen back={false}>
           <StepHeader index={stepIndex} total={flow.length} portfolioName={portfolio.name} />
-          <Reveal key="subscription">
+          <StepIn key="subscription" direction={direction.current}>
             <Text style={styles.stepTitle}>Choose a plan</Text>
             <Text style={styles.stepSubtitle}>
               An active subscription is needed to follow a portfolio's holdings.
@@ -304,7 +335,7 @@ export default function JoinFlowScreen() {
             )}
 
             {purchasing && <ActivityIndicator color={colors.textPrimary} style={{ marginTop: spacing.md }} />}
-          </Reveal>
+          </StepIn>
         </Screen>
         {toastView}
       </View>
@@ -317,7 +348,7 @@ export default function JoinFlowScreen() {
     const slots = entitlement?.slots ?? 0;
     return (
       <Screen footer={<PrimaryButton title="See plans" onPress={() => router.push('/(app)/settings/subscription')} />}>
-        <Reveal key="plan-full" style={styles.centered}>
+        <StepIn key="plan-full" direction={direction.current} style={styles.centered}>
           <View style={[styles.bigIcon, { backgroundColor: colors.warningSoft }]}>
             <Ionicons name="albums-outline" size={30} color={colors.warning} />
           </View>
@@ -327,7 +358,7 @@ export default function JoinFlowScreen() {
             follow {entitlement?.used}. Upgrade to follow {portfolio?.name ?? 'this one'} too, or leave a portfolio
             first.
           </Text>
-        </Reveal>
+        </StepIn>
       </Screen>
     );
   }
@@ -350,32 +381,40 @@ export default function JoinFlowScreen() {
         <Screen
           back={false}
           footer={
-            <PrimaryButton title="Continue" disabled={selectedConnectionId === null} onPress={() => setStep('invest')} />
+            <PrimaryButton
+              title="Continue"
+              disabled={!selectedConnection || unusable(selectedConnection) !== null}
+              onPress={() => setStep('invest')}
+            />
           }
         >
           <StepHeader index={stepIndex} total={flow.length} portfolioName={portfolio.name} />
-          <Reveal key="brokerage">
+          <StepIn key="brokerage" direction={direction.current}>
             <Text style={styles.stepTitle}>Which account should buy?</Text>
             <Text style={styles.stepSubtitle}>
-              Pick a connected brokerage account or link a new one. Each portfolio needs at least{' '}
-              {formatCurrency(MIN_INVESTMENT)}.
+              {brokerages.length === 0
+                ? 'Link the brokerage account the shares should be bought in. You approve every order.'
+                : `Pick a connected brokerage account or link a new one. You'll need at least ${formatCurrency(MIN_INVESTMENT)} there.`}
             </Text>
 
             {brokerages.length > 0 && (
               <View style={{ gap: spacing.sm }}>
                 {brokerages.map((conn: BrokerageConnection, i: number) => {
                   const isSelected = selectedConnectionId === conn.id;
+                  const why = unusable(conn);
                   return (
                     <Reveal key={conn.id} delay={i * 50}>
                       <PressableScale
-                        style={[styles.connRow, isSelected && styles.connRowSelected]}
+                        style={[styles.connRow, isSelected && styles.connRowSelected, why !== null && styles.connRowOff]}
                         scaleTo={0.985}
+                        disabled={why !== null}
                         onPress={() => {
                           if (!isSelected) haptic.select();
                           setSelectedConnectionId(conn.id);
                         }}
                         accessibilityRole="radio"
-                        accessibilityState={{ checked: isSelected }}
+                        accessibilityState={{ checked: isSelected, disabled: why !== null }}
+                        accessibilityHint={why ?? undefined}
                       >
                         <View style={styles.connIcon}>
                           <Ionicons name="business-outline" size={18} color={colors.textSecondary} />
@@ -390,13 +429,15 @@ export default function JoinFlowScreen() {
                               {conn.account_number_masked ? ` ${conn.account_number_masked}` : ''}
                             </Text>
                           )}
-                          {conn.can_trade === false && (
-                            <Badge label="Read-only" tone="warning" style={{ marginTop: 6 }} />
-                          )}
+                          {why !== null && <Text style={styles.connWhy}>{why}</Text>}
                         </View>
-                        <View style={[styles.radio, isSelected && styles.radioOn]}>
-                          {isSelected && <View style={styles.radioDot} />}
-                        </View>
+                        {why === null ? (
+                          <View style={[styles.radio, isSelected && styles.radioOn]}>
+                            {isSelected && <RadioDot />}
+                          </View>
+                        ) : (
+                          <Ionicons name="remove-circle-outline" size={20} color={colors.textFaint} />
+                        )}
                       </PressableScale>
                     </Reveal>
                   );
@@ -429,7 +470,7 @@ export default function JoinFlowScreen() {
                 </ListGroup>
               </>
             )}
-          </Reveal>
+          </StepIn>
         </Screen>
         {toastView}
       </View>
@@ -462,7 +503,7 @@ export default function JoinFlowScreen() {
             portfolioName={portfolio.name}
             onBack={() => setStep('brokerage')}
           />
-          <Reveal key="invest">
+          <StepIn key="invest" direction={direction.current}>
             <Text style={styles.stepTitle}>How much to invest?</Text>
             <Text style={styles.stepSubtitle}>
               Minimum {formatCurrency(MIN_INVESTMENT)}. The money is split across the holdings by their target
@@ -480,7 +521,7 @@ export default function JoinFlowScreen() {
                   placeholderTextColor={colors.textFaint}
                   selectionColor={colors.accent}
                   value={investAmount}
-                  onChangeText={setInvestAmount}
+                  onChangeText={(t) => setInvestAmount(cleanAmount(t))}
                   returnKeyType="done"
                   accessibilityLabel="Amount to invest, in dollars"
                   autoFocus
@@ -515,6 +556,21 @@ export default function JoinFlowScreen() {
               )}
             </View>
 
+            {selectedConnection && (
+              <PressableScale
+                onPress={() => setStep('brokerage')}
+                style={styles.fromRow}
+                accessibilityRole="button"
+                accessibilityLabel={`Buying in ${accountLabel(selectedConnection)}. Change account`}
+              >
+                <Ionicons name="business-outline" size={16} color={colors.textMuted} />
+                <Text style={styles.fromText} numberOfLines={1}>
+                  From <Text style={styles.fromStrong}>{accountLabel(selectedConnection)}</Text>
+                </Text>
+                <Text style={styles.fromChange}>Change</Text>
+              </PressableScale>
+            )}
+
             {portfolio.holdings.length > 0 && (
               <>
                 <SectionLabel>How it's split</SectionLabel>
@@ -527,14 +583,14 @@ export default function JoinFlowScreen() {
                       <Text style={styles.tickerText}>{h.ticker}</Text>
                       <Text style={styles.pctText}>{parseFloat(h.target_pct).toFixed(1)}%</Text>
                       <Text style={[styles.amtText, parsedAmount <= 0 && { color: colors.textFaint }]}>
-                        ${getAllocation(h)}
+                        {formatCurrency(getAllocation(h))}
                       </Text>
                     </View>
                   ))}
                 </View>
               </>
             )}
-          </Reveal>
+          </StepIn>
         </Screen>
 
         <TradeReviewSheet
@@ -552,32 +608,48 @@ export default function JoinFlowScreen() {
   // ── STEP: success ──────────────────────────────────────────────────────────
 
   if (step === 'success') {
+    const invested = receipt?.orders
+      .filter((o) => o.action === 'buy' && (o.status === 'filled' || o.status === 'submitted'))
+      .reduce((sum, o) => sum + (Number(o.est_amount) || 0), 0);
+    const placed = receipt?.orders.filter((o) => o.status === 'filled' || o.status === 'submitted').length ?? 0;
+    const allPlaced = receipt != null && placed === receipt.orders.length;
     return (
       <Screen
         back={false}
-        footer={<PrimaryButton title="Continue" onPress={() => router.replace('/(app)/(tabs)/marketplace')} />}
+        footer={
+          <>
+            <PrimaryButton title="View portfolio" onPress={() => router.replace(`/portfolio/${portfolioId}`)} />
+            <PrimaryButton
+              title="Back to Home"
+              variant="ghost"
+              onPress={() => router.replace('/(app)/(tabs)')}
+              style={{ marginTop: spacing.xs }}
+            />
+          </>
+        }
       >
-        <Reveal style={styles.centered}>
-          <SuccessBadge letter={portfolio.name.charAt(0).toUpperCase()} />
-          <Text style={[styles.stepTitle, styles.centerText]}>{portfolio.name}</Text>
+        <StepIn key="success" direction={1} style={styles.centered}>
+          <SuccessBadge tone={allPlaced ? 'success' : 'warning'}>
+            <PortfolioAvatar portfolio={portfolio} size={80} />
+          </SuccessBadge>
+          <Text style={[styles.stepTitle, styles.centerText]}>
+            {allPlaced ? `You're following ${portfolio.name}` : `${portfolio.name}: some orders need attention`}
+          </Text>
           <Text style={[styles.stepSubtitle, styles.centerText]}>
             {receipt?.message ?? 'Your orders were sent to your brokerage.'}
           </Text>
-        </Reveal>
+        </StepIn>
 
-        {portfolio.holdings.length > 0 && (
-          <Reveal delay={180}>
-            <SectionLabel>Holdings</SectionLabel>
-            <View style={styles.splitList}>
-              {portfolio.holdings.map((h: PortfolioHolding, i: number) => (
-                <View key={h.id} style={[styles.splitRow, i === portfolio.holdings.length - 1 && styles.splitRowLast]}>
-                  <Text style={styles.tickerText}>{h.ticker}</Text>
-                  <Text style={styles.amtText}>{parseFloat(h.target_pct).toFixed(1)}%</Text>
-                </View>
-              ))}
-            </View>
-          </Reveal>
-        )}
+        <Reveal delay={220}>
+          <View style={styles.summary}>
+            <SummaryRow label="Invested" value={invested ? `about ${formatCurrency(invested)}` : '—'} />
+            {selectedConnection && <SummaryRow label="Account" value={accountLabel(selectedConnection)} />}
+            <SummaryRow label="Orders sent" value={receipt ? `${placed} of ${receipt.orders.length}` : '—'} last />
+          </View>
+          <Text style={styles.successNote}>
+            Fills show up in Activity. When this portfolio changes, you'll be asked to approve the new trades.
+          </Text>
+        </Reveal>
       </Screen>
     );
   }
@@ -640,21 +712,100 @@ function StepHeader({
   );
 }
 
-/** The portfolio's letter in a circle that pops in, with a small tick badge. */
-function SuccessBadge({ letter }: { letter: string }) {
-  const pop = useRef(new Animated.Value(prefersReducedMotion() ? 1 : 0)).current;
+/** A step's content sliding in from the side it came from (fade only with Reduce Motion). */
+function StepIn({
+  children,
+  direction,
+  style,
+}: {
+  children: React.ReactNode;
+  direction: 1 | -1;
+  style?: object;
+}) {
+  const reduced = prefersReducedMotion();
+  const t = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    haptic.success();
-    if (prefersReducedMotion()) return;
-    Animated.spring(pop, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 10, bounciness: 10 }).start();
+    const anim = Animated.timing(t, {
+      toValue: 1,
+      duration: reduced ? duration.fast : duration.slow,
+      easing: easing.out,
+      useNativeDriver: NATIVE_DRIVER,
+    });
+    anim.start();
+    return () => anim.stop();
   }, []);
+  const slide = reduced ? 0 : 36 * direction;
   return (
-    <Animated.View style={[styles.successAvatar, { opacity: pop, transform: [{ scale: pop }] }]}>
-      <Text style={styles.successLetter}>{letter}</Text>
-      <View style={styles.successTick}>
-        <Ionicons name="checkmark" size={16} color={colors.onLight} />
-      </View>
+    <Animated.View
+      style={[
+        style,
+        { opacity: t, transform: [{ translateX: t.interpolate({ inputRange: [0, 1], outputRange: [slide, 0] }) }] },
+      ]}
+    >
+      {children}
     </Animated.View>
+  );
+}
+
+/** The selected radio's dot springs in. */
+function RadioDot() {
+  const pop = useRef(new Animated.Value(prefersReducedMotion() ? 1 : 0.3)).current;
+  useEffect(() => {
+    if (prefersReducedMotion()) return;
+    Animated.spring(pop, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 24, bounciness: 12 }).start();
+  }, []);
+  return <Animated.View style={[styles.radioDot, { transform: [{ scale: pop }] }]} />;
+}
+
+function SummaryRow({ label, value, last }: { label: string; value: string; last?: boolean }) {
+  return (
+    <View style={[styles.summaryRow, !last && styles.summaryBorder]}>
+      <Text style={styles.summaryLabel}>{label}</Text>
+      <Text style={styles.summaryValue} numberOfLines={1}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+/** The portfolio's picture pops in, a ring ripples out once, then a tick lands on it. */
+function SuccessBadge({ children, tone }: { children: React.ReactNode; tone: 'success' | 'warning' }) {
+  const reduced = prefersReducedMotion();
+  const pop = useRef(new Animated.Value(reduced ? 1 : 0)).current;
+  const ring = useRef(new Animated.Value(reduced ? 1 : 0)).current;
+  const tick = useRef(new Animated.Value(reduced ? 1 : 0)).current;
+  useEffect(() => {
+    if (tone === 'success') haptic.success();
+    else haptic.error();
+    if (reduced) return;
+    Animated.sequence([
+      Animated.spring(pop, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 10, bounciness: 10 }),
+      Animated.parallel([
+        Animated.timing(ring, { toValue: 1, duration: 700, easing: easing.out, useNativeDriver: NATIVE_DRIVER }),
+        Animated.spring(tick, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 16, bounciness: 14 }),
+      ]),
+    ]).start();
+  }, []);
+  const color = tone === 'success' ? colors.success : colors.warning;
+  return (
+    <View style={styles.successWrap}>
+      <Animated.View
+        style={[
+          styles.successRing,
+          { borderColor: color },
+          {
+            opacity: ring.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 0.6, 0] }),
+            transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [1, 1.6] }) }],
+          },
+        ]}
+      />
+      <Animated.View style={[styles.successAvatar, { opacity: pop, transform: [{ scale: pop }] }]}>
+        {children}
+        <Animated.View style={[styles.successTick, { backgroundColor: color, transform: [{ scale: tick }] }]}>
+          <Ionicons name={tone === 'success' ? 'checkmark' : 'alert'} size={16} color={colors.onLight} />
+        </Animated.View>
+      </Animated.View>
+    </View>
   );
 }
 
@@ -713,6 +864,37 @@ const styles = StyleSheet.create({
     gap: spacing.sm + 4,
   },
   connRowSelected: { borderColor: colors.accent, backgroundColor: colors.surfaceRaised },
+  connRowOff: { opacity: 0.55 },
+  connWhy: { ...typography.caption, color: colors.warning, marginTop: 4 },
+  fromRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    alignSelf: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    marginBottom: spacing.sm,
+    maxWidth: '100%',
+  },
+  fromText: { ...typography.caption, color: colors.textMuted, flexShrink: 1 },
+  fromStrong: { color: colors.textPrimary, fontWeight: '600' },
+  fromChange: { ...typography.caption, color: colors.accent, fontWeight: '700' },
+  summary: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+  },
+  summaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 13, gap: spacing.md },
+  summaryBorder: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.borderStrong },
+  summaryLabel: { ...typography.callout, color: colors.textMuted },
+  summaryValue: { ...typography.callout, ...typography.number, color: colors.textPrimary, fontWeight: '600', flexShrink: 1 },
+  successNote: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginTop: spacing.md, lineHeight: 18 },
   connIcon: {
     width: 36,
     height: 36,
@@ -791,18 +973,16 @@ const styles = StyleSheet.create({
   },
 
   // Success step
+  successWrap: { width: 96, height: 96, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.lg },
+  successRing: { position: 'absolute', width: 96, height: 96, borderRadius: 48, borderWidth: 2 },
   successAvatar: {
     width: 88,
     height: 88,
     borderRadius: 44,
     backgroundColor: colors.surfaceRaised,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: spacing.lg,
   },
-  successLetter: { fontSize: 38, fontWeight: '700', color: colors.textPrimary },
   successTick: {
     position: 'absolute',
     right: -2,
@@ -810,7 +990,6 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: colors.success,
     borderWidth: 3,
     borderColor: colors.background,
     alignItems: 'center',
