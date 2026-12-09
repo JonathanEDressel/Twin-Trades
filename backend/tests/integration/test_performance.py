@@ -77,7 +77,7 @@ async def test_daily_run_stores_hypothetical_performance(client, session):
     assert row.basis == "holdings_history" and row.reliable and row.full_period
     assert row.return_pct == Decimal("20.00") and row.benchmark_pct == Decimal("10.00")
     await session.refresh(portfolio)
-    assert portfolio.return_1y is None or portfolio.return_1y == Decimal("20.00")
+    assert portfolio.return_1y == Decimal("20.00")  # a full-year run fills the 1y figure
     assert portfolio.return_1m == Decimal("0.00") and portfolio.total_return_pct == Decimal("20.00")
 
     user = User(email=f"{uuid.uuid4().hex[:8]}@twintrades.dev", username=f"u{uuid.uuid4().hex[:8]}", password_hash="x")

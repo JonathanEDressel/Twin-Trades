@@ -88,7 +88,13 @@ function TrackerCard({ portfolio }: { portfolio: Portfolio }) {
       accessibilityLabel={`${portfolio.name}, ${meta}`}
     >
       {portfolio.source === 'congress' ? (
-        <MemberAvatar name={t?.label ?? portfolio.name} party={t?.party} photoUrl={t?.photo_url} size={50} />
+        <MemberAvatar
+          name={t?.label ?? portfolio.name}
+          party={t?.party}
+          photoUrl={t?.photo_url}
+          imageUrl={portfolio.icon_url}
+          size={50}
+        />
       ) : (
         <PortfolioAvatar portfolio={portfolio} size={56} />
       )}

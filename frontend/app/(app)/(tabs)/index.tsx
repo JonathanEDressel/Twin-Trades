@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Image, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -9,6 +9,7 @@ import { PendingRebalance } from '@/models/RebalanceEvent';
 import { TradeReceipt } from '@/models/TradeBatch';
 import { Portfolio } from '@/models/Portfolio';
 import { RebalanceConfirmSheet } from '@/components/portfolio/RebalanceConfirmSheet';
+import { PortfolioAvatar } from '@/components/portfolio/PortfolioCard';
 import { Screen, SectionLabel } from '@/components/ui/Screen';
 import { Card, Badge, Callout } from '@/components/ui/Card';
 import { PressableScale } from '@/components/ui/PressableScale';
@@ -41,25 +42,13 @@ function formatReturn(val: string | null): { label: string; color: string } {
   };
 }
 
-function PortfolioAvatar({ portfolio }: { portfolio: Portfolio }) {
-  const [failed, setFailed] = useState(false);
-  if (portfolio.icon_url && !failed) {
-    return <Image source={{ uri: portfolio.icon_url }} style={styles.avatar} onError={() => setFailed(true)} />;
-  }
-  return (
-    <View style={[styles.avatar, styles.avatarFallback]}>
-      <Text style={styles.avatarText}>{portfolio.name.charAt(0).toUpperCase()}</Text>
-    </View>
-  );
-}
-
 function PortfolioRow({ portfolio, onPress }: { portfolio: Portfolio; onPress: () => void }) {
   const ret = formatReturn(portfolio.total_return_pct);
   const count = portfolio.holdings.length;
   return (
     <Card compact onPress={onPress} style={styles.portfolioCard} accessibilityLabel={`${portfolio.name}, ${ret.label}`}>
       <View style={styles.portfolioRow}>
-        <PortfolioAvatar portfolio={portfolio} />
+        <PortfolioAvatar portfolio={portfolio} size={AVATAR} />
         <View style={styles.flex}>
           <Text style={styles.portfolioName} numberOfLines={1}>
             {portfolio.name}
@@ -395,9 +384,6 @@ const styles = StyleSheet.create({
   ignore: { ...typography.caption, fontWeight: '600', color: colors.textMuted, marginRight: spacing.sm },
   portfolioCard: { marginBottom: spacing.sm },
   portfolioRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 4 },
-  avatar: { width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, backgroundColor: colors.surfaceRaised },
-  avatarFallback: { alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontSize: 17, fontWeight: '700', color: colors.textSecondary },
   portfolioName: { ...typography.callout, fontWeight: '600', color: colors.textPrimary },
   portfolioSub: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
   portfolioReturn: { ...typography.callout, fontWeight: '700' },

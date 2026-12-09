@@ -21,7 +21,13 @@ export function PortfolioAvatar({ portfolio, size = 44 }: { portfolio: Portfolio
   const [failed, setFailed] = useState(false);
   const t = portfolio.tracker;
   if (t && portfolio.source === 'congress') {
-    return <MemberAvatar name={t.label ?? portfolio.name} party={t.party} photoUrl={t.photo_url} size={size - 6} />;
+    return <MemberAvatar
+        name={t.label ?? portfolio.name}
+        party={t.party}
+        photoUrl={t.photo_url}
+        imageUrl={portfolio.icon_url}
+        size={size - 6}
+      />;
   }
   if (portfolio.icon_url && !failed) {
     return (

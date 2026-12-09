@@ -210,7 +210,11 @@ class PerformanceService:
         row.computed_at = _now()
         self.session.add(row)
         # The marketplace cards show these; an unreliable figure is left blank there.
-        periods = result["periods"] if result["reliable"] else {}
+        periods = dict(result["periods"]) if result["reliable"] else {}
+        if periods and periods.get("1y") is None and result["full_period"]:
+            # A full-year run starts on the first trading day, a few days short of 365
+            # days back, so the 1y look-up finds no base; the whole run is that year.
+            periods["1y"] = result["return_pct"]
         for key in ("1w", "1m", "3m", "6m", "1y"):
             value = periods.get(key)
             setattr(portfolio, f"return_{key}", Decimal(str(value)) if value is not None else None)

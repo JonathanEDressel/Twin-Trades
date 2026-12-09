@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { apiAssetUrl } from '@/services/api/client';
+import { httpsOnly } from '@/helpers/safeUrl';
 import { colors } from '@/helpers/designTokens';
 
 // Muted party tones that sit well on the dark theme.
@@ -10,20 +11,25 @@ export function partyColor(party: string | null | undefined): string {
   return (party && PARTY_COLORS[party]) || colors.textMuted;
 }
 
-/** Official portrait (served by our API) with a thin party-coloured ring; initials as fallback. */
+/**
+ * Official portrait (served by our API) with a thin party-coloured ring. Without one
+ * (group trackers), the portfolio's own https image; initials as the last fallback.
+ */
 export function MemberAvatar({
   name,
   party,
   photoUrl,
+  imageUrl,
   size = 44,
 }: {
   name: string;
   party?: string | null;
   photoUrl?: string | null;
+  imageUrl?: string | null;
   size?: number;
 }) {
   const [failed, setFailed] = useState(false);
-  const uri = apiAssetUrl(photoUrl);
+  const uri = apiAssetUrl(photoUrl) ?? httpsOnly(imageUrl);
   const ring = partyColor(party);
   const outer = size + 6;
   const initials = name
