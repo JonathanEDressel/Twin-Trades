@@ -45,6 +45,7 @@ class UserService:
         from app.schemas.TradeBatch import TradingSettingsResponse
         return TradingSettingsResponse(
             live_trading_enabled=bool(user.live_trading_enabled),
+            sim_trading_enabled=bool(user.sim_trading_enabled),
             per_order_limit=user.per_order_limit,
             daily_limit=user.daily_limit,
             max_per_order_limit=UserService.MAX_PER_ORDER_LIMIT,

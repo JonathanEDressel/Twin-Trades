@@ -4,7 +4,6 @@
  */
 import React from 'react';
 import {
-  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -32,39 +31,7 @@ export function errorMessage(e: unknown, fallback: string): string | null {
   return fallback;
 }
 
-/**
- * Ask before a consequential action. Alert buttons do nothing on react-native-web, so the
- * web build uses the browser's confirm dialog.
- */
-export function confirmAction({
-  title,
-  message,
-  confirmText = 'Confirm',
-  destructive = false,
-}: {
-  title: string;
-  message: string;
-  confirmText?: string;
-  destructive?: boolean;
-}): Promise<boolean> {
-  if (Platform.OS === 'web') {
-    const ok = typeof window !== 'undefined' && typeof window.confirm === 'function'
-      ? window.confirm(`${title}\n\n${message}`)
-      : false;
-    return Promise.resolve(ok);
-  }
-  return new Promise((resolve) => {
-    Alert.alert(
-      title,
-      message,
-      [
-        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-        { text: confirmText, style: destructive ? 'destructive' : 'default', onPress: () => resolve(true) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) },
-    );
-  });
-}
+export { confirmAction } from '@/helpers/confirm';
 
 // ── Filters ─────────────────────────────────────────────────────────────────
 

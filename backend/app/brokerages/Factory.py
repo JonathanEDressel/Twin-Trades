@@ -19,11 +19,12 @@ class BrokerageFactory:
         return _registry[slug]
 
     @staticmethod
-    def list_available(role: str | None = None) -> list[str]:
-        admin_roles = {"admin", "ultimate_admin"}
+    def list_available(user=None) -> list[str]:
+        """Brokerages this user may connect. The simulated one needs the user's sim flag."""
+        sim = bool(getattr(user, "sim_trading_enabled", False))
         return sorted(
             slug
             for slug, adapter in _registry.items()
             if adapter.IS_AVAILABLE
-            and (not adapter.IS_ADMIN_ONLY or role in admin_roles)
+            and (not adapter.IS_SIMULATED or sim)
         )

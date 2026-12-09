@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,6 +13,7 @@ import { PressableScale } from '@/components/ui/PressableScale';
 import { Reveal } from '@/components/ui/Reveal';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { haptic } from '@/helpers/motion';
+import { confirmAction } from '@/helpers/confirm';
 
 /**
  * After a downgrade: the user picks which portfolios their plan keeps. The others stop
@@ -35,17 +36,18 @@ export default function ChoosePortfoliosScreen() {
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : full ? cur : [...cur, id]));
   }
 
-  function confirm() {
+  async function confirm() {
     const leaving = portfolios.filter((p) => !selected.includes(p.id));
-    Alert.alert(
-      `Stop following ${leaving.length} ${leaving.length === 1 ? 'portfolio' : 'portfolios'}?`,
-      `${leaving.map((p) => p.name).join(', ')}\n\nNothing is sold. Their shares stay in your brokerage account, ` +
+    const ok = await confirmAction({
+      title: `Stop following ${leaving.length} ${leaving.length === 1 ? 'portfolio' : 'portfolios'}?`,
+      message:
+        `${leaving.map((p) => p.name).join(', ')}\n\nNothing is sold. Their shares stay in your brokerage account, ` +
         'and you can sell them there. You will no longer get rebalance alerts for them.',
-      [
-        { text: 'Go back', style: 'cancel' },
-        { text: 'Keep my choice', style: 'destructive', onPress: save },
-      ],
-    );
+      confirmText: 'Keep my choice',
+      cancelText: 'Go back',
+      destructive: true,
+    });
+    if (ok) save();
   }
 
   async function save() {

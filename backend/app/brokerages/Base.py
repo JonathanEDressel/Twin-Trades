@@ -28,7 +28,9 @@ class IBrokerageAdapter(ABC):
 
     SLUG: str            # e.g. "robinhood"
     IS_AVAILABLE: bool   # False for stubs / disabled adapters
-    IS_ADMIN_ONLY: bool = False  # True hides the adapter from non-admin users
+    # True for the simulated broker: offered and usable only for users whose
+    # sim_trading_enabled flag an admin turned on.
+    IS_SIMULATED: bool = False
     # True for connectors that can only act while the user is present with their
     # phone's device key (no stored session). Holdings and cash are checked at
     # placement, not at preview.

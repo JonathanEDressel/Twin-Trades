@@ -28,7 +28,7 @@ SELF_LOCKED_FIELDS = {"password", "role", "is_active"}
 # Changing any of these signs the user out everywhere.
 SESSION_ENDING_FIELDS = {"email", "password", "role", "is_active"}
 # Values that are safe to keep in the audit log (no personal data).
-_LOGGED_VALUE_FIELDS = {"role", "is_active", "subscription_exempt"}
+_LOGGED_VALUE_FIELDS = {"role", "is_active", "subscription_exempt", "sim_trading_enabled"}
 
 
 def _describe_user_changes(changes: dict, previous_role: str) -> str:
@@ -67,6 +67,7 @@ class AdminService:
                 role=row["user"].role,
                 is_active=row["user"].is_active,
                 subscription_exempt=row["user"].subscription_exempt,
+                sim_trading_enabled=bool(row["user"].sim_trading_enabled),
                 created_at=row["user"].created_at,
                 subscription_status=row["subscription_status"],
                 subscription_plan=row["subscription_plan"],

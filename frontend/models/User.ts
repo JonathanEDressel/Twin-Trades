@@ -11,6 +11,7 @@ export interface User {
   rebalance_confirmation: RebalanceConfirmation;
   is_active: boolean;
   subscription_exempt: boolean;
+  sim_trading_enabled?: boolean;
   created_at: string;
 }
 

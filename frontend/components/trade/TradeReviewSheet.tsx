@@ -5,6 +5,7 @@ import {
   Animated,
   Dimensions,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -54,15 +55,23 @@ interface TradeReviewSheetProps {
  * ticks the acknowledgement, passes Face ID / passcode, swipes, and confirms
  * their password (step-up, handled by the API client).
  */
-/** iOS text prompt for a brokerage's one-time sign-in code. */
+const CODE = /^[0-9]{6,8}$/;
+
+/** Text prompt for a brokerage's one-time sign-in code (Alert.prompt is iOS only). */
 function askForCode(): Promise<string | null> {
+  if (Platform.OS !== 'ios') {
+    const value = typeof window !== 'undefined' && typeof window.prompt === 'function'
+      ? window.prompt('Enter the sign-in code from your authenticator app or text message.')
+      : null;
+    return Promise.resolve(value && CODE.test(value.trim()) ? value.trim() : null);
+  }
   return new Promise((resolve) => {
     Alert.prompt(
       'Sign-in code',
       'Enter the code from your authenticator app or text message.',
       [
         { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
-        { text: 'Continue', onPress: (value?: string) => resolve(value && /^[0-9]{6,8}$/.test(value.trim()) ? value.trim() : null) },
+        { text: 'Continue', onPress: (value?: string) => resolve(value && CODE.test(value.trim()) ? value.trim() : null) },
       ],
       'plain-text',
       '',

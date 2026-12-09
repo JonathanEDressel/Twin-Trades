@@ -15,7 +15,7 @@ class SimulatedAdapter(IBrokerageAdapter):
 
     SLUG = "simulated"
     IS_AVAILABLE = True
-    IS_ADMIN_ONLY = True
+    IS_SIMULATED = True   # only for users an admin turned sim trading on for
     IS_LIVE = False   # no real money: the live-trading switch doesn't apply
 
     def get_auth_url(self, state: str) -> str:

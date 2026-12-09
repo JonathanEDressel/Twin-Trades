@@ -38,6 +38,7 @@ ZERO = Decimal("0")
 
 REASON_TEXT = {
     "live_trading_off": "Live trading is off. Turn it on in Settings › Trading.",
+    "sim_trading_off": "Simulated trading is off for your account.",
     "over_per_order_limit": "Over your per-order limit.",
     "over_daily_limit": "Over your daily trading limit.",
     "not_enough_shares_in_copy": "This portfolio doesn't hold that many shares.",
@@ -473,6 +474,11 @@ class TradeBatchService:
 
         if any(leg.connection.can_trade is False for leg in legs if leg.plan.orders):
             checks.append(PreviewCheck(ok=False, code="READ_ONLY_ACCOUNT", text=REASON_TEXT["read_only_account"]))
+
+        if not user.sim_trading_enabled and any(
+            BrokerageFactory.get(leg.connection.brokerage_slug).IS_SIMULATED for leg in legs if leg.plan.orders
+        ):
+            checks.append(PreviewCheck(ok=False, code="SIM_TRADING_OFF", text=REASON_TEXT["sim_trading_off"]))
 
         live_accounts = [leg for leg in legs if BrokerageFactory.get(leg.connection.brokerage_slug).IS_LIVE]
         if live_accounts and not user.live_trading_enabled:

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, Linking, Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import { Linking, Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,6 +15,7 @@ import { ListGroup, ListRow } from '@/components/ui/ListRow';
 import { Reveal } from '@/components/ui/Reveal';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { SubscriptionStatus } from '@/models/Subscription';
+import { confirmAction } from '@/helpers/confirm';
 
 function formatDate(iso: string | null): string {
   if (!iso) return '—';
@@ -84,16 +85,17 @@ export default function SubscriptionScreen() {
 
   function handleCancelPress() {
     const accessUntil = subscription?.expires_at ? formatDate(subscription.expires_at) : null;
-    Alert.alert(
-      'Cancel subscription',
-      accessUntil
+    confirmAction({
+      title: 'Cancel subscription',
+      message: accessUntil
         ? `You'll keep full access until ${accessUntil}. Cancel anyway?`
         : 'Are you sure you want to cancel your subscription?',
-      [
-        { text: 'Keep subscription', style: 'cancel' },
-        { text: 'Cancel subscription', style: 'destructive', onPress: confirmCancel },
-      ],
-    );
+      confirmText: 'Cancel subscription',
+      cancelText: 'Keep subscription',
+      destructive: true,
+    }).then((ok) => {
+      if (ok) confirmCancel();
+    });
   }
 
   async function confirmCancel() {

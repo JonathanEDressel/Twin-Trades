@@ -19,6 +19,7 @@ export interface AdminUserUpdate {
   role?: string;
   is_active?: boolean;
   subscription_exempt?: boolean;
+  sim_trading_enabled?: boolean;
   username?: string;
   email?: string;
   display_name?: string;
@@ -34,6 +35,7 @@ export interface AdminUser {
   role: import('./User').UserRole;
   is_active: boolean;
   subscription_exempt: boolean;
+  sim_trading_enabled: boolean;
   created_at: string;
   subscription_status: string | null;
   subscription_plan: string | null;

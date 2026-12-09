@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/Card';
 import { EmptyState, Skeleton } from '@/components/ui/Skeleton';
 import { Reveal } from '@/components/ui/Reveal';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { confirmAction } from '@/helpers/confirm';
 
 function connectionName(b: BrokerageConnection): string {
   if (b.brokerage_name) return `${b.brokerage_name}${b.account_number_masked ? ` ${b.account_number_masked}` : ''}`;
@@ -64,22 +65,20 @@ export default function BrokeragesScreen() {
   }
 
   async function handleDisconnect(connection: BrokerageConnection) {
-    Alert.alert('Disconnect', `Disconnect ${connectionName(connection)}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Disconnect',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await disconnectBrokerage(connection.id);
-            refetchBrokerages();
-          } catch (e) {
-            if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') return;
-            setToast({ message: 'Failed to disconnect brokerage.', variant: 'error' });
-          }
-        },
-      },
-    ]);
+    const confirmed = await confirmAction({
+      title: 'Disconnect',
+      message: `Disconnect ${connectionName(connection)}?`,
+      confirmText: 'Disconnect',
+      destructive: true,
+    });
+    if (!confirmed) return;
+    try {
+      await disconnectBrokerage(connection.id);
+      refetchBrokerages();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') return;
+      setToast({ message: 'Failed to disconnect brokerage.', variant: 'error' });
+    }
   }
 
   const connectedSlugs = new Set(brokerages.map((b) => b.brokerage_slug));

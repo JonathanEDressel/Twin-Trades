@@ -116,6 +116,7 @@ class TradeReceiptResponse(BaseModel):
 
 class TradingSettingsResponse(BaseModel):
     live_trading_enabled: bool
+    sim_trading_enabled: bool   # set by an admin; read-only here
     per_order_limit: Decimal
     daily_limit: Decimal
     max_per_order_limit: Decimal

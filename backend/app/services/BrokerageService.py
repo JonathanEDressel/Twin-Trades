@@ -25,7 +25,7 @@ class BrokerageService:
 
     async def initiate_oauth(self, user, brokerage_slug: str) -> dict:
         adapter = BrokerageFactory.get(brokerage_slug)
-        if brokerage_slug not in BrokerageFactory.list_available(role=user.role.value):
+        if brokerage_slug not in BrokerageFactory.list_available(user):
             raise BadRequestError(f"Brokerage '{brokerage_slug}' is not available for connection")
         # A random, single-use state bound to this user and brokerage (CSRF
         # protection for the OAuth redirect). Only its hash is stored.

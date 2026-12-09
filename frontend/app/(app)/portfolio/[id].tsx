@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, Image, LayoutAnimation, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Image, LayoutAnimation, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -29,6 +29,7 @@ import { easing, prefersReducedMotion } from '@/helpers/motion';
 import { formatPercent, formatDate, formatQuarter } from '@/helpers/formatters';
 import { MemberAvatar } from '@/components/congress/MemberAvatar';
 import { Portfolio, TrackerInfo } from '@/models/Portfolio';
+import { chooseAction } from '@/helpers/confirm';
 
 const SOURCE_LABEL: Record<string, string> = { congress: 'Politician', sec13f: 'Hedge fund', curated: 'Curated' };
 
@@ -116,16 +117,17 @@ export default function PortfolioDetailScreen() {
     if (receipt.status === 'completed') setTimeout(() => router.back(), 1200);
   }
 
-  function askHowToLeave() {
-    Alert.alert(
-      'Leave this portfolio?',
-      'You can sell the shares this portfolio bought for you, or leave and keep them in your brokerage account.',
-      [
-        { text: 'Review sale', onPress: () => setSellRequest({ kind: 'full_sell', portfolio_id: portfolioId }) },
-        { text: 'Leave, keep shares', style: 'destructive', onPress: () => leaveMutation.mutate() },
-        { text: 'Cancel', style: 'cancel' },
+  async function askHowToLeave() {
+    const choice = await chooseAction({
+      title: 'Leave this portfolio?',
+      message: 'You can sell the shares this portfolio bought for you, or leave and keep them in your brokerage account.',
+      choices: [
+        { value: 'sell', text: 'Review sale' },
+        { value: 'keep', text: 'Leave, keep shares', destructive: true },
       ],
-    );
+    });
+    if (choice === 'sell') setSellRequest({ kind: 'full_sell', portfolio_id: portfolioId });
+    else if (choice === 'keep') leaveMutation.mutate();
   }
 
   const ignoreFromDetailMutation = useMutation({

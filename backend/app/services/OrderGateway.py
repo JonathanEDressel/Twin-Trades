@@ -185,6 +185,8 @@ class OrderGateway:
         """Placement-time checks. Raise OrderBlocked(reason) to refuse."""
         if account.connection.can_trade is False:
             raise OrderBlocked("read_only_account")
+        if account.adapter.IS_SIMULATED and not user.sim_trading_enabled:
+            raise OrderBlocked("sim_trading_off")
         if account.adapter.IS_LIVE and not user.live_trading_enabled:
             raise OrderBlocked("live_trading_off")
         if order.est_amount > Decimal(user.per_order_limit):

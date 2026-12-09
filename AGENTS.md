@@ -182,7 +182,7 @@ Subscription-exempt users pass these checks unconditionally.
 | Screen | File | Purpose |
 |---|---|---|
 | Admin Dashboard | `admin/index.tsx` | Revenue stats (MRR, total revenue, active subscriptions), then rows to every section with live hints (drafts to review, failed trades, health). |
-| Users | `admin/users.tsx` | Search and sort chips stay pinned above the list. Each row shows role badge, subscription status and plan. Editing opens a bottom sheet (username, email, display name, password, role, active, exempt; Save pinned). Site admins can also delete users. |
+| Users | `admin/users.tsx` | Search and sort chips stay pinned above the list. Each row shows role badge, subscription status and plan. Editing opens a bottom sheet (username, email, display name, password, role, active, exempt, simulated trading; Save pinned). Site admins can also delete users. |
 | Portfolios | `admin/portfolios.tsx` | Paginated portfolio list with All / Public / Private chips and a pinned "New portfolio" (bottom sheet). Make public/private (`is_active`) or delete from each card; `portfolios/[id].tsx` edits details and holdings. |
 | Trades | `admin/trades.tsx`, `admin/trades/[id].tsx` | Order batches across users (last-7-days summary, status / Problems chips), drill-down into a batch's orders with each block or failure reason code. Users shown by username and id only. |
 | Brokerages | `admin/brokerages.tsx` | Linked and disconnected accounts per brokerage and recent link activity; account numbers as the stored last 4 only. |
@@ -198,7 +198,7 @@ Subscription-exempt users pass these checks unconditionally.
 - Building blocks in `components/ui/`: `Screen` (title, back, `tab`, `keyboard`, pinned `footer`), `Card`, `Badge`, `Callout`, `ListGroup`/`ListRow`, `TextField`, `PrimaryButton` (`primary` | `secondary` | `ghost` | `danger`), `SegmentedControl`, `Skeleton`/`SkeletonCard`/`EmptyState`, `Reveal`, `PressableScale`, and the floating `TabBar` (Home, Explore, Activity, Account). Auth screens share `components/auth/AuthScaffold.tsx`.
 - `components/brand/LogoMark.tsx` draws the mark as vector art; `AnimatedLogoMark` is the sign-in intro (full once per launch, tap to skip).
 - One primary action per screen; validation errors show under the field, server errors as a `Toast`.
-- Admin screens use `components/admin/AdminKit.tsx`: `FilterChips` and `SearchField` (44pt), `AdminSheet` (bottom sheet with pinned actions), `StatTile`/`StatGrid`, `KeyValue`, and `confirmAction` (never `Alert.alert` with buttons, which does nothing on web).
+- Admin screens use `components/admin/AdminKit.tsx`: `FilterChips` and `SearchField` (44pt), `AdminSheet` (bottom sheet with pinned actions), `StatTile`/`StatGrid`, `KeyValue`, and `confirmAction`. Every screen asks with `confirmAction` / `chooseAction` from `helpers/confirm.ts`, never `Alert.alert` with buttons (does nothing on web) or `Alert.prompt` alone (iOS only).
 
 ---
 
@@ -220,7 +220,7 @@ Trade (M) ──────────────────── (1) Broke
 ### Key tables
 
 #### `users`
-Primary user record. Soft-deleted via `deleted_at`. The `must_change_password` flag forces a restricted-scope JWT on login so the user can only call `/auth/change-password` until they comply. `rebalance_confirmation` controls how the user is notified of pending rebalances (`push` | `email` | `sms`).
+Primary user record. Soft-deleted via `deleted_at`. `sim_trading_enabled` (default `false`, set only by an admin) is what lets a user link and trade the simulated broker. The `must_change_password` flag forces a restricted-scope JWT on login so the user can only call `/auth/change-password` until they comply. `rebalance_confirmation` controls how the user is notified of pending rebalances (`push` | `email` | `sms`).
 
 #### `portfolios`
 Created and managed exclusively by admins. `is_active = true` means the portfolio is visible in the Marketplace. `total_return_pct` and `return_1w`…`return_1y` are the hypothetical past-year figures written daily by the `PortfolioSync` job (left null when the result is unreliable); `return_3y` is not computed. `created_by_id` references the admin who created it (nullable on cascade delete).
@@ -351,7 +351,7 @@ No order is ever placed without the user approving that exact batch.
 3. **Place** — `services/OrderGateway.py` is the **only** code allowed to call `adapter.place_order` (a test enforces this). It re-checks everything at placement time, places sells before buys (buys that need sale proceeds are `deferred` and retried), refuses short sales, writes each trade as `submitting` before the broker call, and audits every attempt in `brokerage_audit_logs`.
 4. **Receipt** — `GET /trades/batches/{id}`.
 
-Per-user trading settings: `live_trading_enabled` (off by default), `per_order_limit` (default $5,000, max $100,000) and `daily_limit` (default $25,000, max $250,000). `GET/PUT /users/me/trading`; the PUT needs step-up. Adapters return `{ broker_order_id, status, filled_price }` and receive decrypted credentials from `build_creds`.
+Per-user trading settings: `sim_trading_enabled` (off by default; only an admin changes it, through `PATCH /admin/users/{id}`; without it the simulated broker is hidden and its orders are refused with `SIM_TRADING_OFF` / `sim_trading_off`), `live_trading_enabled` (off by default, real-money brokers only), `per_order_limit` (default $5,000, max $100,000) and `daily_limit` (default $25,000, max $250,000). `GET/PUT /users/me/trading`; the PUT needs step-up. Adapters return `{ broker_order_id, status, filled_price }` and receive decrypted credentials from `build_creds`.
 
 ### Congress Trackers (`app/congress`)
 1. `CongressFetch.fetch_congress` (every `CONGRESS_FETCH_HOURS`, only when `CONGRESS_FETCH_ENABLED`; Senate only when `CONGRESS_SENATE_ENABLED`) pulls new House (and Senate) filings, parses them, then `TrackerService.refresh_all` re-estimates every congress portfolio.
@@ -445,6 +445,7 @@ When `must_change_password = true` the access token is issued with `scope: "chan
 ### Startup checks
 - `Config.validate_settings` refuses to start on a short/weak `JWT_SECRET`, an unknown `ENV`, or in production a weak `DB_PASSWORD`, `DB_ECHO` on, or a non-https `API_BASE_URL`. Missing KMS, in-memory rate limits or no trusted proxies are logged as warnings in production.
 - API docs (`/docs`, `/openapi.json`) exist only when `ENV=development`.
+- `python -m scripts.seed_test_users` (development only, `--remove` to undo) adds `test_*` users at `@twintrades.test` with subscriptions, placeholder linked accounts, portfolio copies and order batches for the admin screens; run `scripts.seed_demo_portfolios` first.
 - `seed_admin.py --email ...` creates the first site admin with a random one-time password (must be changed at first sign-in).
 
 ### Apple purchases
@@ -604,7 +605,7 @@ Fund drafts are reviewed through `/admin/congress/drafts`.
 
 ## Brokerage Integrations
 
-All integrations implement `IBrokerageAdapter` (see `brokerages/Base.py`). Supported slugs: `robinhood` and `fidelity` (direct, user-present; see Direct connectors), `alpaca`, `schwab`, `webull` (registered, not offered) and `simulated` (admins, development). The `BrokerageFactory` selects the correct adapter at runtime.
+All integrations implement `IBrokerageAdapter` (see `brokerages/Base.py`). Supported slugs: `robinhood` and `fidelity` (direct, user-present; see Direct connectors), `alpaca`, `schwab`, `webull` (registered, not offered) and `simulated` (`IS_SIMULATED`: offered only to users whose `sim_trading_enabled` an admin turned on; no real money, so the live-trading switch doesn't apply). The `BrokerageFactory` selects the correct adapter at runtime.
 
 Each adapter must implement:
 - `get_auth_url(state)` — returns the OAuth URL

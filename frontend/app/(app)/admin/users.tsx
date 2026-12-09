@@ -107,6 +107,7 @@ export default function AdminUsersScreen() {
   const [draftRole, setDraftRole] = useState('user');
   const [draftActive, setDraftActive] = useState(true);
   const [draftExempt, setDraftExempt] = useState(false);
+  const [draftSim, setDraftSim] = useState(false);
   const [draftUsername, setDraftUsername] = useState('');
   const [draftEmail, setDraftEmail] = useState('');
   const [draftDisplayName, setDraftDisplayName] = useState('');
@@ -179,6 +180,7 @@ export default function AdminUsersScreen() {
     setDraftRole(user.role);
     setDraftActive(user.is_active);
     setDraftExempt(user.subscription_exempt);
+    setDraftSim(user.sim_trading_enabled);
     setDraftUsername(user.username);
     setDraftEmail(user.email);
     setDraftDisplayName(user.display_name ?? '');
@@ -192,6 +194,7 @@ export default function AdminUsersScreen() {
     if (draftRole !== editing.role) payload.role = draftRole;
     if (draftActive !== editing.is_active) payload.is_active = draftActive;
     if (draftExempt !== editing.subscription_exempt) payload.subscription_exempt = draftExempt;
+    if (draftSim !== editing.sim_trading_enabled) payload.sim_trading_enabled = draftSim;
     if (draftUsername.trim() !== editing.username) payload.username = draftUsername.trim();
     if (draftEmail.trim().toLowerCase() !== editing.email.toLowerCase()) payload.email = draftEmail.trim();
     const trimmedDisplayName = draftDisplayName.trim();
@@ -276,6 +279,7 @@ export default function AdminUsersScreen() {
                     <Badge label="No plan" />
                   )}
                   {item.subscription_exempt && <Badge label="Exempt" tone="accent" />}
+                  {item.sim_trading_enabled && <Badge label="Sim" tone="warning" />}
                 </View>
               </View>
               {canEdit ? (
@@ -393,7 +397,18 @@ export default function AdminUsersScreen() {
               onValueChange={setDraftExempt}
               tint={colors.accent}
             />
+            <View style={styles.hairline} />
+            <SwitchRow
+              label="Simulated trading"
+              value={draftSim}
+              onValueChange={setDraftSim}
+              tint={colors.warning}
+            />
           </View>
+          <Text style={styles.switchHelp}>
+            Simulated trading lets this user link the Simulated (Test) brokerage, whose orders use no real money.
+            Off by default.
+          </Text>
           </>
         ) : null}
       </AdminSheet>
@@ -452,4 +467,5 @@ const styles = StyleSheet.create({
   switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: TAP + 8 },
   switchLabel: { ...typography.body, color: colors.textPrimary },
   hairline: { height: StyleSheet.hairlineWidth, backgroundColor: colors.borderStrong },
+  switchHelp: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm, lineHeight: 18 },
 });

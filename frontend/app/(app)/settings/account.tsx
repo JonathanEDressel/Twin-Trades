@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { Alert } from 'react-native';
 import { router } from 'expo-router';
 import { deleteMe } from '@/services/user';
 import { useAuthStore } from '@/stores/authStore';
@@ -11,6 +10,7 @@ import { Screen } from '@/components/ui/Screen';
 import { Callout } from '@/components/ui/Card';
 import { Reveal } from '@/components/ui/Reveal';
 import { spacing } from '@/helpers/designTokens';
+import { confirmAction } from '@/helpers/confirm';
 
 export default function AccountScreen() {
   const { clearAuth } = useAuthStore();
@@ -18,27 +18,25 @@ export default function AccountScreen() {
   const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
 
   async function handleDeleteAccount() {
-    Alert.alert('Delete account', 'Are you sure? This is permanent and cannot be undone.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          const ok = await authenticateWithBiometrics('Confirm account deletion');
-          if (!ok) return;
-          setLoading(true);
-          try {
-            await deleteMe();
-            clearAuth();
-            router.replace('/(auth)/login');
-          } catch {
-            setToast({ message: 'Failed to delete account.', variant: 'error' });
-          } finally {
-            setLoading(false);
-          }
-        },
-      },
-    ]);
+    const confirmed = await confirmAction({
+      title: 'Delete account',
+      message: 'Are you sure? This is permanent and cannot be undone.',
+      confirmText: 'Delete',
+      destructive: true,
+    });
+    if (!confirmed) return;
+    const ok = await authenticateWithBiometrics('Confirm account deletion');
+    if (!ok) return;
+    setLoading(true);
+    try {
+      await deleteMe();
+      clearAuth();
+      router.replace('/(auth)/login');
+    } catch {
+      setToast({ message: 'Failed to delete account.', variant: 'error' });
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (

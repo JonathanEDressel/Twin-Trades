@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchTradingSettings, updateTradingSettings } from '@/services/trade';
@@ -14,6 +14,7 @@ import { EmptyState, Skeleton } from '@/components/ui/Skeleton';
 import { Reveal } from '@/components/ui/Reveal';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { formatCurrency } from '@/helpers/formatters';
+import { confirmAction } from '@/helpers/confirm';
 
 /** Whole dollars or cents only: "2500", "2500.5", "2500.50". */
 const MONEY = /^\d{1,9}(\.\d{1,2})?$/;
@@ -91,20 +92,19 @@ export default function TradingSettingsScreen() {
   const limitsChanged =
     perOrderNum !== Number(settings.per_order_limit) || dailyNum !== Number(settings.daily_limit);
 
-  function toggleLive(next: boolean) {
+  async function toggleLive(next: boolean) {
     if (!next) {
       mutation.mutate({ live_trading_enabled: false });
       return;
     }
-    Alert.alert(
-      'Turn on live trading?',
-      'Orders you approve will be sent to your real brokerage accounts with real money. ' +
+    const ok = await confirmAction({
+      title: 'Turn on live trading?',
+      message:
+        'Orders you approve will be sent to your real brokerage accounts with real money. ' +
         'Each batch still needs your swipe, Face ID and password, and your limits below still apply.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Turn on', onPress: () => mutation.mutate({ live_trading_enabled: true }) },
-      ],
-    );
+      confirmText: 'Turn on',
+    });
+    if (ok) mutation.mutate({ live_trading_enabled: true });
   }
 
   function saveLimits() {
@@ -154,6 +154,27 @@ export default function TradingSettingsScreen() {
                 ios_backgroundColor={colors.surfacePressed}
                 accessibilityLabel="Live trading"
               />
+            </View>
+          </ListGroup>
+        </Reveal>
+
+        <Reveal delay={65}>
+          <ListGroup>
+            <View style={styles.row}>
+              <View style={{ flex: 1 }}>
+                <View style={styles.labelRow}>
+                  <Text style={styles.label}>Simulated trading</Text>
+                  <Badge
+                    label={settings.sim_trading_enabled ? 'On' : 'Off'}
+                    tone={settings.sim_trading_enabled ? 'accent' : 'neutral'}
+                  />
+                </View>
+                <Text style={styles.help}>
+                  {settings.sim_trading_enabled
+                    ? 'You can link the Simulated (Test) brokerage. Its orders use no real money.'
+                    : 'The Simulated (Test) brokerage is off for your account. An admin can turn it on.'}
+                </Text>
+              </View>
             </View>
           </ListGroup>
         </Reveal>

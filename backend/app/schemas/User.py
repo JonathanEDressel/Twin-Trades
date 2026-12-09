@@ -16,6 +16,7 @@ class UserResponse(BaseModel):
     rebalance_confirmation: RebalanceConfirmation
     is_active: bool
     subscription_exempt: bool
+    sim_trading_enabled: bool = False
     created_at: datetime
 
 
@@ -34,6 +35,7 @@ class AdminUserUpdatePayload(BaseModel):
     role: UserRole | None = None
     is_active: bool | None = None
     subscription_exempt: bool | None = None
+    sim_trading_enabled: bool | None = None
     username: str | None = Field(default=None, min_length=3, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
     email: EmailStr | None = None
     display_name: str | None = Field(default=None, max_length=100)
@@ -49,6 +51,7 @@ class AdminUserResponse(BaseModel):
     role: UserRole
     is_active: bool
     subscription_exempt: bool
+    sim_trading_enabled: bool
     created_at: datetime
     subscription_status: str | None
     subscription_plan: str | None
