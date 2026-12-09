@@ -4,6 +4,7 @@ from app.controllers import (
     PortfolioController, RebalanceController, SubscriptionController,
     BrokerageController, TradeController, WebhookController,
     AdminCongressController, AdminSec13fController, AdminSettingsController, CongressController,
+    AdminOpsController,
 )
 
 
@@ -21,3 +22,4 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(CongressController.router)
     app.include_router(AdminSec13fController.router)
     app.include_router(AdminSettingsController.router)
+    app.include_router(AdminOpsController.router)

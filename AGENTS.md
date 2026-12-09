@@ -181,9 +181,13 @@ Subscription-exempt users pass these checks unconditionally.
 
 | Screen | File | Purpose |
 |---|---|---|
-| Admin Dashboard | `admin/index.tsx` | Revenue stats (MRR, total revenue, active subscription count) and navigation cards to sub-sections. |
-| Users | `admin/users.tsx` | Paginated user list. Each row shows role badge, subscription status, portfolio count, and invested amount. Admins can edit role/active/subscription_exempt. Site admins can also delete users. |
-| Portfolios | `admin/portfolios.tsx` | Paginated portfolio list. Admins can toggle a portfolio public/private (`is_active`) or delete it. |
+| Admin Dashboard | `admin/index.tsx` | Revenue stats (MRR, total revenue, active subscriptions), then rows to every section with live hints (drafts to review, failed trades, health). |
+| Users | `admin/users.tsx` | Search and sort chips stay pinned above the list. Each row shows role badge, subscription status and plan. Editing opens a bottom sheet (username, email, display name, password, role, active, exempt; Save pinned). Site admins can also delete users. |
+| Portfolios | `admin/portfolios.tsx` | Paginated portfolio list with All / Public / Private chips and a pinned "New portfolio" (bottom sheet). Make public/private (`is_active`) or delete from each card; `portfolios/[id].tsx` edits details and holdings. |
+| Trades | `admin/trades.tsx`, `admin/trades/[id].tsx` | Order batches across users (last-7-days summary, status / Problems chips), drill-down into a batch's orders with each block or failure reason code. Users shown by username and id only. |
+| Brokerages | `admin/brokerages.tsx` | Linked and disconnected accounts per brokerage and recent link activity; account numbers as the stored last 4 only. |
+| System health | `admin/system.tsx` | Database check, scheduled jobs (next run, last run, last error), 24-hour and total counts, price and performance freshness. Refreshes every minute. |
+| Settings | `admin/settings.tsx` | `min_investment` (edit in a sheet) and the server's feature switches and price provider (read-only). |
 | Changelog | `admin/changelog.tsx` | Paginated audit log of all admin actions (create/update/delete events on users and portfolios). Each entry shows actor, entity type/ID, action, detail string, and timestamp. |
 | Error Logs | `admin/logs.tsx` | Paginated server-side error log entries with severity level, message, optional detail, and timestamp. |
 | Trackers | `admin/congress.tsx` | Congress and 13F fetch status and "Fetch now", create a tracker from a member, a group or a fund (CIK or preset), review drafts (diff, warnings, method) and publish (step-up) or discard. |
@@ -194,6 +198,7 @@ Subscription-exempt users pass these checks unconditionally.
 - Building blocks in `components/ui/`: `Screen` (title, back, `tab`, `keyboard`, pinned `footer`), `Card`, `Badge`, `Callout`, `ListGroup`/`ListRow`, `TextField`, `PrimaryButton` (`primary` | `secondary` | `ghost` | `danger`), `SegmentedControl`, `Skeleton`/`SkeletonCard`/`EmptyState`, `Reveal`, `PressableScale`, and the floating `TabBar` (Home, Explore, Activity, Account). Auth screens share `components/auth/AuthScaffold.tsx`.
 - `components/brand/LogoMark.tsx` draws the mark as vector art; `AnimatedLogoMark` is the sign-in intro (full once per launch, tap to skip).
 - One primary action per screen; validation errors show under the field, server errors as a `Toast`.
+- Admin screens use `components/admin/AdminKit.tsx`: `FilterChips` and `SearchField` (44pt), `AdminSheet` (bottom sheet with pinned actions), `StatTile`/`StatGrid`, `KeyValue`, and `confirmAction` (never `Alert.alert` with buttons, which does nothing on web).
 
 ---
 
@@ -539,6 +544,11 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | GET | `/admin/revenue` | admin | Revenue stats (MRR, total, active subscriptions) |
 | GET | `/admin/changelog` | admin | Paginated admin action changelog |
 | GET/PUT | `/admin/settings` | admin | The minimum amount to start a portfolio (`min_investment`, $10–$100,000) |
+| GET | `/admin/trades/batches?status=&kind=&problems=&user_id=` | admin | Order batches across users, newest first (username and id, never email) |
+| GET | `/admin/trades/batches/{id}` | admin | One batch with its orders, block reasons and trade status (reason codes only, never broker text) |
+| GET | `/admin/trades/summary?days=` | admin | Batches by status, problem orders by reason, trades by status (1–90 days) |
+| GET | `/admin/system` | admin | Database check, scheduled jobs, feature switches, price provider, headline counts (no secrets) |
+| GET | `/admin/brokerages` | admin | Connections per brokerage and the latest 25 links/disconnects (masked last 4, no tokens or account names) |
 
 ### Admin congress — `/admin/congress` (role: `admin` or `ultimate_admin`)
 | Method | Path | Purpose |

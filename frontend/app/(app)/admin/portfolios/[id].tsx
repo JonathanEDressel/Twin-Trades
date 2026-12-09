@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Alert,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -33,6 +32,7 @@ import { TextField } from '@/components/ui/TextField';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Reveal } from '@/components/ui/Reveal';
 import { EmptyState, Skeleton, SkeletonCard } from '@/components/ui/Skeleton';
+import { AdminSheet, TAP, confirmAction } from '@/components/admin/AdminKit';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { haptic } from '@/helpers/motion';
 import { formatCurrency, formatPercent, formatDate, formatRelativeDate } from '@/helpers/formatters';
@@ -190,16 +190,15 @@ export default function AdminPortfolioDetailScreen() {
     updateHoldingsMutation.mutate();
   }
 
-  function confirmDelete() {
+  async function confirmDelete() {
     if (!portfolio) return;
-    Alert.alert(
-      'Delete Portfolio',
-      `Permanently delete "${portfolio.name}"? This will remove all ${portfolio.user_count} user(s) and cannot be undone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: () => deleteMutation.mutate() },
-      ],
-    );
+    const ok = await confirmAction({
+      title: 'Delete portfolio',
+      message: `Permanently delete "${portfolio.name}"? This removes all ${portfolio.user_count} follower(s) and cannot be undone.`,
+      confirmText: 'Delete',
+      destructive: true,
+    });
+    if (ok) deleteMutation.mutate();
   }
 
   const isBusy =
@@ -219,6 +218,7 @@ export default function AdminPortfolioDetailScreen() {
   return (
     <Screen
       title={portfolio?.name ?? ' '}
+      subtitle={portfolio ? `Portfolio #${portfolio.id}` : undefined}
       right={portfolio ? <IconButton name="create-outline" label="Edit details" onPress={openEditMeta} /> : undefined}
       refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={colors.textMuted} />}
     >
@@ -293,7 +293,7 @@ export default function AdminPortfolioDetailScreen() {
           {/* Holdings */}
           <SectionLabel
             right={
-              <Pressable onPress={openEditHoldings} hitSlop={8} accessibilityRole="button">
+              <Pressable onPress={openEditHoldings} style={styles.sectionActionHit} accessibilityRole="button">
                 <Text style={styles.sectionAction}>Edit holdings</Text>
               </Pressable>
             }
@@ -362,64 +362,49 @@ export default function AdminPortfolioDetailScreen() {
         </>
       )}
 
-      {/* Edit details sheet */}
-      <Modal visible={showEditMeta} animationType="slide" transparent onRequestClose={() => setShowEditMeta(false)}>
-        <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={styles.backdrop} />
-          <View style={styles.sheet}>
-            <View style={styles.grabber} />
-            <ScrollView keyboardShouldPersistTaps="handled" bounces={false} showsVerticalScrollIndicator={false}>
-              <Text style={styles.sheetTitle}>Edit portfolio</Text>
-
-              <TextField
-                label="Name"
-                value={draftName}
-                onChangeText={setDraftName}
-                placeholder="Portfolio name"
-                maxLength={200}
-              />
-              <TextField
-                label="Description"
-                value={draftDescription}
-                onChangeText={setDraftDescription}
-                placeholder="Optional description"
-                multiline
-                numberOfLines={3}
-                style={styles.multiline}
-              />
-              <TextField
-                label="Icon URL"
-                value={draftIconUrl}
-                onChangeText={setDraftIconUrl}
-                placeholder="https://…"
-                autoCapitalize="none"
-                keyboardType="url"
-              />
-              {draftIconUrl.trim() ? (
-                <Image source={{ uri: draftIconUrl.trim() }} style={styles.iconPreview} resizeMode="cover" />
-              ) : null}
-
-              <View style={styles.modalActions}>
-                <PrimaryButton title="Cancel" variant="secondary" style={{ flex: 1 }} onPress={() => setShowEditMeta(false)} />
-                <PrimaryButton
-                  title="Save"
-                  style={{ flex: 1 }}
-                  loading={updateMeta.isPending}
-                  disabled={!draftName.trim() || updateMeta.isPending}
-                  onPress={() => {
-                    if (draftName.trim()) updateMeta.mutate();
-                  }}
-                />
-              </View>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <AdminSheet
+        visible={showEditMeta}
+        title="Edit portfolio"
+        onClose={() => setShowEditMeta(false)}
+        footer={
+          <PrimaryButton
+            title="Save"
+            loading={updateMeta.isPending}
+            disabled={!draftName.trim() || updateMeta.isPending}
+            onPress={() => {
+              if (draftName.trim()) updateMeta.mutate();
+            }}
+          />
+        }
+      >
+        <TextField label="Name" value={draftName} onChangeText={setDraftName} placeholder="Portfolio name" maxLength={200} />
+        <TextField
+          label="Description"
+          value={draftDescription}
+          onChangeText={setDraftDescription}
+          placeholder="Optional description"
+          multiline
+          numberOfLines={3}
+          style={styles.multiline}
+        />
+        <TextField
+          label="Image URL"
+          value={draftIconUrl}
+          onChangeText={setDraftIconUrl}
+          placeholder="https://…"
+          autoCapitalize="none"
+          keyboardType="url"
+          hint="Must be https."
+        />
+        {draftIconUrl.trim().startsWith('https://') ? (
+          <Image source={{ uri: draftIconUrl.trim() }} style={styles.iconPreview} resizeMode="cover" />
+        ) : null}
+      </AdminSheet>
 
       {/* Edit holdings sheet */}
       <Modal visible={showEditHoldings} animationType="slide" transparent onRequestClose={() => setShowEditHoldings(false)}>
         <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={styles.backdrop} />
+          <Pressable style={styles.backdrop} onPress={() => setShowEditHoldings(false)} accessibilityLabel="Close" />
           <View style={[styles.sheet, styles.holdingsSheet]}>
             <View style={styles.grabber} />
             <View style={styles.holdingsTitleRow}>
@@ -431,7 +416,7 @@ export default function AdminPortfolioDetailScreen() {
             <View style={styles.holdingColRow}>
               <Text style={[styles.holdingColLabel, { flex: 2 }]}>Ticker</Text>
               <Text style={[styles.holdingColLabel, { flex: 1.5, textAlign: 'right' }]}>Allocation</Text>
-              <View style={{ width: 28 }} />
+              <View style={{ width: TAP }} />
             </View>
 
             <ScrollView style={styles.holdingsScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
@@ -470,9 +455,8 @@ export default function AdminPortfolioDetailScreen() {
                   </View>
                   <Pressable
                     onPress={() => setDraftHoldings((prev) => prev.filter((_, i) => i !== idx))}
-                    hitSlop={12}
                     accessibilityRole="button"
-                    accessibilityLabel="Remove holding"
+                    accessibilityLabel={`Remove ${h.ticker || 'holding'}`}
                     style={styles.removeBtn}
                   >
                     <Ionicons name="close" size={16} color={colors.danger} />
@@ -572,6 +556,7 @@ const styles = StyleSheet.create({
   returnNone: { fontSize: 14, color: colors.textFaint },
 
   sectionAction: { ...typography.caption, color: colors.accent, fontWeight: '600' },
+  sectionActionHit: { minHeight: TAP, minWidth: TAP, justifyContent: 'center', alignItems: 'flex-end', marginVertical: -spacing.sm - 4 },
   holdingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 4 },
   holdingTicker: { ...typography.callout, fontWeight: '700', color: colors.textPrimary, width: 64 },
   holdingBar: { flex: 1, height: 6, backgroundColor: colors.surfaceRaised, borderRadius: 3, overflow: 'hidden' },
@@ -613,7 +598,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.borderStrong,
     marginBottom: spacing.md,
   },
-  sheetTitle: { ...typography.headline, color: colors.textPrimary, marginBottom: spacing.md },
   sheetTitleInline: { ...typography.headline, color: colors.textPrimary },
   multiline: { minHeight: 80, textAlignVertical: 'top' },
   iconPreview: {
@@ -642,10 +626,13 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.sm + 4,
-    paddingVertical: 10,
+    minHeight: TAP,
+    minWidth: 0,
   },
   pctContainer: {
     flex: 1.5,
+    minHeight: TAP,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.background,
@@ -654,12 +641,12 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     paddingHorizontal: spacing.sm + 4,
   },
-  pctInput: { flex: 1, ...typography.body, ...typography.number, color: colors.textPrimary, paddingVertical: 10, textAlign: 'right' },
+  pctInput: { flex: 1, minWidth: 0, ...typography.body, ...typography.number, color: colors.textPrimary, paddingVertical: 10, textAlign: 'right' },
   pctSymbol: { ...typography.body, color: colors.textMuted, marginLeft: 4 },
   removeBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: TAP,
+    height: TAP,
+    borderRadius: TAP / 2,
     backgroundColor: colors.dangerSoft,
     alignItems: 'center',
     justifyContent: 'center',
@@ -673,7 +660,7 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     borderColor: colors.borderStrong,
     borderRadius: radius.sm,
-    paddingVertical: spacing.sm + 4,
+    minHeight: TAP + 4,
     marginTop: spacing.xs,
   },
   addHoldingText: { ...typography.callout, color: colors.accent, fontWeight: '600' },

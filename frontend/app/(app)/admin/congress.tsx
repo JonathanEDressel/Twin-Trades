@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Modal,
   RefreshControl,
   SafeAreaView,
@@ -35,6 +34,7 @@ import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { EmptyState, Skeleton, SkeletonCard } from '@/components/ui/Skeleton';
 import { ApiError } from '@/services/api/errors';
+import { TAP, confirmAction } from '@/components/admin/AdminKit';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { formatDate, formatRelativeDate } from '@/helpers/formatters';
 
@@ -139,18 +139,22 @@ export default function AdminCongressScreen() {
     },
   });
 
-  const confirmFund = (fundCik: number, label: string) => {
-    Alert.alert('Create fund tracker', `Create a private portfolio that tracks ${label}'s 13F holdings?`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Create', onPress: () => createFundMutation.mutate(fundCik) },
-    ]);
+  const confirmFund = async (fundCik: number, label: string) => {
+    const ok = await confirmAction({
+      title: 'Create fund tracker',
+      message: `Create a private portfolio that tracks ${label}'s 13F holdings?`,
+      confirmText: 'Create',
+    });
+    if (ok) createFundMutation.mutate(fundCik);
   };
 
-  const confirmCreate = (sourceType: 'member' | 'group', key: string, label: string) => {
-    Alert.alert('Create tracker', `Create a private portfolio that tracks ${label}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Create', onPress: () => createMutation.mutate({ source_type: sourceType, source_key: key }) },
-    ]);
+  const confirmCreate = async (sourceType: 'member' | 'group', key: string, label: string) => {
+    const ok = await confirmAction({
+      title: 'Create tracker',
+      message: `Create a private portfolio that tracks ${label}?`,
+      confirmText: 'Create',
+    });
+    if (ok) createMutation.mutate({ source_type: sourceType, source_key: key });
   };
 
   const refreshing = status.isRefetching || drafts.isRefetching || fundStatus.isRefetching;
@@ -521,10 +525,13 @@ function DraftModal({
       d.followers > 0
         ? `${d.followers} follower${d.followers === 1 ? '' : 's'} will be asked to review the change. Nothing trades without their approval.`
         : 'No one follows this portfolio yet.';
-    Alert.alert('Publish allocation', `${followers}${d.portfolio_is_active ? '' : '\n\nThe portfolio stays private until you make it public.'}`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Publish', onPress: () => publish.mutate(d.id) },
-    ]);
+    confirmAction({
+      title: 'Publish allocation',
+      message: `${followers}${d.portfolio_is_active ? '' : '\n\nThe portfolio stays private until you make it public.'}`,
+      confirmText: 'Publish',
+    }).then((ok) => {
+      if (ok) publish.mutate(d.id);
+    });
   };
 
   return (
@@ -663,6 +670,7 @@ const styles = StyleSheet.create({
   maxHint: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
   smallInput: {
     width: 64,
+    minHeight: TAP,
     backgroundColor: colors.background,
     borderRadius: radius.sm,
     borderWidth: 1,

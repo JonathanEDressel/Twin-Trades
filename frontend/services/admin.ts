@@ -15,6 +15,14 @@ import {
   UpdateHoldingsPayload,
   PaginatedAdminPortfolios,
 } from '@/models/Portfolio';
+import {
+  AdminBatchDetail,
+  AdminBrokerages,
+  AdminSettings,
+  AdminSystem,
+  AdminTradeSummary,
+  PaginatedAdminBatches,
+} from '@/models/AdminOps';
 import { withSafeIcon } from '@/helpers/safeUrl';
 
 export async function adminFetchUsers(page = 1, pageSize = 20, search?: string, sortBy = 'created_at', sortOrder = 'desc'): Promise<PaginatedUsers> {
@@ -100,5 +108,55 @@ export async function adminFetchChangelog(
 
 export async function adminFetchLogs(page = 1, pageSize = 50): Promise<PaginatedLogs> {
   const { data } = await apiClient.get<PaginatedLogs>(endpoints.adminLogs(page, pageSize));
+  return data;
+}
+
+// ── Operations views ─────────────────────────────────────────────────────────
+
+export async function adminFetchBatches(
+  page = 1,
+  pageSize = 20,
+  filters: { status?: string; kind?: string; problems?: boolean; userId?: number } = {}
+): Promise<PaginatedAdminBatches> {
+  const { data } = await apiClient.get<PaginatedAdminBatches>(endpoints.adminTradeBatches(), {
+    params: {
+      page,
+      page_size: pageSize,
+      status: filters.status || undefined,
+      kind: filters.kind || undefined,
+      problems: filters.problems || undefined,
+      user_id: filters.userId || undefined,
+    },
+  });
+  return data;
+}
+
+export async function adminFetchBatch(id: number): Promise<AdminBatchDetail> {
+  const { data } = await apiClient.get<AdminBatchDetail>(endpoints.adminTradeBatch(id));
+  return data;
+}
+
+export async function adminFetchTradeSummary(days = 7): Promise<AdminTradeSummary> {
+  const { data } = await apiClient.get<AdminTradeSummary>(endpoints.adminTradeSummary(), { params: { days } });
+  return data;
+}
+
+export async function adminFetchSystem(): Promise<AdminSystem> {
+  const { data } = await apiClient.get<AdminSystem>(endpoints.adminSystem());
+  return data;
+}
+
+export async function adminFetchBrokerages(): Promise<AdminBrokerages> {
+  const { data } = await apiClient.get<AdminBrokerages>(endpoints.adminBrokerages());
+  return data;
+}
+
+export async function adminFetchSettings(): Promise<AdminSettings> {
+  const { data } = await apiClient.get<AdminSettings>(endpoints.adminSettings());
+  return data;
+}
+
+export async function adminUpdateSettings(minInvestment: string): Promise<AdminSettings> {
+  const { data } = await apiClient.put<AdminSettings>(endpoints.adminSettings(), { min_investment: minInvestment });
   return data;
 }
