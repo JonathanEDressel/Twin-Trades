@@ -82,6 +82,9 @@ class AuthService:
                 log.warning("login_blocked_account_locked", user_id=user.id)
             raise UnauthorizedError(_INVALID_LOGIN)
 
+        if Security.password_needs_rehash(user.password_hash):
+            # bcrypt (or older settings) to Argon2id, now that we have the password.
+            user.password_hash = Security.hash_password(payload.password)
         tokens = await self._issue_tokens(user)
         await self.auth_db.insert_login_audit(user.id, ip, user_agent, True)
         await self.session.commit()

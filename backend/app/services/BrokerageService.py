@@ -79,13 +79,6 @@ class BrokerageService:
             adapter = BrokerageFactory.get(connection.brokerage_slug)
             creds = await build_creds(self.session, connection)
             await adapter.revoke(creds)
-            # SnapTrade: remove the brokerage login itself, unless another
-            # still-connected account of this user uses the same login.
-            auth_id = connection.brokerage_authorization_id
-            if auth_id and hasattr(adapter, "remove_authorization"):
-                shared = await self.brokerage_db.count_active_with_authorization(user_id, auth_id, connection.id)
-                if not shared:
-                    await adapter.remove_authorization(creds, auth_id)
         except Exception as e:
             logger.warning("token_revocation_failed", connection_id=connection_id, error=type(e).__name__)
         await self.brokerage_db.deactivate(connection_id)

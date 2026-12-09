@@ -54,11 +54,13 @@ twilio = "^9.0.0"
 httpx = "^0.27.0"
 
 # SnapTrade universal brokerage API SDK (Feature #8)
-snaptrade-python-sdk = "^11.0.0"
 pyjwt = "^2.10"
 requests = "^2.34.2"
 pypdf = "^7.1.0"
 defusedxml = "^0.7.1"
+robin-stocks = "3.4.0"
+fidelity-trader-api = {version = "0.3.0", extras = ["totp"]}
+argon2-cffi = "25.1.0"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.0.0"

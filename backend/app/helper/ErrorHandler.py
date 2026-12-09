@@ -4,10 +4,11 @@ from fastapi.responses import JSONResponse
 
 
 class AppError(Exception):
-    def __init__(self, status_code: int, message: str, code: str | None = None):
+    def __init__(self, status_code: int, message: str, code: str | None = None, extra: dict | None = None):
         self.status_code = status_code
         self.message = message
         self.code = code
+        self.extra = extra or {}       # extra, non-secret fields for the client (e.g. a sign-in step)
         super().__init__(message)
 
 
@@ -43,7 +44,7 @@ class ConflictError(AppError):
 
 
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
-    content = {"error": exc.message}
+    content = {**getattr(exc, "extra", {}), "error": exc.message}
     if exc.code:
         content["code"] = exc.code
     return JSONResponse(status_code=exc.status_code, content=content)

@@ -35,13 +35,6 @@ class UserDbContext:
         )
         return result.scalar_one_or_none()  
 
-    async def set_snaptrade_credentials(self, user_id: int, snaptrade_user_id: str, secret_enc: str) -> None:
-        await self.session.execute(
-            update(User)
-            .where(User.id == user_id, User.deleted_at.is_(None))
-            .values(snaptrade_user_id=snaptrade_user_id, snaptrade_user_secret_enc=secret_enc)
-        )
-
     async def insert(self, **kwargs) -> User:
         user = User(**kwargs)
         self.session.add(user)

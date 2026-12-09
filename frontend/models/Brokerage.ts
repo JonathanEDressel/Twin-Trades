@@ -23,22 +23,6 @@ export interface OAuthCallbackPayload {
   brokerage_slug: string;
 }
 
-export interface SnapTradePortalResponse {
-  portal_url: string;
-}
-
-export interface AccountBalance {
-  connection_id: number;
-  available_cash: string;
-}
-
-export interface Position {
-  ticker: string;
-  quantity: string;
-  market_value: string;
-  price: string | null;
-}
-
 /** The notice shown before linking a direct (user-present) brokerage login. */
 export interface DirectConsent {
   broker: string;
@@ -52,6 +36,8 @@ export interface DirectLinkPayload {
   password: string;
   totp_secret?: string | null;
   code?: string | null;
+  /** Robinhood: the sealed step state from a 409, sent back with the code. */
+  pending?: string | null;
   consent: boolean;
   consent_version: string;
 }

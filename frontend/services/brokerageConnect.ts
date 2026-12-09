@@ -11,23 +11,19 @@
  * device started in the last 10 minutes, with the same `state`. Which brokerage
  * it belongs to comes from what was started here, never from the URL. Each
  * pending connection is used once.
+ *
+ * Robinhood and Fidelity don't use this: they're linked on their own screens
+ * (settings/robinhood.tsx, settings/fidelity.tsx).
  */
 import * as WebBrowser from 'expo-web-browser';
-import {
-  handleOAuthCallback,
-  initiateOAuth,
-  openSnapTradePortal,
-  openEnableTradingPortal,
-  syncSnapTradeAccounts,
-} from '@/services/brokerage';
+import { handleOAuthCallback, initiateOAuth } from '@/services/brokerage';
 
 const REDIRECT_URL = 'twintrades://oauth/callback';
 const PENDING_TTL_MS = 10 * 60 * 1000;
 
 interface PendingConnection {
   slug: string;
-  /** Null for SnapTrade's portal, which has no OAuth state of its own. */
-  state: string | null;
+  state: string;
   startedAt: number;
 }
 
@@ -66,10 +62,6 @@ function paramsOf(url: string): Record<string, string> {
 }
 
 async function finish(p: PendingConnection, params: Record<string, string>): Promise<void> {
-  if (p.slug === 'snaptrade') {
-    await syncSnapTradeAccounts();
-    return;
-  }
   const { code, state } = params;
   if (!code || !state || state !== p.state) {
     throw new ConnectError("That sign-in didn't match the one started here. Please try again.");
@@ -77,32 +69,8 @@ async function finish(p: PendingConnection, params: Record<string, string>): Pro
   await handleOAuthCallback({ code, state, brokerage_slug: p.slug });
 }
 
-/** Re-authorise a read-only SnapTrade account with trading access (for Robinhood, an
- * Agentic Trading login), then re-read the accounts to pick up the new capability. */
-export async function enableTrading(connectionId: number): Promise<void> {
-  const { portal_url } = await openEnableTradingPortal(connectionId);
-  requireHttps(portal_url);
-  pending = { slug: 'snaptrade', state: null, startedAt: Date.now() };
-  await WebBrowser.openAuthSessionAsync(portal_url, REDIRECT_URL);
-  const p = takePending();
-  if (p) await finish(p, {});
-}
-
 /** Start linking `slug`, and finish it if the provider redirects back. */
 export async function connectBrokerage(slug: string): Promise<ConnectOutcome> {
-  if (slug === 'snaptrade') {
-    const { portal_url } = await openSnapTradePortal();
-    requireHttps(portal_url);
-    pending = { slug, state: null, startedAt: Date.now() };
-    await WebBrowser.openAuthSessionAsync(portal_url, REDIRECT_URL);
-    // People often link an account and then close the portal without the final
-    // redirect, so look for new accounts whenever the portal closes. Syncing only
-    // reads this user's own SnapTrade accounts.
-    const p = takePending();
-    if (p) await finish(p, {});
-    return 'connected';
-  }
-
   const { auth_url, state } = await initiateOAuth(slug);
 
   // The simulated broker (development) answers with the redirect itself.

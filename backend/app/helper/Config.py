@@ -15,6 +15,10 @@ class Settings(BaseSettings):
 
     # JWT signing key (HS256): at least 32 random characters.
     JWT_SECRET: str
+    # Mixed into every password hash with HMAC before Argon2id (app/helper/Security.py).
+    # Keep it out of the database (env / secrets manager). Setting it later is fine: each
+    # user's hash is upgraded at their next sign-in. Losing it means every password resets.
+    PASSWORD_PEPPER: str = ""
 
     # API base URL (used by SimulatedAdapter to construct the auto-callback URL)
     API_BASE_URL: str = "http://localhost:8000"
@@ -72,18 +76,11 @@ class Settings(BaseSettings):
     WEBULL_USE_UAT: bool = True
     WEBULL_PAPER_TRADING: bool = True  # Set to False to use live trading endpoint
 
-    # SnapTrade (universal brokerage API — replaces Webull, see Feature #8)
-    # Credentials from the SnapTrade dashboard (dashboard.snaptrade.com)
-    SNAPTRADE_CLIENT_ID: str = ""
-    SNAPTRADE_CONSUMER_KEY: str = ""
-    # Deep link the hosted Connection Portal returns to after the user connects
-    SNAPTRADE_REDIRECT_URI: str = "twintrades://oauth/callback?slug=snaptrade"
-    # Safety gate: when False, order placement raises instead of sending live
-    # orders to a real brokerage (SnapTrade has no universal paper-trading mode).
-    SNAPTRADE_TRADING_ENABLED: bool = False
-    # Fidelity through a direct, user-present connector (unofficial API; plan 4.2).
-    # Off by default; turning it off is the kill switch (linking and orders stop at once).
+    # Robinhood and Fidelity through direct, user-present connectors (unofficial APIs,
+    # app/direct). Off by default; turning one off is its kill switch (linking and
+    # orders stop at once).
     FIDELITY_DIRECT_ENABLED: bool = False
+    ROBINHOOD_DIRECT_ENABLED: bool = False
     DIRECT_CONSENT_VERSION: str = "2026-12-07"
 
     # Alpaca (stub)
@@ -170,6 +167,8 @@ def settings_problems(s: "Settings") -> list[str]:
             problems.append("API_BASE_URL must be https:// in production")
         if s.FRONTEND_URL and not s.FRONTEND_URL.startswith("https://"):
             problems.append("FRONTEND_URL must be https:// in production")
+        if s.PASSWORD_PEPPER and len(s.PASSWORD_PEPPER) < 32:
+            problems.append("PASSWORD_PEPPER must be at least 32 random characters")
         if s.PRICE_PROVIDER.lower() == "yahoo":
             problems.append("PRICE_PROVIDER=yahoo isn't licensed for commercial use; use alpaca in production")
     return problems
@@ -179,6 +178,8 @@ def production_warnings(s: "Settings") -> list[str]:
     """Not fatal, but should be fixed before real users are on the system."""
     warnings = []
     if s.ENV == "production":
+        if not s.PASSWORD_PEPPER:
+            warnings.append("PASSWORD_PEPPER is not set: password hashes are salted but not peppered")
         if not s.KMS_KEY_ID:
             warnings.append("KMS_KEY_ID is not set: user data keys are wrapped by a key in the environment")
         if s.RATE_LIMIT_STORAGE_URI.startswith("memory://"):

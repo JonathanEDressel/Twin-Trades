@@ -45,11 +45,6 @@ class User(Base):
     )
     apns_device_token = Column(String(255), nullable=True)
     phone_number = Column(Text, nullable=True)  # sealed with the user's data key (Crypto.py)
-    # SnapTrade integration (Feature #8): one registration per user. The secret
-    # authenticates every SnapTrade API call and is sealed with the user's data
-    # key (see DataKeyService); it must never be sent to the client.
-    snaptrade_user_id = Column(String(255), unique=True, nullable=True, index=True)
-    snaptrade_user_secret_enc = Column(Text, nullable=True)
     # Trading safety switches (checked by OrderGateway at the moment of placing).
     # Off by default; changing them needs a step-up confirmation.
     live_trading_enabled = Column(Boolean, nullable=False, default=False, server_default="0")

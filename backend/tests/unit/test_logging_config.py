@@ -15,14 +15,14 @@ class TestRedaction:
             "event": "x",
             "password": "hunter2",
             "access_token": "abc",
-            "snaptrade_user_secret": "s",
+            "broker_user_secret": "s",
             "Authorization": "Bearer abc",
             "email": "a@b.com",
             "account_number": "123456789",
             "otp": "123456",
             "connection_id": 7,
         })
-        for key in ("password", "access_token", "snaptrade_user_secret", "Authorization", "email", "account_number", "otp"):
+        for key in ("password", "access_token", "broker_user_secret", "Authorization", "email", "account_number", "otp"):
             assert out[key] == REDACTED, key
         assert out["connection_id"] == 7
 

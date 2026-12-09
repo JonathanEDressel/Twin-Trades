@@ -26,6 +26,8 @@ export class ApiError extends Error {
   detail?: string;
   /** The API's own machine-readable code (e.g. BATCH_EXPIRED), when it sent one. */
   serverCode?: string;
+  /** The error body's other fields (e.g. a sign-in step's `step` and `pending`). */
+  data?: Record<string, unknown>;
 
   constructor(code: ApiErrorCode, message: string, statusCode?: number, detail?: string) {
     super(message);
@@ -39,6 +41,7 @@ export class ApiError extends Error {
     const error = ApiError.build(status, body);
     const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
     if (typeof obj.code === 'string') error.serverCode = obj.code;
+    error.data = obj;
     return error;
   }
 

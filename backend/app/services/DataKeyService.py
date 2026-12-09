@@ -13,14 +13,16 @@ from app.models.UserModel import User
 
 # Every sealed column, as (table, column) — the column name used in the
 # associated data drops the "_enc" suffix so it names the secret, not storage.
-SNAPTRADE_SECRET = ("users", "snaptrade_user_secret")
 PHONE_NUMBER = ("users", "phone_number")
 ACCESS_TOKEN = ("brokerage_connections", "access_token")
 REFRESH_TOKEN = ("brokerage_connections", "refresh_token")
-SEALED_FIELDS = (SNAPTRADE_SECRET, PHONE_NUMBER, ACCESS_TOKEN, REFRESH_TOKEN)
+SEALED_FIELDS = (PHONE_NUMBER, ACCESS_TOKEN, REFRESH_TOKEN)
 # Sealed with a key that also needs the phone's device key (not re-wrappable by
 # rotate_keys without the phone, and deliberately absent from SEALED_FIELDS).
 DIRECT_LOGIN = ("brokerage_connections", "direct_login")
+# A multi-step brokerage sign-in in progress (Robinhood): non-secret step state, sealed
+# with the user's data key so the phone can carry it between steps untampered.
+DIRECT_PENDING = ("brokerage_connections", "direct_pending")
 
 
 def parse_device_key(value: str | None) -> bytes:
@@ -95,15 +97,22 @@ class DataKeyService:
 
     # ── Device-bound secrets (need the user's phone) ────────────────────────
 
-    async def seal_with_device(self, user_id: int, field: tuple[str, str], plaintext: str, device_key: bytes) -> str:
+    async def seal_with_device(self, user_id: int, field: tuple[str, str], plaintext: str, device_key: bytes,
+                               context: str = "") -> str:
+        """`context` (e.g. "fidelity:<account ref>") goes into both the key derivation and
+        the associated data, so a sealed login only opens for the one account it was
+        sealed for: copied to another row, broker or user, it won't decrypt."""
         dek = await self._dek_for_write(user_id)
-        key = Crypto.device_bound_key(dek, device_key, user_id, f"{field[0]}:{field[1]}")
-        return Crypto.seal(key, plaintext, field[0], field[1], user_id)
+        column = f"{field[1]}:{context}" if context else field[1]
+        key = Crypto.device_bound_key(dek, device_key, user_id, f"{field[0]}:{column}")
+        return Crypto.seal(key, plaintext, field[0], column, user_id)
 
-    async def unseal_with_device(self, user_id: int, field: tuple[str, str], token: str, device_key: bytes) -> str:
-        """Raises CryptoError for a wrong device key as for any tampering."""
+    async def unseal_with_device(self, user_id: int, field: tuple[str, str], token: str, device_key: bytes,
+                                 context: str = "") -> str:
+        """Raises CryptoError for a wrong device key or context as for any tampering."""
         dek = await self._load_dek(user_id)
         if dek is None:
             raise Crypto.CryptoError("No data key for this user")
-        key = Crypto.device_bound_key(dek, device_key, user_id, f"{field[0]}:{field[1]}")
-        return Crypto.unseal(key, token, field[0], field[1], user_id)
+        column = f"{field[1]}:{context}" if context else field[1]
+        key = Crypto.device_bound_key(dek, device_key, user_id, f"{field[0]}:{column}")
+        return Crypto.unseal(key, token, field[0], column, user_id)

@@ -53,15 +53,9 @@ export const endpoints = {
   initiateOAuth: (slug: string) => `/brokerages/oauth/initiate`,
   oauthCallback: () => '/brokerages/oauth/callback',
   disconnectBrokerage: (id: number) => `/brokerages/connections/${id}`,
-  // SnapTrade
-  snapTradePortal: () => '/brokerages/snaptrade/portal',
-  syncSnapTradeAccounts: () => '/brokerages/snaptrade/accounts/sync',
-  snapTradeEnableTrading: (connectionId: number) =>
-    `/brokerages/snaptrade/connections/${connectionId}/enable-trading`,
+  // Direct, user-present brokerages (Robinhood, Fidelity)
   directConsent: (broker: string) => `/brokerages/direct/${broker}/consent`,
   directLink: (broker: string) => `/brokerages/direct/${broker}/link`,
-  brokerageBalance: (id: number) => `/brokerages/connections/${id}/balance`,
-  brokeragePositions: (id: number) => `/brokerages/connections/${id}/positions`,
 
   // Admin
   adminUsers: (page: number, pageSize: number, search?: string, sortBy = 'created_at', sortOrder = 'desc') =>

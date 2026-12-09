@@ -298,3 +298,19 @@ class TestOAuthState:
         user = await _user(session)
         state = await self._issue(session, user)
         assert (await client.get("/users/me", headers=_bearer(state))).status_code == 401
+
+
+async def test_signing_in_upgrades_a_legacy_bcrypt_hash(client, session):
+    import bcrypt
+    user = await _user(session)
+    user.password_hash = bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt(rounds=4)).decode()
+    await session.commit()
+
+    assert (await _login(client, user, "Wrong-Horse1!")).status_code == 401
+    await session.refresh(user)
+    assert user.password_hash.startswith("$2")          # a failed attempt changes nothing
+
+    assert (await _login(client, user)).status_code == 200
+    await session.refresh(user)
+    assert user.password_hash.startswith(("$argon2id$", "p1$$argon2id$"))
+    assert (await _login(client, user)).status_code == 200

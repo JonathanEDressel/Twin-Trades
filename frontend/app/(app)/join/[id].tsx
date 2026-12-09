@@ -6,13 +6,13 @@
  * membership is created only when that batch is confirmed.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchPortfolioDetail } from '@/services/portfolio';
 import { fetchEntitlement, fetchSubscriptionStatus } from '@/services/subscription';
-import { fetchBrokerageConnections, fetchAvailableBrokerages, fetchBrokerageBalance } from '@/services/brokerage';
+import { fetchBrokerageConnections, fetchAvailableBrokerages } from '@/services/brokerage';
 import { connectBrokerage, ConnectError } from '@/services/brokerageConnect';
 import { ApiError } from '@/services/api/errors';
 import { fetchProducts, purchaseProduct, restorePurchases } from '@/services/iap';
@@ -36,7 +36,7 @@ import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
 type Step = 'subscription' | 'plan-full' | 'brokerage' | 'invest' | 'success';
 
 const BROKERAGE_LABELS: Record<string, string> = {
-  snaptrade: 'Brokerage Account',
+  robinhood: 'Robinhood',
   alpaca: 'Alpaca',
   schwab: 'Charles Schwab',
   webull: 'Webull',
@@ -95,21 +95,6 @@ export default function JoinFlowScreen() {
     queryFn: fetchProducts,
     enabled: Platform.OS === 'ios',
   });
-
-  // Live available cash for the selected brokerage — fetched on the invest step
-  // and used to cap the contribution. Never cached server-side (Feature #8).
-  const {
-    data: balance,
-    isLoading: loadingBalance,
-    isError: balanceError,
-    refetch: refetchBalance,
-  } = useQuery({
-    queryKey: ['brokerage-balance', selectedConnectionId],
-    queryFn: () => fetchBrokerageBalance(selectedConnectionId as number),
-    enabled: selectedConnectionId != null && step === 'invest',
-  });
-
-  const availableCash = balance ? parseFloat(balance.available_cash) : null;
 
   // Auto-advance past subscription step if already subscribed or exempt.
   useEffect(() => {
@@ -194,9 +179,9 @@ export default function JoinFlowScreen() {
   // ── Brokerage step ─────────────────────────────────────────────────────────
 
   async function handleConnectBrokerage(slug: string) {
-    // Fidelity links on its own screen; coming back, the refreshed list includes it.
-    if (slug === 'fidelity') {
-      router.push('/settings/fidelity');
+    // Robinhood and Fidelity link on their own screens; coming back, the refreshed list includes them.
+    if (slug === 'fidelity' || slug === 'robinhood') {
+      router.push(`/settings/${slug}`);
       return;
     }
     setConnectingSlug(slug);
@@ -224,19 +209,11 @@ export default function JoinFlowScreen() {
 
   // ── Invest step ────────────────────────────────────────────────────────────
 
-  const selectedConn = brokerages.find((c: BrokerageConnection) => c.id === selectedConnectionId);
-  const isSnapTrade = selectedConn?.brokerage_slug === 'snaptrade';
-
+  // Cash in the account is checked when the orders are previewed (and, for Robinhood
+  // and Fidelity, again at approval), so the amount here is only held to the minimum.
   const MIN_INVESTMENT = Number(portfolio?.min_investment ?? DEFAULT_MIN_INVESTMENT) || DEFAULT_MIN_INVESTMENT;
   const parsedAmount = parseFloat(investAmount) || 0;
-  const exceedsBalance = isSnapTrade && availableCash != null && parsedAmount > availableCash;
-  // For SnapTrade we must have a live balance > 0 before allowing a contribution.
-  const balanceReady = !isSnapTrade || (availableCash != null && availableCash > 0);
-  const amountValid =
-    parsedAmount >= MIN_INVESTMENT &&
-    !exceedsBalance &&
-    balanceReady &&
-    !(isSnapTrade && balanceError);
+  const amountValid = parsedAmount >= MIN_INVESTMENT;
 
   function getAllocation(holding: PortfolioHolding): string {
     const pct = parseFloat(holding.target_pct);
@@ -354,9 +331,14 @@ export default function JoinFlowScreen() {
 
   if (step === 'brokerage') {
     const connectable = availableSlugs
-      // SnapTrade always stays available so users can link additional
-      // accounts (and mirror the same portfolio on different brokerages).
-      .filter((slug) => slug === 'snaptrade' || !brokerages.some((c: BrokerageConnection) => c.brokerage_slug === slug));
+      // Robinhood and Fidelity stay available so users can link more accounts
+      // (and mirror the same portfolio in different ones).
+      .filter(
+        (slug) =>
+          slug === 'robinhood' ||
+          slug === 'fidelity' ||
+          !brokerages.some((c: BrokerageConnection) => c.brokerage_slug === slug),
+      );
 
     return (
       <View style={styles.fill}>
@@ -422,12 +404,10 @@ export default function JoinFlowScreen() {
                 <SectionLabel>Link a new account</SectionLabel>
                 <ListGroup>
                   {connectable.map((slug) => {
-                    const connectLabel =
-                      slug === 'snaptrade'
-                        ? brokerages.length > 0
-                          ? 'Connect another account'
-                          : 'Connect a brokerage account'
-                        : `Connect ${BROKERAGE_LABELS[slug] ?? slug}`;
+                    const linked = brokerages.some((c: BrokerageConnection) => c.brokerage_slug === slug);
+                    const connectLabel = `${linked ? 'Link another' : 'Connect'} ${BROKERAGE_LABELS[slug] ?? slug}${
+                      linked ? ' account' : ''
+                    }`;
                     const busy = connectingSlug === slug;
                     return (
                       <ListRow
@@ -525,35 +505,8 @@ export default function JoinFlowScreen() {
                 })}
               </View>
 
-              {isSnapTrade && (
-                <View style={styles.cashLine}>
-                  {loadingBalance ? (
-                    <Text style={styles.muted}>Checking available cash…</Text>
-                  ) : balanceError ? (
-                    <Pressable onPress={() => refetchBalance()} accessibilityRole="button" style={styles.cashRow}>
-                      <Text style={styles.cashError}>Couldn't get your balance.</Text>
-                      <Text style={styles.retryText}>Retry</Text>
-                    </Pressable>
-                  ) : availableCash === 0 ? (
-                    <Text style={[styles.cashError, styles.centerText]}>
-                      No available cash in this account. Add funds at your brokerage before investing.
-                    </Text>
-                  ) : (
-                    <Text style={styles.muted}>
-                      Available cash{' '}
-                      <Text style={styles.cashValue}>{formatCurrency(availableCash ?? 0)}</Text>
-                    </Text>
-                  )}
-                </View>
-              )}
-
               {tooLow && (
                 <Text style={styles.validationError}>The minimum is {formatCurrency(MIN_INVESTMENT)}.</Text>
-              )}
-              {exceedsBalance && (
-                <Text style={styles.validationError}>
-                  That's more than your available cash ({formatCurrency(availableCash ?? 0)}).
-                </Text>
               )}
             </View>
 
@@ -803,11 +756,6 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: colors.textPrimary, borderColor: colors.textPrimary },
   chipText: { ...typography.caption, ...typography.number, fontWeight: '600', color: colors.textSecondary },
   chipTextOn: { color: colors.onLight },
-  cashLine: { marginTop: spacing.lg, alignItems: 'center' },
-  cashRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
-  cashValue: { ...typography.number, color: colors.textPrimary, fontWeight: '600' },
-  cashError: { ...typography.callout, color: colors.danger },
-  retryText: { ...typography.callout, color: colors.accent, fontWeight: '600' },
   validationError: { ...typography.caption, color: colors.danger, marginTop: spacing.sm, textAlign: 'center' },
 
   splitList: {

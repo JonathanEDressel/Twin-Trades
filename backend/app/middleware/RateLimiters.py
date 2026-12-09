@@ -28,7 +28,7 @@ api_limiter = limiter.limit("100/minute")
 # all /admin/* endpoints
 admin_limiter = limiter.limit("200/minute")
 
-# brokerage OAuth initiation / SnapTrade portal
+# brokerage OAuth initiation / direct brokerage linking
 brokerage_auth_limiter = limiter.limit("10/hour")
 
 # endpoints that trigger brokerage trade orders

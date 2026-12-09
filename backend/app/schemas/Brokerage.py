@@ -1,6 +1,5 @@
 from pydantic import BaseModel, Field
 from datetime import datetime
-from decimal import Decimal
 
 
 class BrokerageConnectionResponse(BaseModel):
@@ -33,24 +32,6 @@ class OAuthInitiatePayload(BaseModel):
     brokerage_slug: str
 
 
-# ── SnapTrade ────────────────────────────────────────────────────────────────
-
-class SnapTradePortalResponse(BaseModel):
-    portal_url: str
-
-
-class AccountBalanceResponse(BaseModel):
-    connection_id: int
-    available_cash: Decimal
-
-
-class PositionResponse(BaseModel):
-    ticker: str
-    quantity: Decimal
-    market_value: Decimal
-    price: Decimal | None = None
-
-
 class DirectConsentResponse(BaseModel):
     broker: str
     version: str
@@ -67,5 +48,8 @@ class DirectLinkPayload(BaseModel):
     totp_secret: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z2-7 =]+$")
     # Or a one-time code for this sign-in only.
     code: str | None = Field(default=None, pattern=r"^[0-9]{6,8}$")
+    # Robinhood: the sealed step state a 409 DIRECT_CODE_REQUIRED / DIRECT_APPROVAL_REQUIRED
+    # returned, sent back with the code (or after approving in the Robinhood app).
+    pending: str | None = Field(default=None, max_length=4000, pattern=r"^v1:[A-Za-z0-9+/=_-]+$")
     consent: bool
     consent_version: str = Field(max_length=30)

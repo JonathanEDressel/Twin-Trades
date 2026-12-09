@@ -9,8 +9,8 @@ class BrokerageCreds:
 
     Built by the service layer from a BrokerageConnection plus its owning user
     (see app/brokerages/Credentials.py), which decrypts the secrets with the
-    user's data key. OAuth brokerages (e.g. Webull) use ``access_token``;
-    SnapTrade uses the per-user secret + account id.
+    user's data key. OAuth brokerages (e.g. Webull) use ``access_token``; direct,
+    user-present brokerages (Robinhood, Fidelity) use the session in ``direct``.
 
     The secrets are plaintext: keep an instance only for the call that needs
     it. They are left out of repr() so they never reach a log line.
@@ -18,8 +18,6 @@ class BrokerageCreds:
 
     access_token: str | None = field(default=None, repr=False)            # OAuth brokerages
     account_id: str | None = None                                         # brokerage account identifier
-    snaptrade_user_id: str | None = None                                  # SnapTrade
-    snaptrade_user_secret: str | None = field(default=None, repr=False)   # SnapTrade
     # Direct connectors: the signed-in session for this batch (app/direct). Only
     # exists while the user is confirming; None otherwise.
     direct: object | None = field(default=None, repr=False)
@@ -28,7 +26,7 @@ class BrokerageCreds:
 class IBrokerageAdapter(ABC):
     """Abstract base class that every brokerage integration must implement."""
 
-    SLUG: str            # e.g. "snaptrade"
+    SLUG: str            # e.g. "robinhood"
     IS_AVAILABLE: bool   # False for stubs / disabled adapters
     IS_ADMIN_ONLY: bool = False  # True hides the adapter from non-admin users
     # True for connectors that can only act while the user is present with their
@@ -36,8 +34,7 @@ class IBrokerageAdapter(ABC):
     # placement, not at preview.
     USER_PRESENT: bool = False
 
-    # ── OAuth connection flow (used by OAuth brokerages; SnapTrade uses its own
-    #    hosted portal flow via SnapTradeService and leaves these unimplemented) ──
+    # ── OAuth connection flow (OAuth brokerages; direct ones raise) ──
 
     @abstractmethod
     def get_auth_url(self, state: str) -> str:

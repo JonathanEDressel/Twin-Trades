@@ -6,6 +6,9 @@
  * from its own data key AND this one, and never stores this one, so the login can only
  * be used while the user is here approving with Face ID. Losing the phone (or
  * reinstalling) means linking the account again.
+ *
+ * Development only: the web build keeps a key in this tab's sessionStorage so the
+ * linking screens can be tried in a browser. Release builds never do this.
  */
 import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
@@ -39,14 +42,27 @@ function toBase64Url(bytes: Uint8Array): string {
   return out; // no padding: 32 bytes -> 43 characters
 }
 
+const DEV_WEB = __DEV__ && Platform.OS === 'web';
+
 function supported(): void {
   if (Platform.OS !== 'ios') {
     throw new DeviceKeyError('Direct brokerage accounts can only be used from the iPhone app.');
   }
 }
 
+function devWebKey(create: boolean): string | null {
+  const store = globalThis.sessionStorage;
+  let key = store?.getItem(KEY_NAME) ?? null;
+  if (!key && create) {
+    key = toBase64Url(Crypto.getRandomBytes(32));
+    store?.setItem(KEY_NAME, key);
+  }
+  return key;
+}
+
 /** Read the key (asks for Face ID / passcode). Null when this phone has none yet. */
 export async function readDeviceKey(prompt: string): Promise<string | null> {
+  if (DEV_WEB) return devWebKey(false);
   supported();
   try {
     return await SecureStore.getItemAsync(KEY_NAME, { ...OPTIONS, authenticationPrompt: prompt });
@@ -57,6 +73,7 @@ export async function readDeviceKey(prompt: string): Promise<string | null> {
 
 /** The key for linking an account: the existing one, or a new one made now. */
 export async function getOrCreateDeviceKey(prompt: string): Promise<string> {
+  if (DEV_WEB) return devWebKey(true) as string;
   const existing = await readDeviceKey(prompt);
   if (existing) return existing;
   const key = toBase64Url(Crypto.getRandomBytes(32));

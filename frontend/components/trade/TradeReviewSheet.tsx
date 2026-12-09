@@ -195,6 +195,15 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
         setSwipeReset((n) => n + 1);
         return;
       }
+      if (e instanceof ApiError && e.serverCode === 'DIRECT_RELINK_REQUIRED') {
+        // Robinhood ended the sign-in (nothing was claimed): a fresh review won't help.
+        setPhase({
+          name: 'error',
+          message: 'Your brokerage sign-in has ended. Link the account again in Settings › Brokerages. Nothing was sent.',
+          canRetry: false,
+        });
+        return;
+      }
       if (e instanceof ApiError && (e.serverCode === 'BATCH_EXPIRED' || e.statusCode === 409)) {
         loadPreview('That review expired, so here are fresh numbers. Nothing was sent.');
         return;

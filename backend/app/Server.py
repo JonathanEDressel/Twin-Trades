@@ -25,12 +25,12 @@ from app.jobs.CongressFetch import fetch_congress
 from app.jobs.Sec13fFetch import fetch_13f
 
 from app.brokerages.Factory import BrokerageFactory
-from app.brokerages.snaptrade.Adapter import SnapTradeAdapter
 from app.brokerages.webull.Adapter import WebullAdapter
 from app.brokerages.alpaca.Adapter import AlpacaAdapter
 from app.brokerages.schwab.Adapter import SchwabAdapter
 from app.brokerages.simulated.Adapter import SimulatedAdapter
 from app.brokerages.fidelity.Adapter import FidelityDirectAdapter
+from app.brokerages.robinhood.Adapter import RobinhoodDirectAdapter
 
 scheduler = AsyncIOScheduler()
 
@@ -43,14 +43,15 @@ async def lifespan(app: FastAPI):
     for warning in production_warnings(settings):
         logger.warning("insecure_configuration", detail=warning)
 
-    # Register brokerage adapters. SnapTrade is the live integration; Webull is
-    # kept registered (IS_AVAILABLE=False) so any legacy connections still resolve.
-    BrokerageFactory.register(SnapTradeAdapter())
+    # Register brokerage adapters. Robinhood and Fidelity are the live (direct,
+    # user-present) integrations; Webull, Alpaca and Schwab stay registered but
+    # unavailable so older rows still resolve.
     BrokerageFactory.register(WebullAdapter())
     BrokerageFactory.register(AlpacaAdapter())
     BrokerageFactory.register(SchwabAdapter())
     BrokerageFactory.register(SimulatedAdapter())
     BrokerageFactory.register(FidelityDirectAdapter())
+    BrokerageFactory.register(RobinhoodDirectAdapter())
 
     # Schedule cron jobs
     scheduler.add_job(expire_pending_rebalances, "interval", minutes=5, id="expire_rebalances")

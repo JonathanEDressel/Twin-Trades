@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import { fetchBrokerageConnections, disconnectBrokerage, fetchAvailableBrokerages } from '@/services/brokerage';
-import { connectBrokerage, ConnectError, enableTrading } from '@/services/brokerageConnect';
+import { connectBrokerage, ConnectError } from '@/services/brokerageConnect';
 import { ApiError } from '@/services/api/errors';
 import { BrokerageConnection } from '@/models/Brokerage';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
@@ -42,9 +42,10 @@ export default function BrokeragesScreen() {
   });
 
   async function handleConnect(slug: string) {
-    // Fidelity has no OAuth: its own screen takes the login and seals it with this phone's key.
-    if (slug === 'fidelity') {
-      router.push('/settings/fidelity');
+    // Robinhood and Fidelity have no OAuth: their own screens take the sign-in and seal
+    // it with this phone's key.
+    if (slug === 'fidelity' || slug === 'robinhood') {
+      router.push(`/settings/${slug}`);
       return;
     }
     setLoading(true);
@@ -57,25 +58,6 @@ export default function BrokeragesScreen() {
       const message =
         e instanceof ConnectError || e instanceof ApiError ? e.message : 'Could not connect the brokerage.';
       setToast({ message, variant: 'error' });
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleEnableTrading(connection: BrokerageConnection) {
-    setLoading(true);
-    try {
-      await enableTrading(connection.id);
-      const { data } = await refetchBrokerages();
-      const now = data?.find((b) => b.id === connection.id);
-      setToast(
-        now?.can_trade
-          ? { message: 'Trading is on for this account.', variant: 'success' }
-          : { message: 'This account is still read-only. Your brokerage may not offer trading here yet.', variant: 'error' },
-      );
-    } catch (e) {
-      if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') return;
-      setToast({ message: e instanceof ApiError || e instanceof ConnectError ? e.message : 'Could not reconnect.', variant: 'error' });
     } finally {
       setLoading(false);
     }
@@ -101,14 +83,16 @@ export default function BrokeragesScreen() {
   }
 
   const connectedSlugs = new Set(brokerages.map((b) => b.brokerage_slug));
-  // SnapTrade (and Fidelity, to link more accounts) stay available.
-  const unconnectedSlugs = availableSlugs.filter(
-    (slug) => slug === 'snaptrade' || slug === 'fidelity' || !connectedSlugs.has(slug),
-  );
+  // Robinhood and Fidelity stay available, to link more accounts (or link again).
+  const DIRECT = ['robinhood', 'fidelity'];
+  const rank = (slug: string) => (DIRECT.includes(slug) ? DIRECT.indexOf(slug) : DIRECT.length);
+  const unconnectedSlugs = availableSlugs
+    .filter((slug) => DIRECT.includes(slug) || !connectedSlugs.has(slug))
+    .sort((a, b) => rank(a) - rank(b));
 
   function connectTitle(slug: string): string {
-    if (slug === 'snaptrade') return brokerages.length > 0 ? 'Connect another account' : 'Connect a brokerage account';
-    if (slug === 'fidelity') return connectedSlugs.has('fidelity') ? 'Link Fidelity again' : 'Connect Fidelity (trading)';
+    if (slug === 'robinhood') return connectedSlugs.has('robinhood') ? 'Link Robinhood again' : 'Connect Robinhood';
+    if (slug === 'fidelity') return connectedSlugs.has('fidelity') ? 'Link Fidelity again' : 'Connect Fidelity';
     return `Connect ${slug.charAt(0).toUpperCase() + slug.slice(1)}`;
   }
 
@@ -147,11 +131,6 @@ export default function BrokeragesScreen() {
                   {b.can_trade === false && (
                     <View style={styles.readOnly}>
                       <Text style={styles.readOnlyText}>Holdings show here, but orders can't be placed.</Text>
-                      {b.brokerage_slug === 'snaptrade' && (
-                        <Pressable onPress={() => handleEnableTrading(b)} hitSlop={8} accessibilityRole="button">
-                          <Text style={styles.enable}>Enable trading</Text>
-                        </Pressable>
-                      )}
                     </View>
                   )}
                   <Pressable
@@ -185,7 +164,9 @@ export default function BrokeragesScreen() {
                   icon="add-circle-outline"
                   iconColor={colors.accent}
                   title={connectTitle(slug)}
-                  subtitle={slug === 'fidelity' ? 'Your login stays locked to this iPhone' : undefined}
+                  subtitle={
+                    slug === 'fidelity' || slug === 'robinhood' ? 'Your sign-in stays locked to this iPhone' : undefined
+                  }
                   onPress={() => handleConnect(slug)}
                 />
               ))}
@@ -213,7 +194,6 @@ const styles = StyleSheet.create({
   sub: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
   readOnly: { paddingLeft: 60, paddingRight: spacing.md, paddingTop: spacing.sm, gap: 6 },
   readOnlyText: { ...typography.caption, color: colors.textMuted, lineHeight: 18 },
-  enable: { ...typography.caption, color: colors.accent, fontWeight: '700' },
   disconnect: { paddingLeft: 60, paddingTop: spacing.sm, paddingBottom: 14, alignSelf: 'flex-start' },
   disconnectText: { ...typography.caption, color: colors.danger, fontWeight: '600' },
 });

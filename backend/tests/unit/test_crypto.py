@@ -11,7 +11,7 @@ from app.helper.Config import settings
 from app.helper.Security import Security
 from app.models.UserModel import User
 from app.services.DataKeyService import (
-    DataKeyService, ACCESS_TOKEN, PHONE_NUMBER, REFRESH_TOKEN, SNAPTRADE_SECRET,
+    DataKeyService, ACCESS_TOKEN, PHONE_NUMBER, REFRESH_TOKEN,
 )
 
 
@@ -36,10 +36,10 @@ class TestSealing:
     async def test_round_trip(self, session):
         user = await _user(session)
         keys = DataKeyService(session)
-        token = await keys.seal(user.id, SNAPTRADE_SECRET, "s3cret")
+        token = await keys.seal(user.id, PHONE_NUMBER, "s3cret")
         assert token.startswith("v1:")
         assert "s3cret" not in token
-        assert await keys.unseal(user.id, SNAPTRADE_SECRET, token) == "s3cret"
+        assert await keys.unseal(user.id, PHONE_NUMBER, token) == "s3cret"
 
     async def test_each_seal_uses_a_fresh_nonce(self, session):
         user = await _user(session)
@@ -78,15 +78,15 @@ class TestSealing:
     async def test_tampering_is_detected(self, session):
         user = await _user(session)
         keys = DataKeyService(session)
-        token = await keys.seal(user.id, SNAPTRADE_SECRET, "s3cret")
+        token = await keys.seal(user.id, PHONE_NUMBER, "s3cret")
         blob = bytearray(base64.b64decode(token[3:]))
         blob[-1] ^= 0x01
         with pytest.raises(Crypto.CryptoError):
-            await keys.unseal(user.id, SNAPTRADE_SECRET, "v1:" + base64.b64encode(bytes(blob)).decode())
+            await keys.unseal(user.id, PHONE_NUMBER, "v1:" + base64.b64encode(bytes(blob)).decode())
 
     async def test_dek_is_wrapped_not_stored_plain(self, session, fresh_cache):
         user = await _user(session)
-        await DataKeyService(session).seal(user.id, SNAPTRADE_SECRET, "x")
+        await DataKeyService(session).seal(user.id, PHONE_NUMBER, "x")
         await session.commit()
         row = (await session.execute(select(User.dek_wrapped, User.dek_kek_id).where(User.id == user.id))).one()
         assert row.dek_kek_id == f"local:{settings.BROKERAGE_ENCRYPTION_KEY_VERSION}"
@@ -98,7 +98,7 @@ class TestSealing:
         user = await _user(session)
         legacy = Crypto.legacy_encrypt("old-secret")
         assert not Crypto.is_sealed(legacy)
-        assert await DataKeyService(session).unseal(user.id, SNAPTRADE_SECRET, legacy) == "old-secret"
+        assert await DataKeyService(session).unseal(user.id, PHONE_NUMBER, legacy) == "old-secret"
 
 
 class TestKeyRotation:
@@ -106,7 +106,7 @@ class TestKeyRotation:
     async def test_rewrap_keeps_field_ciphertext_readable(self, session, monkeypatch, fresh_cache):
         user = await _user(session)
         keys = DataKeyService(session)
-        token = await keys.seal(user.id, SNAPTRADE_SECRET, "rotate-me")
+        token = await keys.seal(user.id, PHONE_NUMBER, "rotate-me")
         await session.commit()
         old_row = (await session.execute(select(User.dek_wrapped, User.dek_kek_id).where(User.id == user.id))).one()
 
@@ -126,7 +126,7 @@ class TestKeyRotation:
         # Drop the old key entirely: the field still decrypts via the new wrap.
         monkeypatch.setattr(settings, "BROKERAGE_ENCRYPTION_RETIRED_KEYS", "")
         Crypto.clear_dek_cache()
-        assert await DataKeyService(session).unseal(user.id, SNAPTRADE_SECRET, token) == "rotate-me"
+        assert await DataKeyService(session).unseal(user.id, PHONE_NUMBER, token) == "rotate-me"
 
     def test_missing_retired_key_fails_closed(self, monkeypatch, fresh_cache):
         dek = Crypto.new_dek()
@@ -162,13 +162,8 @@ class TestAccountNumbers:
     def test_only_last_four_kept(self, raw, masked):
         assert Security.mask_account_number(raw) == masked
 
-    async def test_sync_stores_masked_number(self, session):
-        from app.controllers.BrokerageDbContext import BrokerageDbContext
-        user = await _user(session)
-        conn = await BrokerageDbContext(session).upsert_snaptrade_account(
-            user.id, f"acct-{uuid.uuid4().hex[:6]}", "Robinhood", "Individual", "987654321",
-        )
-        assert conn.account_number_masked == "••••4321"
+    async def test_mask_keeps_nothing_else(self):
+        assert Security.mask_account_number("987654321") == "••••4321"
 
 
 class TestPhoneNumber:

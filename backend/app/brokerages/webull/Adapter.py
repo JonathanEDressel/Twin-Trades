@@ -5,8 +5,8 @@ from app.brokerages.webull.Client import WebullClient
 
 class WebullAdapter(IBrokerageAdapter):
     SLUG = "webull"
-    # Disabled in favour of SnapTrade (Feature #8). Code retained for reference and
-    # so existing webull-slug connections remain resolvable by the factory.
+    # Not offered. Code retained for reference and so existing webull-slug
+    # connections remain resolvable by the factory.
     IS_AVAILABLE = False
 
     def __init__(self):

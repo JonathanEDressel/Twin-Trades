@@ -70,3 +70,75 @@ class FakeDirectConnector:
             return None
         units = next((p["units"] for p in self.placed if p["id"] == broker_order_id), None)
         return {"status": status, "filled_units": units, "filled_price": "100"}
+
+
+class FakeRobinhoodConnector:
+    """Robinhood's shape: linking signs in step by step and keeps tokens, never the password;
+    trading signs in with the stored tokens and may refresh them."""
+    placed: list = []
+    refreshed: int = 0
+    approved: bool = False
+
+    def __init__(self, login: dict):
+        self.login = dict(login)
+        self.session = login.get("session")
+        self.changed = False
+
+    @classmethod
+    def reset(cls):
+        cls.placed, cls.refreshed, cls.approved = [], 0, False
+
+    def sign_in(self, code=None):
+        if self.session:
+            if self.session["refresh_token"] == "dead":
+                raise DirectError("relink")
+            if self.session["access_token"] == "expired":
+                FakeRobinhoodConnector.refreshed += 1
+                self.session = {**self.session, "access_token": "fresh", "refresh_token": "r2"}
+                self.changed = True
+            return
+        user, state = self.login.get("username", ""), self.login.get("state")
+        if self.login.get("password") != "right-password":
+            raise DirectError("sign_in_failed")
+        step = {"device_token": "D1", "machine_id": "M1", "challenge_id": "C1"}
+        if user.startswith("sms-"):
+            if not state:
+                raise DirectError("needs_code", detail={**step, "stage": "challenge", "kind": "sms"})
+            if state.get("challenge_id") != "C1" or code != "111111":
+                raise DirectError("needs_code", detail=state)
+        if user.startswith("prompt-"):
+            if not state or not FakeRobinhoodConnector.approved:
+                raise DirectError("needs_approval", detail={**step, "stage": "prompt", "kind": "prompt"})
+        self.session = {"access_token": "a1", "refresh_token": "r1", "token_type": "Bearer",
+                        "device_token": "D1", "expires_at": 9999999999}
+        self.changed = True
+
+    def close(self):
+        self.session = None
+
+    def session_state(self):
+        return dict(self.session) if self.changed and self.session else None
+
+    def accounts(self):
+        return [{"number": "5RH123456", "name": "Individual", "retirement": False}]
+
+    def positions(self):
+        return []
+
+    def buying_power(self):
+        return "100000"
+
+    def place(self, ticker, action, units=None, notional=None):
+        order_id = f"R-{len(self.placed) + 1}"
+        FakeRobinhoodConnector.placed.append({"ticker": ticker, "action": action, "units": units,
+                                              "notional": notional, "id": order_id,
+                                              "account": self.login.get("account_number"),
+                                              "token": self.session["access_token"]})
+        return {"broker_order_id": order_id, "status": "submitted"}
+
+    def order_status(self, broker_order_id):
+        placed = next((p for p in self.placed if p["id"] == broker_order_id), None)
+        if placed is None:
+            return None
+        units = placed["units"] or "1.5"
+        return {"status": "filled", "filled_units": units, "filled_price": "100"}

@@ -40,7 +40,7 @@ Twin Trades is an iOS mobile app (React Native / Expo) backed by a FastAPI (Pyth
 | Scheduler | APScheduler |
 | Subscriptions | Apple In-App Purchase (StoreKit 2) |
 | Push notifications | Apple APNS |
-| Brokerage OAuth | Alpaca, Schwab, Webull (adapter pattern) |
+| Brokerages | Robinhood and Fidelity through direct, user-present connectors (`robin_stocks`, `fidelity-trader-api`); OAuth adapters kept for Alpaca, Schwab, Webull (adapter pattern) |
 | Token encryption | AES-256-GCM (brokerage tokens stored encrypted) |
 
 ---
@@ -271,7 +271,7 @@ Every placement attempt and result, hash-chained (`prev_hash` → `entry_hash`) 
 The per-copy position book: the units and cost basis each `user_portfolios` membership bought. Rebalances and full sells size from this, never from the whole brokerage account, so two portfolios in one account never sell each other's shares.
 
 #### `brokerage_connections`
-OAuth tokens stored sealed with the owner's data key (see `DataKeyService`). `brokerage_slug` is one of: `alpaca`, `schwab`, `webull`. A user can have multiple connections; (`user_id`, `brokerage_slug`, `account_id`) is unique. Disconnecting sets `revoked_at` (and removes the SnapTrade authorization when no other active account shares `brokerage_authorization_id`); an account sync never reactivates a revoked row. `can_trade` comes from SnapTrade's authorization type (`trade` and not disabled): `false` means read-only and every order is refused (`READ_ONLY_ACCOUNT` at preview, `read_only_account` in `OrderGateway`); `null` means not known yet and the broker decides. `direct_login_enc` holds a direct (Fidelity) login sealed with the device key (see Direct connectors); disconnecting clears it.
+OAuth tokens (if any) stored sealed with the owner's data key (see `DataKeyService`). `brokerage_slug` is one of: `robinhood`, `fidelity` (direct), `alpaca`, `schwab`, `webull`, `simulated`. A user can have multiple connections; (`user_id`, `brokerage_slug`, `account_id`) is unique. For direct brokers `account_id` is an opaque hash (`DirectLoginService.account_ref`), never the account number. Disconnecting sets `revoked_at` and clears `direct_login_enc`; linking the account again clears `revoked_at`. `can_trade`: `false` means read-only and every order is refused (`READ_ONLY_ACCOUNT` at preview, `read_only_account` in `OrderGateway`); `null` means not known and the broker decides. `direct_login_enc` holds what signs in to a direct broker (Fidelity's login, Robinhood's session tokens) sealed with the device key (see Direct connectors).
 
 #### `direct_consents`
 One row per accepted direct-connector notice: user, broker, `version` (`DIRECT_CONSENT_VERSION`), IP, user agent, time.
@@ -292,7 +292,7 @@ A proposed allocation for a tracker portfolio: holdings (JSON), hash, method, wa
 `price_history`: one row per symbol with its adjusted daily closes as JSON, replaced whole on every refresh (adjusted closes re-base after splits and dividends). `portfolio_performance`: each portfolio's hypothetical past-year result against SPY (`basis` `source_data` | `holdings_history`, return, benchmark return, `coverage`, `reliable`, weekly `series`).
 
 #### `otp_tokens`
-Short-lived 6-digit codes. `purpose` is either `"login_2fa"` or `"password_reset"`. Hashed with bcrypt.
+Short-lived 6-digit codes. `purpose` is either `"login_2fa"` or `"password_reset"`. Hashed like passwords (Argon2id).
 
 #### `refresh_tokens`
 SHA-256 hashed. 30-day TTL. Rotation on every use (old token revoked, new one issued). All tokens for a user are revoked on logout or password change.
@@ -370,13 +370,15 @@ Per-user trading settings: `live_trading_enabled` (off by default), `per_order_l
 - Every screen that shows a figure must show the response's `label` ("Hypothetical, … past performance does not guarantee future results").
 - Prices come from `PriceProvider` (`app/prices/Providers.py`): Alpaca Market Data (licensed) when keys are set; Yahoo's unofficial endpoint only outside production (`PRICE_PROVIDER=yahoo` refuses to start in production). Only ticker symbols are sent.
 
-### Direct connectors: Fidelity (`app/direct`, `app/brokerages/fidelity`)
-Fidelity has no official trading API, so orders go through an unofficial client with the user's own login, usable **only while the user is present**.
-- Linking (`POST /brokerages/direct/fidelity/link`, step-up, `X-Device-Key`): the app makes a 32-byte device key kept in the iOS Keychain behind Face ID / passcode, this device only (`services/deviceKey.ts`). The server seals the login with `DataKeyService.seal_with_device` (HKDF over the user's data key and the device key) and never stores the device key, a broker session or cookies. Consent with the current `DIRECT_CONSENT_VERSION` is required and recorded in `direct_consents`.
-- Trading: the preview returns `needs_device_key`; at confirm the app sends the device key (and `direct_code` when Fidelity asks for one, `409 DIRECT_CODE_REQUIRED`). `TradeBatchService.confirm` opens the sessions **before** the batch is claimed and `OrderGateway` closes them when done. Without a session, an order is refused (`user_present_required`). Fills are reconciled while the session is open; afterwards the trade stays `submitted` until the user is next present.
-- Each session (`DirectSession`) runs in a spawned child process that gets only the decrypted login, can resolve only the broker's hosts and answers a fixed set of calls (`accounts`, `positions`, `buying_power`, `place`, `order_status`). Never call the connector in the API process.
-- Whole shares only (`USER_PRESENT = True` on the adapter). Off unless `FIDELITY_DIRECT_ENABLED` (kill switch). The `fidelity-trader-api` library is not installed: review it and pin it by hash before turning the flag on.
-- Error codes: `DEVICE_KEY_REQUIRED`, `DEVICE_KEY_INVALID`, `DIRECT_CODE_REQUIRED`, `DIRECT_SIGN_IN_FAILED`, `DIRECT_DISABLED`, `DIRECT_NOT_LINKED`, `DIRECT_UNAVAILABLE`.
+### Direct connectors: Robinhood and Fidelity (`app/direct`, `app/brokerages/robinhood`, `app/brokerages/fidelity`)
+Neither broker offers an official trading API for this app, so orders go through unofficial clients (ported from the desktop app, `JonathanEDressel/TwinTrades`) with the user's own sign-in, usable **only while the user is present**. SnapTrade is gone (migration `c9e1f3a5b7d2` switched its rows off and dropped its columns).
+- Linking (`POST /brokerages/direct/{robinhood|fidelity}/link`, step-up, `X-Device-Key`): the app makes a 32-byte device key kept in the iOS Keychain behind Face ID / passcode, this device only (`services/deviceKey.ts`; the web build in development keeps one in `sessionStorage`). The server seals with `DataKeyService.seal_with_device` (HKDF over the user's data key and the device key) with a `context` of `"{broker}:{account_id}"` in the key derivation and associated data, so a sealed login opens only for its own account. Plaintext is padded to 512-byte blocks. The server never stores the device key or a broker cookie, and the device key never reaches the logs. Consent with the current `DIRECT_CONSENT_VERSION` is required and recorded in `direct_consents`.
+- **Fidelity** stores the login (username, password, optional authenticator secret) because each approval signs in again. Whole shares only.
+- **Robinhood** never stores the password. Sign-in runs step by step (`brokerages/robinhood/Auth.py`): password, then `409 DIRECT_CODE_REQUIRED` (`step`: `sms` | `email` | `app`) or `409 DIRECT_APPROVAL_REQUIRED` (approve in the Robinhood app), each with `pending` (the step state, sealed with the user's data key as `DIRECT_PENDING`, bound to the username, 10 minutes). The app sends `pending` back with the code. What's sealed is the session (access and refresh tokens); at each approval the child refreshes them if needed and `DirectLoginService.open_for` seals the new ones again (`session_state`). A refused refresh is `409 DIRECT_RELINK_REQUIRED`. Fractional: buys are dollar amounts (`order_buy_fractional_by_price`), sells fractional shares; market orders, good for the day. Buying power uses the desktop app's cash-only rule (`cash_buying_power`, never margin).
+- Trading: the preview returns `needs_device_key`; at confirm the app sends the device key (and `direct_code` when the broker asks for one, `409 DIRECT_CODE_REQUIRED`). `TradeBatchService.confirm` opens the sessions **before** the batch is claimed and `OrderGateway` closes them when done. Without a session, an order is refused (`user_present_required`). Fills are reconciled while the session is open; afterwards the trade stays `submitted` until the user is next present.
+- Each session (`DirectSession`) runs in a spawned child process that gets only the decrypted login, can resolve only the broker's hosts (`robinhood.com`, `fidelity.com`) and answers a fixed set of calls (`accounts`, `positions`, `buying_power`, `place`, `order_status`, `session_state`). Linking steps run there too. Never call a connector in the API process. Unexpected faults in the child are `unavailable`, never "wrong password".
+- `USER_PRESENT = True` on both adapters (shared base `app/direct/Adapter.py`). Each is off unless `ROBINHOOD_DIRECT_ENABLED` / `FIDELITY_DIRECT_ENABLED` (kill switches). `robin-stocks` and `fidelity-trader-api` are pinned by hash in `poetry.lock`; review any upgrade before taking it.
+- Error codes: `DEVICE_KEY_REQUIRED`, `DEVICE_KEY_INVALID`, `DIRECT_CODE_REQUIRED`, `DIRECT_APPROVAL_REQUIRED`, `DIRECT_RELINK_REQUIRED`, `DIRECT_PENDING_INVALID`, `DIRECT_SIGN_IN_FAILED`, `DIRECT_DISABLED`, `DIRECT_NOT_LINKED`, `DIRECT_UNAVAILABLE`, `DIRECT_BROKER_ERROR`.
 
 ### Rebalance Notifications
 Controlled by the user's `rebalance_confirmation` preference:
@@ -416,13 +418,15 @@ All jobs are scheduled via APScheduler and run server-side.
 When `must_change_password = true` the access token is issued with `scope: "change_password_only"`. The `get_current_user` dependency rejects these tokens with `403`. Only `get_current_user_any_scope` (used by `/auth/change-password`) accepts them. After a successful password change, `must_change_password` is reset to `false` and a normal full-access token is returned.
 
 ### Password Security
-- bcrypt with 12 rounds for passwords and OTP hashes.
-- OTPs are 6-digit codes with bcrypt hash storage and a `used_at` timestamp to prevent replay.
+- Argon2id (RFC 9106 settings: 64 MiB memory, 3 passes, 4 lanes, 16-byte random salt, 32-byte hash) for passwords and OTP hashes (`Security.hash_password`).
+- Optional pepper `PASSWORD_PEPPER` (32+ characters in production, kept outside the database): the password is HMAC-SHA256'd with it before Argon2id (stored with a `p1$` prefix). Changing or losing it makes every peppered password unusable.
+- Legacy bcrypt hashes still verify and are rehashed at the next sign-in (`password_needs_rehash`).
+- OTPs are 6-digit codes with a `used_at` timestamp to prevent replay.
 
 ### Encryption of stored secrets (envelope encryption)
 - Every user has their own 256-bit data key in `users.dek_wrapped`, wrapped by a master key: AWS KMS when `KMS_KEY_ID` is set (production), else the local `BROKERAGE_ENCRYPTION_KEY` (exactly 64 hex chars; the app won't start otherwise). `users.dek_kek_id` records which master key wrapped it.
 - Fields are AES-256-GCM with associated data `"{table}:{column}:{user_id}"`, stored as `v1:` + base64(nonce + ciphertext). Ciphertext moved to another user or column won't decrypt.
-- Sealed fields: `users.snaptrade_user_secret_enc`, `users.phone_number`, `brokerage_connections.access_token_enc` / `refresh_token_enc`.
+- Sealed fields: `users.phone_number`, `brokerage_connections.access_token_enc` / `refresh_token_enc`. `brokerage_connections.direct_login_enc` is sealed with the device key too (`seal_with_device`), so `rotate_keys` can't re-wrap it without the phone.
 - `DataKeyService.seal` / `unseal` (app/services/DataKeyService.py) are the only entry points. Never call AES directly.
 - Account numbers: only the last 4 characters are stored (`Security.mask_account_number`).
 - Master-key rotation: `python -m scripts.rotate_keys` (see its docstring).
@@ -512,7 +516,6 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | DELETE | `/brokerages/connections/{id}` | Bearer | Disconnect a brokerage |
 | GET | `/brokerages/direct/{broker}/consent` | Bearer | The notice to accept before linking a direct login (`enabled` mirrors the flag) |
 | POST | `/brokerages/direct/{broker}/link` | Bearer + step-up + `X-Device-Key` | Sign in once, list accounts, store the login sealed with the device key |
-| POST | `/brokerages/snaptrade/connections/{id}/enable-trading` | Bearer + step-up | Portal link that re-authorises a read-only SnapTrade login with trading (`reconnect`, `connectionType=trade`) |
 
 ### Trades — `/trades`
 | Method | Path | Auth | Purpose |
@@ -591,7 +594,7 @@ Fund drafts are reviewed through `/admin/congress/drafts`.
 
 ## Brokerage Integrations
 
-All integrations implement `IBrokerageAdapter` (see `brokerages/Base.py`). Supported slugs: `alpaca`, `schwab`, `webull`, `snaptrade`, and `fidelity` (direct, user-present; see Direct connectors). The `BrokerageFactory` selects the correct adapter at runtime.
+All integrations implement `IBrokerageAdapter` (see `brokerages/Base.py`). Supported slugs: `robinhood` and `fidelity` (direct, user-present; see Direct connectors), `alpaca`, `schwab`, `webull` (registered, not offered) and `simulated` (admins, development). The `BrokerageFactory` selects the correct adapter at runtime.
 
 Each adapter must implement:
 - `get_auth_url(state)` — returns the OAuth URL
@@ -601,6 +604,6 @@ Each adapter must implement:
 - `place_order(access_token_enc, ticker, action, quantity)` → `{ broker_order_id, status, filled_price }`
 - `get_positions(access_token_enc)` → `[{ ticker, quantity, market_value }]`
 
-**SnapTrade capabilities:** the portal asks for `connectionType=trade-if-available`. Fidelity and standard Robinhood logins come back read-only (holdings and balances only). Robinhood trading goes through SnapTrade's Robinhood Agentic Trading login, reached with "Enable trading" (needs SnapTrade to grant the app access). Fidelity trading goes through the direct connector instead.
+Direct adapters have no OAuth (`get_auth_url` and friends refuse); they get the batch's open `DirectSession` in `BrokerageCreds.direct`.
 
 Secrets are decrypted by `build_creds` (app/brokerages/Credentials.py) with the owner's data key and handed to the adapter in a short-lived `BrokerageCreds` (secret fields are excluded from `repr`). Adapters never handle keys or ciphertext; `refresh_token(token)` receives the decrypted refresh token. Monetary values must use `Decimal`, never `float`.
