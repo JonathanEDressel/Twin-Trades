@@ -8,7 +8,7 @@ from app.schemas.Portfolio import (
     AdminPortfolioResponse, CreatePortfolioPayload, UpdatePortfolioPayload,
     UpdateHoldingsPayload, PaginatedAdminPortfoliosResponse,
 )
-from app.schemas.ChangeLog import ChangeLogEntryResponse
+from app.schemas.ChangeLog import PaginatedChangeLogResponse, PaginatedLogsResponse
 from app.services.AdminService import AdminService
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -97,7 +97,8 @@ async def delete_portfolio(
 
 @router.put("/portfolios/{portfolio_id}/holdings", response_model=AdminPortfolioResponse)
 async def update_holdings(portfolio_id: int, body: UpdateHoldingsPayload, current_user=Depends(require_role("admin", "ultimate_admin")), session: AsyncSession = Depends(get_session)):
-    return await AdminService(session).update_holdings(current_user.id, portfolio_id, body.holdings)
+    return await AdminService(session).update_holdings(
+        current_user.id, portfolio_id, [h.model_dump() for h in body.holdings])
 
 
 @router.patch("/portfolios/{portfolio_id}/toggle", response_model=AdminPortfolioResponse)
@@ -120,13 +121,14 @@ async def remove_user_from_portfolio(
     return {"message": "User removed from portfolio"}
 
 
-@router.get("/logs")
+@router.get("/logs", response_model=PaginatedLogsResponse)
 async def list_error_logs(
     page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
     current_user=Depends(require_role("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
-    return await AdminService(session).get_error_logs(page, 50)
+    return await AdminService(session).get_error_logs(page, page_size)
 
 
 @router.get("/revenue")
@@ -137,14 +139,14 @@ async def get_revenue(
     return await AdminService(session).get_revenue()
 
 
-@router.get("/changelog", response_model=list[ChangeLogEntryResponse])
+@router.get("/changelog", response_model=PaginatedChangeLogResponse)
 async def get_change_log(
     page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
     current_user=Depends(require_role("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
-    result = await AdminService(session).get_change_log(page, 20)
-    return result["entries"]
+    return await AdminService(session).get_change_log(page, page_size)
 
 
 @router.get("/users/{user_id}/billing-history")

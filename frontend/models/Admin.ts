@@ -1,8 +1,8 @@
 export interface ChangeLogEntry {
   id: number;
-  actor_id: number;
+  actor_id: number | null;
   entity_type: string;
-  entity_id: number;
+  entity_id: number | null;
   action: string;
   detail: string | null;
   created_at: string;
@@ -51,11 +51,15 @@ export interface PaginatedUsers {
 }
 
 export interface ErrorLog {
-  id: string;
-  timestamp: string;
-  level: string;
+  id: number;
+  path: string | null;
+  method: string | null;
+  status_code: number | null;
+  /** Exception type and request id only (never the exception text). */
   message: string;
-  detail: string | null;
+  /** Stack frames, redacted. */
+  traceback: string | null;
+  created_at: string;
 }
 
 export interface PaginatedLogs {

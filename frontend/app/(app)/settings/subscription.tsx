@@ -30,6 +30,15 @@ function StatusBadge({ status }: { status: SubscriptionStatus }) {
 
 const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+// The App Store app on iOS; elsewhere, Apple's web page for the same thing.
+function openManageSubscriptions() {
+  Linking.openURL(
+    Platform.OS === 'ios'
+      ? 'itms-apps://apps.apple.com/account/subscriptions'
+      : 'https://apps.apple.com/account/subscriptions',
+  ).catch(() => undefined);
+}
+
 export default function SubscriptionScreen() {
   const qc = useQueryClient();
   const [loading, setLoading] = useState(false);
@@ -73,9 +82,14 @@ export default function SubscriptionScreen() {
   async function handleRestore() {
     setLoading(true);
     try {
-      await restorePurchases();
-      setToast({ message: 'Purchases restored.', variant: 'success' });
+      const found = await restorePurchases();
       qc.invalidateQueries({ queryKey: ['subscription-status'] });
+      qc.invalidateQueries({ queryKey: ['entitlement'] });
+      setToast(
+        found > 0
+          ? { message: 'Purchases restored.', variant: 'success' }
+          : { message: 'No purchases were found for this Apple ID.', variant: 'error' },
+      );
     } catch {
       setToast({ message: 'Could not restore purchases.', variant: 'error' });
     } finally {
@@ -103,6 +117,7 @@ export default function SubscriptionScreen() {
     try {
       await cancelSubscription();
       qc.invalidateQueries({ queryKey: ['subscription-status'] });
+      qc.invalidateQueries({ queryKey: ['entitlement'] });
       setAppleModal(true);
     } catch {
       setToast({ message: 'Could not cancel subscription. Please try again.', variant: 'error' });
@@ -195,7 +210,7 @@ export default function SubscriptionScreen() {
                 <PrimaryButton
                   title="Update payment method"
                   variant="secondary"
-                  onPress={() => Linking.openURL('itms-apps://apps.apple.com/account/subscriptions')}
+                  onPress={() => openManageSubscriptions()}
                   style={{ marginTop: spacing.sm, alignSelf: 'flex-start', minHeight: 40 }}
                 />
               }
@@ -270,7 +285,7 @@ export default function SubscriptionScreen() {
             </Text>
             <PrimaryButton
               title="Open Apple subscriptions"
-              onPress={() => Linking.openURL('itms-apps://apps.apple.com/account/subscriptions')}
+              onPress={() => openManageSubscriptions()}
               style={{ marginTop: spacing.lg }}
             />
             <PrimaryButton title="Done" variant="ghost" onPress={() => setAppleModal(false)} style={{ marginTop: spacing.sm }} />

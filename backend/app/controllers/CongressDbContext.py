@@ -326,6 +326,15 @@ class CongressDbContext:
             row.status, row.data, row.fetched_at = status, data, now
         await self.session.flush()
 
+    async def stored_photos(self, bioguide_ids: list[str]) -> set[str]:
+        """Which of these members have a portrait stored and served."""
+        ids = [b for b in bioguide_ids if b]
+        if not ids:
+            return set()
+        rows = await self.session.execute(
+            select(CongressPhoto.bioguide_id).where(CongressPhoto.bioguide_id.in_(ids), CongressPhoto.status == "ok"))
+        return set(rows.scalars().all())
+
     async def photo(self, bioguide_id: str) -> Optional[bytes]:
         row = await self.session.get(CongressPhoto, bioguide_id)
         return row.data if row and row.status == "ok" else None

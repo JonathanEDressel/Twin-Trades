@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { Animated, Pressable, PressableProps, StyleProp, ViewStyle } from 'react-native';
-import { haptic, spring } from '@/helpers/motion';
+import { haptic, spring, NATIVE_DRIVER } from '@/helpers/motion';
 
 interface PressableScaleProps extends Omit<PressableProps, 'style'> {
   style?: StyleProp<ViewStyle>;
@@ -26,7 +26,7 @@ export function PressableScale({
   const scale = useRef(new Animated.Value(1)).current;
 
   function to(value: number) {
-    Animated.spring(scale, { toValue: value, useNativeDriver: true, ...spring.press }).start();
+    Animated.spring(scale, { toValue: value, useNativeDriver: NATIVE_DRIVER, ...spring.press }).start();
   }
 
   return (

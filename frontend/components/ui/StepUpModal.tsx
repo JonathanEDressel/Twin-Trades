@@ -8,7 +8,7 @@ import { ApiError } from '@/services/api/errors';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { TextField } from '@/components/ui/TextField';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
-import { duration, easing, haptic, prefersReducedMotion } from '@/helpers/motion';
+import { duration, easing, haptic, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 
 /**
  * Asks the user to re-enter their password before a sensitive action
@@ -41,8 +41,8 @@ export function StepUpModal() {
       setMounted(true);
       progress.setValue(0);
       const anim = reduced
-        ? Animated.timing(progress, { toValue: 1, duration: 1, useNativeDriver: true })
-        : Animated.spring(progress, { toValue: 1, useNativeDriver: true, speed: 14, bounciness: 4 });
+        ? Animated.timing(progress, { toValue: 1, duration: 1, useNativeDriver: NATIVE_DRIVER })
+        : Animated.spring(progress, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 14, bounciness: 4 });
       anim.start();
       return () => anim.stop();
     }
@@ -51,7 +51,7 @@ export function StepUpModal() {
       toValue: 0,
       duration: reduced ? 1 : duration.base,
       easing: easing.inOut,
-      useNativeDriver: true,
+      useNativeDriver: NATIVE_DRIVER,
     });
     anim.start(() => setMounted(false));
     return () => anim.stop();
@@ -89,9 +89,8 @@ export function StepUpModal() {
         <Pressable style={StyleSheet.absoluteFill} onPress={onCancel} accessibilityLabel="Cancel" />
       </Animated.View>
       <KeyboardAvoidingView
-        style={styles.holder}
+        style={[styles.holder, { pointerEvents: 'box-none' }]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        pointerEvents="box-none"
       >
         <Animated.View
           style={[

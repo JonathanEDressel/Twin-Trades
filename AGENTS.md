@@ -62,7 +62,7 @@ There are three roles, stored in `users.role` (enum `UserRole`).
 ### `admin`
 Inherits all `user` permissions, plus:
 - Access to the Admin section of the app
-- Can view, create, edit, toggle visibility (public/private), and delete portfolios
+- Can view, create, edit, toggle visibility (public/private), and delete portfolios (only ones nobody has ever followed: otherwise `409`, make it private instead, so followers' copies and history are kept)
 - Can view all users (paginated), edit user fields (`role`, `is_active`, `subscription_exempt`)
 - Can remove a user from a portfolio
 - Can view the admin changelog (audit log)
@@ -88,7 +88,7 @@ A boolean on `User`. When `true`, the user bypasses all subscription checks and 
 
 ### Role enforcement
 - Backend: `require_role(*roles)` dependency (see `middleware/RoleMiddleware.py`) — raises `403` if the authenticated user's role is not in the allowed set.
-- Frontend: The Admin tab/section is only rendered when `user.role === 'admin' || user.role === 'ultimate_admin'`. On the Users admin screen, certain actions (delete user, assign `ultimate_admin`) are gated behind `isSiteAdmin` (`role === 'ultimate_admin'`).
+- Frontend: The Admin tab/section is only rendered when `user.role === 'admin' || user.role === 'ultimate_admin'`, and `admin/_layout.tsx` redirects anyone else home. On the Users admin screen, certain actions (delete user, assign `ultimate_admin`) are gated behind `isSiteAdmin` (`role === 'ultimate_admin'`).
 
 ---
 
@@ -224,7 +224,7 @@ Trade (M) ──────────────────── (1) Broke
 Primary user record. Soft-deleted via `deleted_at`. `sim_trading_enabled` (default `false`, set only by an admin) is what lets a user link and trade the simulated broker. The `must_change_password` flag forces a restricted-scope JWT on login so the user can only call `/auth/change-password` until they comply. `rebalance_confirmation` controls how the user is notified of pending rebalances (`push` | `email` | `sms`).
 
 #### `portfolios`
-Created and managed exclusively by admins. `is_active = true` means the portfolio is visible in the Marketplace. `total_return_pct` and `return_1w`…`return_1y` are the hypothetical past-year figures written daily by the `PortfolioSync` job (left null when the result is unreliable); `return_3y` is not computed. `created_by_id` references the admin who created it (nullable on cascade delete).
+Created and managed exclusively by admins. `is_active = true` means the portfolio is visible in the Marketplace. A private one is visible (detail, performance) only to users still following it (`PortfolioDbContext.find_visible`). `total_return_pct` and `return_1w`…`return_1y` are the hypothetical past-year figures written daily by the `PortfolioSync` job (left null when the result is unreliable); `return_3y` is not computed. `created_by_id` references the admin who created it (nullable on cascade delete).
 
 Tracker portfolios have `source` = `congress` or `sec13f`, with `source_type` (`member` | `group` | `fund`), `source_key` (a `congress_members.id`, a group key such as `party:D`, or a fund's SEC CIK), `max_positions` and `allocation_hash` (the hash of the published allocation). `curated` portfolios leave these empty.
 
@@ -262,7 +262,7 @@ pending_confirmation → confirmed → executing → completed
 Snapshot of the portfolio's holdings at the moment the rebalance was triggered. These are what the trades are based on — not the live portfolio holdings at execution time.
 
 #### `trades`
-One row per individual buy/sell order. Linked to the `rebalance_event` that caused it, the `trade_batch` it came from (`batch_id`) and the `brokerage_connection` used. Each row has a unique `client_order_id` and is committed as `submitting` **before** the broker call. Statuses: `submitting → submitted → filled | cancelled | failed` (`pending` is legacy). Only the broker's reported status marks a trade `filled`; the `ReconcileOrders` job follows up on `submitted` trades.
+One row per individual buy/sell order. Linked to the `rebalance_event` that caused it, the `trade_batch` it came from (`batch_id`) and the `brokerage_connection` used. `quantity` (6 decimals) is units, or dollars for a dollar-amount buy; `filled_units` is what filled. Each row has a unique `client_order_id` and is committed as `submitting` **before** the broker call. Statuses: `submitting → submitted → filled | cancelled | failed` (`pending` is legacy). Only the broker's reported status marks a trade `filled`; the `ReconcileOrders` job follows up on `submitted` trades.
 
 #### `trade_batches` / `trade_batch_orders`
 A previewed set of orders (`kind`: `initial_buy` | `rebalance` | `full_sell` | `add_funds` | `withdraw`; add/withdraw batches carry `membership_id` and `amount`). The preview stores the exact orders, a SHA-256 of the single-use batch token (valid 120 s) and a hash of the order payload. Status: `previewed → confirmed → executing → completed | partial | failed`, or `expired` / `cancelled`. Orders are placed exactly as previewed, never recomputed.
@@ -318,7 +318,7 @@ Immutable log of all login attempts (success and failure) with IP and user agent
 5. User's Dashboard now shows the portfolio card.
 6. To leave, user taps "Leave" on the detail screen — `DELETE /portfolios/{id}/leave`. `left_at` is set.
 7. The minimum to start is the `min_investment` app setting (default $100, `GET/PUT /admin/settings`). Adding money (`add_funds`) buys toward targets without selling; withdrawing (`withdraw`) sells part of the copy starting with the most overweight positions and leaves the cash in the account. Both need at least $10, go through preview + swipe, and only ever touch the copy's own `membership_positions`. A withdrawal of 95% or more is refused with `WITHDRAW_ALL` (use a full sell). With several copies of one portfolio, `brokerage_connection_id` picks which.
-8. Leaving cancels the user's previewed batches for that portfolio. To sell the copy's shares, use a `full_sell` preview and confirm; a completed full sell sets `left_at` itself.
+8. Leaving (or being removed, or deleting the account) cancels the user's previewed batches and deferred orders for that portfolio (`OrderGateway.cancel_open_orders`); `OrderGateway` also refuses buys for a copy that has left and every order for an inactive or deleted user. To sell the copy's shares, use a `full_sell` preview and confirm; a completed full sell sets `left_at` itself.
 
 ### Rebalancing
 Rebalancing brings a user's actual brokerage holdings back into alignment with the portfolio's target allocations.
@@ -327,9 +327,9 @@ Rebalancing brings a user's actual brokerage holdings back into alignment with t
 2. Current portfolio holdings are snapshotted into `rebalance_event_holdings`.
 3. A `RebalanceEvent` is created with `status = pending_confirmation` and `expires_at = now + 72 hours`.
 4. Push/email/SMS notifications fan out to all currently enrolled users with the deep link.
-5. Each user sees the pending rebalance on their Dashboard. They can **Confirm** or **Reject** it.
+5. Each user sees the pending rebalance on their Dashboard. They can **Confirm** or **Reject** it. A newer rebalance of the same portfolio expires the older pending one, and a confirm is refused (`409 BATCH_EXPIRED`) once its event is no longer pending.
 6. **Confirm**: `POST /trades/preview` (`kind: rebalance`, `rebalance_event_id`) then `POST /trades/confirm`. The user's decision is recorded when the batch is confirmed. The old `POST /rebalances/{id}/confirm` returns `410 PREVIEW_REQUIRED`.
-7. **Reject** (`POST /rebalances/{id}/reject`): the user's decision → `rejected`. No trades are placed.
+7. **Reject** (`POST /rebalances/{id}/reject`): the user's decision → `rejected`. No trades are placed. Rejecting after confirming is `409`.
 8. If neither action is taken within 72 hours, the `PendingRebalances` job sets status → `expired`.
 9. The rebalance is per-portfolio but the confirmation/rejection is per-user — each enrolled user decides independently whether to participate.
 
@@ -404,7 +404,7 @@ All jobs are scheduled via APScheduler and run server-side.
 | `ReconcileOrders.reconcile_orders` | Every 5 minutes | Updates `submitted` trades from the broker's order status; trades stuck in `submitting` for 10+ minutes become `failed` (`outcome_unknown_check_brokerage`). |
 | `PortfolioSync.sync_portfolio_returns` | Daily at 22:15 UTC | Refreshes price histories, then simulates each portfolio's past year against SPY (`PerformanceService`) and stores the result. Single-flight; off unless `PERFORMANCE_SYNC_ENABLED`. |
 | `SnapshotValues.snapshot_portfolio_values` | Daily at 23:59 UTC | Computes end-of-day NAV for each active portfolio and inserts a `PortfolioSnapshot` record (used for performance charts). |
-| `RefreshBrokerageTokens.refresh_expiring_tokens` | Every 6 hours | Finds brokerage connections with tokens expiring within 1 hour and refreshes them via the adapter. |
+| `RefreshBrokerageTokens.refresh_expiring_tokens` | Every 6 hours | Refreshes OAuth tokens of linked (not revoked) connections expiring within 1 hour (`BrokerageService.refresh_expiring_tokens`); a failed refresh is logged and skipped. Single-flight. |
 | `SubscriptionSync.sync_subscriptions` | Daily at midnight UTC | Asks the App Store Server API (signature-checked) about subscriptions expiring within a day and reconciles status, tier and expiry. Single-flight; skipped until App Store API keys are set. |
 | `MonthlyReports.send_monthly_reports` | 1st of each month at 08:00 UTC | Compiles the previous month's portfolio performance and trades for each active subscriber and sends a report email. |
 | `CongressFetch.fetch_congress` | Every `CONGRESS_FETCH_HOURS` (default 6) | Fetches new disclosures, refreshes tracker drafts and member photos. Single-flight (`JobLock`); off unless `CONGRESS_FETCH_ENABLED`. |
@@ -440,13 +440,13 @@ When `must_change_password = true` the access token is issued with `scope: "chan
 ### Logging
 - structlog everywhere (`app/helper/Logger.py`). Log events as `logger.warning("snake_case_event", key=value)`, never f-strings with exception text or user data.
 - A redaction step drops values of keys that look sensitive (token, secret, password, otp, authorization, account, cookie, phone, email...) and masks bearer tokens, JWTs, sealed ciphertext and emails inside messages.
-- Every request gets an `X-Request-ID` (`middleware/RequestId.py`), bound to every log line. A 500 returns only a generic message plus the request ID; `error_logs` stores the exception type and stack frames, never the exception message.
+- Every request gets an `X-Request-ID` (`middleware/RequestId.py`), bound to every log line. A database unique/foreign-key conflict returns `409 CONFLICT` with a generic message (never the database's text). A 500 returns only a generic message plus the request ID; `error_logs` stores the exception type and stack frames, never the exception message.
 - SQL echo is off unless `DB_ECHO=1`.
 
 ### Startup checks
 - `Config.validate_settings` refuses to start on a short/weak `JWT_SECRET`, an unknown `ENV`, or in production a weak `DB_PASSWORD`, `DB_ECHO` on, or a non-https `API_BASE_URL`. Missing KMS, in-memory rate limits or no trusted proxies are logged as warnings in production.
 - API docs (`/docs`, `/openapi.json`) exist only when `ENV=development`.
-- `python -m scripts.seed_test_users` (development only, `--remove` to undo) adds `test_*` users at `@twintrades.test` with subscriptions, placeholder linked accounts, portfolio copies and order batches for the admin screens; run `scripts.seed_demo_portfolios` first.
+- `python -m scripts.seed_test_users` (development only, `--remove` to undo) adds `test_*` users at `@example.com` (password `TestUser!2026`) with subscriptions, placeholder linked accounts, portfolio copies and order batches for the admin screens; run `scripts.seed_demo_portfolios` first.
 - `seed_admin.py --email ...` creates the first site admin with a random one-time password (must be changed at first sign-in).
 
 ### Apple purchases
@@ -455,7 +455,8 @@ When `must_change_password = true` the access token is issued with `scope: "chan
 
 ### Mobile app
 - Tokens live in the iOS Keychain as `WHEN_UNLOCKED_THIS_DEVICE_ONLY` (`services/keychain.ts`). The web build is for development and admin use; outside development it keeps tokens in `sessionStorage`.
-- Brokerage linking goes through `services/brokerageConnect.ts` only: an in-app auth session (`openAuthSessionAsync`), and a redirect is used only if it answers a connection started on this device in the last 10 minutes with the same `state`. The brokerage comes from what was started, never from the URL. Deep links are plain routes (`app/oauth/callback.tsx`, `app/rebalance/[id].tsx`); there is no global URL handler.
+- Brokerage linking goes through `services/brokerageConnect.ts` only: an in-app auth session (`openAuthSessionAsync`), and a redirect is used only if it answers a connection started on this device in the last 10 minutes with the same `state`. The brokerage comes from what was started, never from the URL. Deep links are plain routes (`app/oauth/callback.tsx`, `app/rebalance/[id].tsx`); there is no global URL handler. A route opened while signed out opens after sign-in (`authStore.returnTo`). A tapped push opens only `twintrades://rebalance/{id}` links (`services/push.ts`; `push.web.ts` is a no-op so the web build never loads expo-notifications). The app registers the device's APNs token (`getDevicePushTokenAsync`), since the server talks to APNs directly; `integrations/ApnsClient.send_push` is still a stub, so no push is actually sent yet.
+- The query cache (`services/queryClient.ts`) is cleared on sign-out and when a different user signs in. Zone-less timestamps from the API are read as UTC (`markTimestampsUtc` in the API client).
 - Every order batch goes through `components/trade/TradeReviewSheet.tsx`: preview, unticked acknowledgement, Face ID / passcode, swipe, password step-up, receipt.
 - Portfolio images must be https (validated by the API schema and again in the app by `helpers/safeUrl.ts`).
 
@@ -535,19 +536,19 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 ### Admin — `/admin` (role: `admin` or `ultimate_admin`)
 | Method | Path | Min Role | Purpose |
 |---|---|---|---|
-| GET | `/admin/users` | admin | Paginated user list with subscription + portfolio stats |
+| GET | `/admin/users` | admin | Paginated user list with subscription + portfolio stats (invested = `allocated_amount` of open copies, as in the portfolio lists) |
 | PATCH | `/admin/users/{id}` | admin | Update user (role, is_active, subscription_exempt) |
 | DELETE | `/admin/users/{id}` | ultimate_admin | Soft-delete a user |
 | GET | `/admin/portfolios` | admin | Paginated portfolio list |
 | POST | `/admin/portfolios` | admin | Create a portfolio |
 | PATCH | `/admin/portfolios/{id}` | admin | Update portfolio name/description |
-| DELETE | `/admin/portfolios/{id}` | admin | Delete a portfolio |
+| DELETE | `/admin/portfolios/{id}` | admin | Delete a portfolio nobody has followed (`409` otherwise) |
 | PUT | `/admin/portfolios/{id}/holdings` | admin | Replace all holdings (must sum to 100%) |
 | PATCH | `/admin/portfolios/{id}/toggle` | admin | Toggle `is_active` (public/private) |
 | DELETE | `/admin/portfolios/{id}/users/{uid}` | admin | Remove a user from a portfolio |
-| GET | `/admin/logs` | admin | Paginated server error logs |
+| GET | `/admin/logs?page=&page_size=` | admin | Server error logs `{ logs, total, page, page_size }` (path, method, status, exception type, redacted frames) |
 | GET | `/admin/revenue` | admin | Revenue stats (MRR, total, active subscriptions) |
-| GET | `/admin/changelog` | admin | Paginated admin action changelog |
+| GET | `/admin/changelog?page=&page_size=` | admin | Admin action changelog `{ entries, total, page, page_size }` |
 | GET/PUT | `/admin/settings` | admin | The minimum amount to start a portfolio (`min_investment`, $10–$100,000) |
 | GET | `/admin/trades/batches?status=&kind=&problems=&user_id=` | admin | Order batches across users, newest first (username and id, never email) |
 | GET | `/admin/trades/batches/{id}` | admin | One batch with its orders, block reasons and trade status (reason codes only, never broker text) |
@@ -606,7 +607,7 @@ Fund drafts are reviewed through `/admin/congress/drafts`.
 
 ## Brokerage Integrations
 
-All integrations implement `IBrokerageAdapter` (see `brokerages/Base.py`). Supported slugs: `robinhood` and `fidelity` (direct, user-present; see Direct connectors), `alpaca`, `schwab`, `webull` (registered, not offered) and `simulated` (`IS_SIMULATED`: offered only to users whose `sim_trading_enabled` an admin turned on; no real money, so the live-trading switch doesn't apply). The `BrokerageFactory` selects the correct adapter at runtime.
+All integrations implement `IBrokerageAdapter` (see `brokerages/Base.py`). Supported slugs: `robinhood` and `fidelity` (direct, user-present; see Direct connectors), `alpaca`, `schwab`, `webull` (registered, not offered) and `simulated` (`IS_SIMULATED`: offered only to users whose `sim_trading_enabled` an admin turned on; no real money, so the live-trading switch doesn't apply; fills at $100 and holds the account's own filled trades, so what it bought can be sold). The `BrokerageFactory` selects the correct adapter at runtime.
 
 Each adapter must implement:
 - `get_auth_url(state)` — returns the OAuth URL

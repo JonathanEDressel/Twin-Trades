@@ -6,7 +6,7 @@
 import React, { forwardRef, useEffect, useRef, useState } from 'react';
 import { Animated, LayoutChangeEvent, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors, radius, typography } from '@/helpers/designTokens';
-import { prefersReducedMotion } from '@/helpers/motion';
+import { prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 
 interface CodeInputProps {
   value: string;
@@ -36,18 +36,18 @@ export const CodeInput = forwardRef<TextInput, CodeInputProps>(function CodeInpu
 
   useEffect(() => {
     if (prefersReducedMotion()) x.setValue(active);
-    else Animated.spring(x, { toValue: active, useNativeDriver: true, speed: 22, bounciness: 6 }).start();
+    else Animated.spring(x, { toValue: active, useNativeDriver: NATIVE_DRIVER, speed: 22, bounciness: 6 }).start();
   }, [active]);
 
   useEffect(() => {
-    Animated.timing(shown, { toValue: focused ? 1 : 0, duration: 160, useNativeDriver: true }).start();
+    Animated.timing(shown, { toValue: focused ? 1 : 0, duration: 160, useNativeDriver: NATIVE_DRIVER }).start();
   }, [focused]);
 
   useEffect(() => {
     if (!error || prefersReducedMotion()) return;
     shake.setValue(0);
     Animated.sequence(
-      [8, -8, 5, -5, 0].map((to) => Animated.timing(shake, { toValue: to, duration: 55, useNativeDriver: true })),
+      [8, -8, 5, -5, 0].map((to) => Animated.timing(shake, { toValue: to, duration: 55, useNativeDriver: NATIVE_DRIVER })),
     ).start();
   }, [error]);
 
@@ -77,9 +77,9 @@ export const CodeInput = forwardRef<TextInput, CodeInputProps>(function CodeInpu
         })}
         {box > 0 && value.length < length && (
           <Animated.View
-            pointerEvents="none"
             style={[
               styles.highlight,
+              { pointerEvents: 'none' },
               {
                 width: box,
                 opacity: shown,

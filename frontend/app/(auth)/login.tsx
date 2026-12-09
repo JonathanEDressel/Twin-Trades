@@ -29,7 +29,7 @@ import { TextField } from '@/components/ui/TextField';
 import { Toast } from '@/components/ui/Toast';
 import { AnimatedLogoMark } from '@/components/brand/LogoMark';
 import { colors, layout, spacing, typography } from '@/helpers/designTokens';
-import { easing, prefersReducedMotion } from '@/helpers/motion';
+import { easing, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 import { validateEmail } from '@/helpers/validators';
 import { ApiError } from '@/services/api/errors';
 
@@ -82,12 +82,12 @@ export default function LoginScreen() {
     Animated.sequence([
       Animated.delay(full && !instant ? 140 : 0),
       Animated.parallel([
-        Animated.timing(lift, { toValue: 0, duration: 680, easing: easing.inOut, useNativeDriver: true }),
-        Animated.timing(shrink, { toValue: MARK_SCALE, duration: 680, easing: easing.inOut, useNativeDriver: true }),
+        Animated.timing(lift, { toValue: 0, duration: 680, easing: easing.inOut, useNativeDriver: NATIVE_DRIVER }),
+        Animated.timing(shrink, { toValue: MARK_SCALE, duration: 680, easing: easing.inOut, useNativeDriver: NATIVE_DRIVER }),
         Animated.stagger(
           70,
           items.map((v) =>
-            Animated.timing(v, { toValue: 1, duration: 460, delay: full ? 300 : 0, easing: easing.out, useNativeDriver: true }),
+            Animated.timing(v, { toValue: 1, duration: 460, delay: full ? 300 : 0, easing: easing.out, useNativeDriver: NATIVE_DRIVER }),
           ),
         ),
       ]),
@@ -117,7 +117,7 @@ export default function LoginScreen() {
       await login({ email: email.trim(), password });
       const user = await fetchMe();
       setUser(user);
-      router.replace('/(app)/(tabs)/');
+      router.replace(useAuthStore.getState().takeReturnTo() as never);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'FORBIDDEN') {
         setForceChangePassword(true);

@@ -1,4 +1,4 @@
-import type { TextStyle } from 'react-native';
+import { Platform, type TextStyle, type ViewStyle } from 'react-native';
 
 /**
  * Twin Trades design tokens.
@@ -80,15 +80,16 @@ export const typography = {
   number: { fontVariant: ['tabular-nums'] as TextStyle['fontVariant'] },
 } as const;
 
+/** A black drop shadow: shadow* props on iOS, CSS boxShadow on the web (where shadow* is deprecated). */
+export function dropShadow(offsetY: number, radius: number, opacity: number): ViewStyle {
+  return Platform.OS === 'web'
+    ? ({ boxShadow: `0px ${offsetY}px ${radius}px rgba(0, 0, 0, ${opacity})` } as ViewStyle)
+    : { shadowColor: '#000', shadowOffset: { width: 0, height: offsetY }, shadowOpacity: opacity, shadowRadius: radius, elevation: 0 };
+}
+
 export const shadow = {
   // On a dark theme shadows barely read; separation comes from surface colour and hairlines.
-  card: {
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 18,
-    elevation: 0,
-  },
+  card: dropShadow(8, 18, 0.25),
 } as const;
 
 export const layout = {

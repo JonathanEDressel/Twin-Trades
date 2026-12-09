@@ -14,9 +14,9 @@ import { ApiError } from '@/services/api/errors';
 
 type Errors = { current?: string; next?: string };
 
-/** Shown when the account must change its password before anything else (restricted token). */
+/** Required after an admin set the password (restricted token), or opened from Account. */
 export default function ChangePasswordScreen() {
-  const { setUser, setForceChangePassword } = useAuthStore();
+  const { setUser, setForceChangePassword, isForceChangePassword: forced } = useAuthStore();
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -38,7 +38,11 @@ export default function ChangePasswordScreen() {
       const user = await fetchMe();
       setUser(user);
       setForceChangePassword(false);
-      router.replace('/(app)/(tabs)/');
+      if (forced || !router.canGoBack()) {
+        router.replace(useAuthStore.getState().takeReturnTo() as never);
+      } else {
+        router.back();
+      }
     } catch (err) {
       const message = err instanceof ApiError ? err.userMessage : 'Failed to change password.';
       setToast({ message, variant: 'error' });
@@ -49,10 +53,10 @@ export default function ChangePasswordScreen() {
 
   return (
     <AuthScaffold
-      back={false}
+      back={!forced}
       mark
-      title="Set a new password"
-      subtitle="Your account needs a new password before you continue."
+      title={forced ? 'Set a new password' : 'Change password'}
+      subtitle={forced ? 'Your account needs a new password before you continue.' : 'You will stay signed in on this device.'}
       overlay={toast && <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />}
     >
       <Step index={0}>
@@ -95,7 +99,7 @@ export default function ChangePasswordScreen() {
       </Step>
       <Step index={2}>
         <View style={authStyles.actions}>
-          <PrimaryButton title="Save and continue" loading={loading} onPress={handleChange} />
+          <PrimaryButton title={forced ? 'Save and continue' : 'Save'} loading={loading} onPress={handleChange} />
         </View>
       </Step>
     </AuthScaffold>

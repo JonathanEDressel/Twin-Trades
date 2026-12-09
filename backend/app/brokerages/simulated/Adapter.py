@@ -10,7 +10,7 @@ class SimulatedAdapter(IBrokerageAdapter):
 
     - get_auth_url returns a deep link straight back into the app with a fake code
       so the OAuth callback can be exercised without a browser.
-    - All trading methods return canned successful responses.
+    - Orders fill at once at $100; holdings are the account's own filled trades.
     """
 
     SLUG = "simulated"
@@ -61,10 +61,40 @@ class SimulatedAdapter(IBrokerageAdapter):
             "filled_units": units,
         }
 
+    # Where the simulated account's holdings are read from (tests point it at their database).
+    session_factory = None
+
     async def get_positions(self, creds: BrokerageCreds) -> list[dict]:
-        return [
-            {"ticker": "AAPL", "quantity": Decimal("1"), "market_value": Decimal("100.00"), "price": Decimal("100.00")},
-        ]
+        """What this simulated account holds: every filled trade placed through it, buys less
+        sells, so whatever was bought can be sold again."""
+        from sqlalchemy import case, func, select
+        from app.models.BrokerageModel import BrokerageConnection
+        from app.models.TradeModel import Trade, TradeAction, TradeStatus
+        if not creds.account_id:
+            return []
+        if self.session_factory is None:
+            from app.helper.Database import SessionFactory
+            factory = SessionFactory
+        else:
+            factory = self.session_factory
+        signed = case((Trade.action == TradeAction.buy, Trade.filled_units), else_=-Trade.filled_units)
+        async with factory() as session:
+            rows = (await session.execute(
+                select(Trade.ticker, func.sum(signed))
+                .join(BrokerageConnection, Trade.brokerage_connection_id == BrokerageConnection.id)
+                .where(BrokerageConnection.brokerage_slug == self.SLUG,
+                       BrokerageConnection.account_id == creds.account_id,
+                       Trade.status == TradeStatus.filled, Trade.filled_units.isnot(None))
+                .group_by(Trade.ticker)
+            )).all()
+        price = Decimal("100.00")
+        held = []
+        for ticker, units in rows:
+            units = Decimal(str(units or 0)).quantize(Decimal("0.000001"))
+            if units > 0:
+                held.append({"ticker": ticker, "quantity": units, "market_value": (units * price).quantize(Decimal("0.01")),
+                             "price": price})
+        return held
 
     async def get_quote(self, ticker: str) -> Decimal:
         return Decimal("100.00")

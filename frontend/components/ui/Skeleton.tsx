@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, DimensionValue, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
-import { prefersReducedMotion } from '@/helpers/motion';
+import { prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 import { Reveal } from '@/components/ui/Reveal';
 
 /** A placeholder block that softly pulses while content loads. */
@@ -22,8 +22,8 @@ export function Skeleton({
     if (prefersReducedMotion()) return;
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 700, useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0.5, duration: 700, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 1, duration: 700, useNativeDriver: NATIVE_DRIVER }),
+        Animated.timing(pulse, { toValue: 0.5, duration: 700, useNativeDriver: NATIVE_DRIVER }),
       ]),
     );
     loop.start();

@@ -80,4 +80,6 @@ class UserService:
             is_active=False,
         )
         await self.auth_db.revoke_all_refresh_tokens(user_id)
+        from app.services.OrderGateway import cancel_open_orders
+        await cancel_open_orders(self.session, user_id, reason="account_closed")
         await self.session.commit()

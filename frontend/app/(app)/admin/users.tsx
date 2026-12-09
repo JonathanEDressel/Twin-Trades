@@ -198,7 +198,7 @@ export default function AdminUsersScreen() {
     if (draftUsername.trim() !== editing.username) payload.username = draftUsername.trim();
     if (draftEmail.trim().toLowerCase() !== editing.email.toLowerCase()) payload.email = draftEmail.trim();
     const trimmedDisplayName = draftDisplayName.trim();
-    if (trimmedDisplayName !== (editing.display_name ?? '')) payload.display_name = trimmedDisplayName || undefined;
+    if (trimmedDisplayName !== (editing.display_name ?? '')) payload.display_name = trimmedDisplayName;
     if (draftPassword.length > 0) payload.password = draftPassword;
     if (Object.keys(payload).length === 0) {
       setEditing(null);

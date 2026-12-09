@@ -21,11 +21,11 @@ class UserResponse(BaseModel):
 
 
 class UserUpdatePayload(BaseModel):
-    display_name: str | None = None
-    avatar_url: str | None = None
+    display_name: str | None = Field(default=None, max_length=100)
+    avatar_url: str | None = Field(default=None, max_length=500, pattern=r"^https://\S+$")
     rebalance_confirmation: RebalanceConfirmation | None = None
     phone_number: str | None = Field(default=None, pattern=r"^\+[1-9]\d{6,14}$")  # E.164
-    apns_device_token: str | None = None
+    apns_device_token: str | None = Field(default=None, max_length=255, pattern=r"^[A-Za-z0-9_\-\[\]:.]+$")
 
 
 class AdminUserUpdatePayload(BaseModel):

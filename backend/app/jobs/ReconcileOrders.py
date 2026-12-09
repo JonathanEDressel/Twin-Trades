@@ -32,16 +32,20 @@ async def run_reconciliation(session) -> dict:
     gateway = OrderGateway(session)
     counts = {"checked": 0, "stuck": 0, "retried": 0}
 
+    # Ids, not rows: a rollback after one failure expires every loaded row.
     submitted = (await session.execute(
-        select(Trade).where(Trade.status == TradeStatus.submitted, Trade.broker_order_id.is_not(None)).limit(500)
+        select(Trade.id).where(Trade.status == TradeStatus.submitted, Trade.broker_order_id.is_not(None)).limit(500)
     )).scalars().all()
-    for trade in submitted:
+    for trade_id in submitted:
         try:
+            trade = await session.get(Trade, trade_id, populate_existing=True)
+            if trade is None or trade.status != TradeStatus.submitted:
+                continue
             await gateway.reconcile_trade(trade)
             counts["checked"] += 1
         except Exception as exc:
             await session.rollback()
-            logger.warning("reconcile_failed", trade_id=trade.id, error=type(exc).__name__)
+            logger.warning("reconcile_failed", trade_id=trade_id, error=type(exc).__name__)
 
     cutoff = datetime.now(timezone.utc) - STUCK_AFTER
     stuck = (await session.execute(

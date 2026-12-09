@@ -7,15 +7,25 @@ import { Screen } from '@/components/ui/Screen';
 import { Badge } from '@/components/ui/Card';
 import { EmptyState, SkeletonCard } from '@/components/ui/Skeleton';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
+import { formatDate } from '@/helpers/formatters';
 
 const PAGE_SIZE = 20;
+const NEWLINE = '\n';
 
-function levelTone(level: string): 'danger' | 'warning' | 'accent' | 'neutral' {
-  const l = level.toLowerCase();
-  if (l === 'error' || l === 'critical' || l === 'fatal') return 'danger';
-  if (l === 'warning' || l === 'warn') return 'warning';
-  if (l === 'info') return 'accent';
-  return 'neutral';
+/** The deepest frame in the app's own code (backend/app/...), else the last frame. */
+function whereItFailed(traceback: string): string {
+  const lines = traceback.trim().split(NEWLINE);
+  const frames = lines.filter((l) => l.trimStart().startsWith('File "'));
+  const own = frames.filter((l) => /[\/]app[\/]/.test(l) && !/site-packages/.test(l));
+  const frame = (own.length ? own[own.length - 1] : frames[frames.length - 1]) ?? '';
+  const short = frame.trim().replace(/^File ".*?[\/](app[\/][^"]+)"/, 'File "$1"');
+  const errorType = lines[lines.length - 1]?.trim() ?? '';
+  return [short, errorType].filter(Boolean).join(NEWLINE);
+}
+
+function statusTone(status: number | null): 'danger' | 'warning' | 'neutral' {
+  if (status == null) return 'neutral';
+  return status >= 500 ? 'danger' : status >= 400 ? 'warning' : 'neutral';
 }
 
 export default function AdminLogsScreen() {
@@ -43,15 +53,20 @@ export default function AdminLogsScreen() {
         renderItem={({ item }: { item: ErrorLog }) => (
           <View style={styles.row}>
             <View style={styles.rowHeader}>
-              <Badge label={item.level.toUpperCase()} tone={levelTone(item.level)} />
+              <Badge label={item.status_code != null ? String(item.status_code) : 'ERROR'} tone={statusTone(item.status_code)} />
               <Text style={styles.date} numberOfLines={1}>
-                {item.timestamp}
+                {formatDate(item.created_at)}
               </Text>
             </View>
             <Text style={styles.message}>{item.message}</Text>
-            {item.detail ? (
+            {item.path ? (
+              <Text style={styles.detail} numberOfLines={1}>
+                {[item.method, item.path].filter(Boolean).join(' ')}
+              </Text>
+            ) : null}
+            {item.traceback ? (
               <Text style={styles.detail} numberOfLines={3}>
-                {item.detail}
+                {whereItFailed(item.traceback)}
               </Text>
             ) : null}
           </View>

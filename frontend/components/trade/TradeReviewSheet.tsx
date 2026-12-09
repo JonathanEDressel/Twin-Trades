@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import { AnimatedPath } from '@/components/ui/AnimatedPath';
 import { Ionicons } from '@expo/vector-icons';
 import { previewTrades, confirmTrades } from '@/services/trade';
 import { confirmDeviceOwner } from '@/services/biometrics';
@@ -25,7 +26,7 @@ import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { Badge, Callout } from '@/components/ui/Card';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
-import { duration, easing, haptic, prefersReducedMotion } from '@/helpers/motion';
+import { duration, easing, haptic, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 import { formatCurrency } from '@/helpers/formatters';
 
 type Phase =
@@ -98,7 +99,7 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
     leaving.current = false;
     shown.setValue(0);
     if (prefersReducedMotion()) shown.setValue(1);
-    else Animated.spring(shown, { toValue: 1, useNativeDriver: true, speed: 14, bounciness: 4 }).start();
+    else Animated.spring(shown, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 14, bounciness: 4 }).start();
   }, [request, shown]);
 
   /** Slide the sheet away, then hand control back. */
@@ -109,7 +110,7 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
       after();
       return;
     }
-    Animated.timing(shown, { toValue: 0, duration: duration.base, easing: easing.inOut, useNativeDriver: true }).start(
+    Animated.timing(shown, { toValue: 0, duration: duration.base, easing: easing.inOut, useNativeDriver: NATIVE_DRIVER }).start(
       () => after(),
     );
   }
@@ -213,7 +214,22 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
         });
         return;
       }
-      if (e instanceof ApiError && (e.serverCode === 'BATCH_EXPIRED' || e.statusCode === 409)) {
+      if (
+        e instanceof ApiError &&
+        (e.serverCode === 'DIRECT_CODE_REQUIRED' || e.serverCode === 'DIRECT_APPROVAL_REQUIRED')
+      ) {
+        // A wrong code, or Robinhood wants the sign-in approved in its app. Nothing was
+        // claimed, so the same review can be swiped again.
+        setPhase(phase);
+        setNotice(
+          e.serverCode === 'DIRECT_APPROVAL_REQUIRED'
+            ? 'Approve the sign-in in your Robinhood app, then swipe again. Nothing was sent.'
+            : "That code didn't work. Swipe again to enter a new one. Nothing was sent.",
+        );
+        setSwipeReset((n) => n + 1);
+        return;
+      }
+      if (e instanceof ApiError && e.serverCode === 'BATCH_EXPIRED') {
         loadPreview('That review expired, so here are fresh numbers. Nothing was sent.');
         return;
       }
@@ -561,7 +577,6 @@ const RECEIPT_STATUS: Record<string, { label: string; tone: string; icon: keyof 
   cancelled: { label: 'Cancelled', tone: colors.textMuted, icon: 'remove-circle' },
 };
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
 const CHECK_LENGTH = 40;
 
 /** A circle that pops in, then a tick that draws itself. */
@@ -578,7 +593,7 @@ function SuccessCheck({ ok }: { ok: boolean }) {
       return;
     }
     Animated.sequence([
-      Animated.spring(pop, { toValue: 1, useNativeDriver: true, speed: 12, bounciness: 10 }),
+      Animated.spring(pop, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 12, bounciness: 10 }),
       Animated.timing(draw, { toValue: 1, duration: 320, easing: easing.out, useNativeDriver: false }),
     ]).start();
   }, []);

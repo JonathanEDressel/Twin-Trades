@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleProp, ViewStyle } from 'react-native';
-import { duration, easing, prefersReducedMotion } from '@/helpers/motion';
+import { duration, easing, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 
 interface RevealProps {
   children: React.ReactNode;
@@ -23,7 +23,7 @@ export function Reveal({ children, delay = 0, offset = 14, style }: RevealProps)
       duration: duration.slow,
       delay: Math.min(delay, 600),
       easing: easing.out,
-      useNativeDriver: true,
+      useNativeDriver: NATIVE_DRIVER,
     });
     anim.start();
     return () => anim.stop();

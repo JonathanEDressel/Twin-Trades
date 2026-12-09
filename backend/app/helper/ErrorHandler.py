@@ -50,6 +50,17 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content=content)
 
 
+async def integrity_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """A unique or foreign-key rule refused the write (e.g. an email still held by a deleted
+    account). The database's message names columns and values, so it is never sent."""
+    from app.helper.Logger import logger
+    logger.warning("integrity_conflict", path=request.url.path, method=request.method)
+    return JSONResponse(status_code=409, content={
+        "error": "That conflicts with an existing record (for example, an email or username already in use).",
+        "code": "CONFLICT",
+    })
+
+
 def _safe_traceback(exc: Exception) -> str:
     """Stack frames and exception type only.
 

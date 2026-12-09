@@ -10,10 +10,16 @@ def test_https_icon_url_is_kept(model, url):
     assert model(name="P", icon_url=url).icon_url == url
 
 
-@pytest.mark.parametrize("model", [CreatePortfolioPayload, UpdatePortfolioPayload])
 @pytest.mark.parametrize("url", ["", "   ", None])
-def test_blank_icon_url_becomes_none(model, url):
-    assert model(name="P", icon_url=url).icon_url is None
+def test_blank_icon_url_becomes_none(url):
+    assert CreatePortfolioPayload(name="P", icon_url=url).icon_url is None
+
+
+@pytest.mark.parametrize("url", ["", "   "])
+def test_blank_icon_url_on_update_means_remove_it(url):
+    # None leaves the image as it is; "" removes it.
+    assert UpdatePortfolioPayload(name="P", icon_url=url).icon_url == ""
+    assert UpdatePortfolioPayload(name="P").icon_url is None
 
 
 @pytest.mark.parametrize("model", [CreatePortfolioPayload, UpdatePortfolioPayload])

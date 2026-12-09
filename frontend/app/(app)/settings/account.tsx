@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { router } from 'expo-router';
 import { deleteMe } from '@/services/user';
-import { useAuthStore } from '@/stores/authStore';
-import { authenticateWithBiometrics } from '@/services/biometrics';
+import { endSession } from '@/services/api/client';
+import { ApiError } from '@/services/api/errors';
+import { confirmDeviceOwner } from '@/services/biometrics';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
@@ -13,7 +13,6 @@ import { spacing } from '@/helpers/designTokens';
 import { confirmAction } from '@/helpers/confirm';
 
 export default function AccountScreen() {
-  const { clearAuth } = useAuthStore();
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
 
@@ -25,15 +24,19 @@ export default function AccountScreen() {
       destructive: true,
     });
     if (!confirmed) return;
-    const ok = await authenticateWithBiometrics('Confirm account deletion');
-    if (!ok) return;
+    // Face ID / passcode where the device has one; the server's password step-up applies either way.
+    const owner = await confirmDeviceOwner('Confirm account deletion');
+    if (owner === 'failed') {
+      setToast({ message: "Couldn't confirm it's you. Try again.", variant: 'error' });
+      return;
+    }
     setLoading(true);
     try {
       await deleteMe();
-      clearAuth();
-      router.replace('/(auth)/login');
-    } catch {
-      setToast({ message: 'Failed to delete account.', variant: 'error' });
+      await endSession();   // forget the tokens on this device and go to sign-in
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') return;
+      setToast({ message: e instanceof ApiError ? e.userMessage : 'Failed to delete account.', variant: 'error' });
     } finally {
       setLoading(false);
     }

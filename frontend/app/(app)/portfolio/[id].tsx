@@ -25,7 +25,7 @@ import { Reveal } from '@/components/ui/Reveal';
 import { Skeleton, SkeletonCard } from '@/components/ui/Skeleton';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
-import { easing, prefersReducedMotion } from '@/helpers/motion';
+import { easing, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 import { formatPercent, formatDate, formatQuarter } from '@/helpers/formatters';
 import { MemberAvatar } from '@/components/congress/MemberAvatar';
 import { Portfolio, TrackerInfo } from '@/models/Portfolio';
@@ -63,7 +63,8 @@ export default function PortfolioDetailScreen() {
     mutationFn: () => leavePortfolio(portfolioId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['my-portfolios'] });
-      qc.invalidateQueries({ queryKey: ['marketplace'] });
+      qc.invalidateQueries({ queryKey: ['marketplace-all'] });
+      qc.invalidateQueries({ queryKey: ['entitlement'] });
       qc.invalidateQueries({ queryKey: ['portfolio', portfolioId] });
       setToast({ message: 'Left portfolio.', variant: 'success' });
       setTimeout(() => router.back(), 1200);
@@ -80,14 +81,19 @@ export default function PortfolioDetailScreen() {
 
   const [sellRequest, setSellRequest] = useState<PreviewRequest | null>(null);
   const [change, setChange] = useState<CopyChange | null>(null);
-  const changeRequest: PreviewRequest | null = change
-    ? {
-        kind: change.kind,
-        portfolio_id: portfolioId,
-        brokerage_connection_id: change.copy.brokerage_connection_id ?? undefined,
-        amount: change.amount,
-      }
-    : null;
+  // Memoised: the review sheet starts a fresh preview whenever its request changes.
+  const changeRequest: PreviewRequest | null = useMemo(
+    () =>
+      change
+        ? {
+            kind: change.kind,
+            portfolio_id: portfolioId,
+            brokerage_connection_id: change.copy.brokerage_connection_id ?? undefined,
+            amount: change.amount,
+          }
+        : null,
+    [change, portfolioId],
+  );
 
   function handleChangeDone(receipt: TradeReceipt) {
     setChange(null);
@@ -99,7 +105,8 @@ export default function PortfolioDetailScreen() {
     qc.invalidateQueries({ queryKey: ['pending-rebalances'] });
     qc.invalidateQueries({ queryKey: ['portfolio', portfolioId] });
     qc.invalidateQueries({ queryKey: ['my-portfolios'] });
-    qc.invalidateQueries({ queryKey: ['marketplace'] });
+    qc.invalidateQueries({ queryKey: ['marketplace-all'] });
+    qc.invalidateQueries({ queryKey: ['entitlement'] });
     qc.invalidateQueries({ queryKey: ['trade-history'] });
   }
 
@@ -363,7 +370,7 @@ function Holdings({ holdings }: { holdings: Portfolio['holdings'] }) {
 
   useEffect(() => {
     if (prefersReducedMotion()) return;
-    const anim = Animated.timing(grow, { toValue: 1, duration: 700, delay: 250, easing: easing.out, useNativeDriver: true });
+    const anim = Animated.timing(grow, { toValue: 1, duration: 700, delay: 250, easing: easing.out, useNativeDriver: NATIVE_DRIVER });
     anim.start();
     return () => anim.stop();
   }, []);

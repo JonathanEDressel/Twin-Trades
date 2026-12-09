@@ -4,6 +4,7 @@ import uuid
 from sqlalchemy import select, update
 
 from app.brokerages import Factory
+from app.brokerages.Base import BrokerageCreds
 from app.brokerages.simulated.Adapter import SimulatedAdapter
 from app.models.BrokerageModel import BrokerageConnection
 from app.models.OrderModel import BatchOrderStatus, TradeBatchOrder
@@ -106,3 +107,38 @@ async def test_user_cannot_turn_it_on_themselves(client, session):
     resp = await client.put("/users/me/trading", json={"sim_trading_enabled": True},
                             headers=await auth_headers(session, user, step_up=True))
     assert resp.status_code == 422
+
+
+async def test_what_was_bought_can_be_sold_again(client, session):
+    """The simulated account holds its own filled trades, so a copy bought there can be sold."""
+    from contextlib import asynccontextmanager
+    from app.models.PortfolioModel import UserPortfolio
+
+    @asynccontextmanager
+    async def same_session():
+        yield session
+
+    adapter = Factory.BrokerageFactory.get("simulated")
+    adapter.session_factory = same_session
+    try:
+        user = await _user(session, sim_trading_enabled=True)
+        headers, preview = await _sim_preview(client, session, user)
+        bought = await _confirm(client, headers, preview["batch_token"])
+        assert bought.status_code == 200 and bought.json()["confirmed_at"], bought.text
+
+        conn = (await session.execute(
+            select(BrokerageConnection).where(BrokerageConnection.user_id == user.id))).scalar_one()
+        conn_id = conn.id
+        portfolio_id = (await session.execute(
+            select(UserPortfolio.portfolio_id).where(UserPortfolio.user_id == user.id))).scalar_one()
+        held = {p["ticker"]: p["quantity"] for p in await adapter.get_positions(BrokerageCreds(account_id=conn.account_id))}
+        assert set(held) == {"AAPL", "MSFT"} and all(q > 0 for q in held.values())
+
+        headers = await auth_headers(session, user, step_up=True)
+        sell = await _preview(client, headers, kind="full_sell", portfolio_id=portfolio_id, brokerage_connection_id=conn_id)
+        assert sell.status_code == 200, sell.text
+        assert sell.json()["batch_token"], sell.json()["checks"]
+        done = await _confirm(client, headers, sell.json()["batch_token"])
+        assert done.status_code == 200 and done.json()["status"] == "completed", done.text
+    finally:
+        adapter.session_factory = None

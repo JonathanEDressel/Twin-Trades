@@ -1,8 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Platform, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, spacing, typography } from '@/helpers/designTokens';
-import { duration as motion, easing, haptic, prefersReducedMotion } from '@/helpers/motion';
+import { colors, radius, spacing, typography, dropShadow } from '@/helpers/designTokens';
+import { duration as motion, easing, haptic, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 
 type ToastVariant = 'success' | 'error' | 'info';
 
@@ -31,10 +31,10 @@ export function Toast({ message, variant = 'info', visible, onHide, duration = 3
     const reduced = prefersReducedMotion();
     const anim = Animated.sequence([
       reduced
-        ? Animated.timing(progress, { toValue: 1, duration: 1, useNativeDriver: true })
-        : Animated.spring(progress, { toValue: 1, useNativeDriver: true, speed: 16, bounciness: 5 }),
+        ? Animated.timing(progress, { toValue: 1, duration: 1, useNativeDriver: NATIVE_DRIVER })
+        : Animated.spring(progress, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 16, bounciness: 5 }),
       Animated.delay(duration),
-      Animated.timing(progress, { toValue: 0, duration: motion.base, easing: easing.inOut, useNativeDriver: true }),
+      Animated.timing(progress, { toValue: 0, duration: motion.base, easing: easing.inOut, useNativeDriver: NATIVE_DRIVER }),
     ]);
     anim.start(({ finished }) => finished && onHide());
     return () => anim.stop();
@@ -45,11 +45,11 @@ export function Toast({ message, variant = 'info', visible, onHide, duration = 3
 
   return (
     <Animated.View
-      pointerEvents="none"
       accessibilityLiveRegion="polite"
       accessibilityRole="alert"
       style={[
         styles.container,
+        { pointerEvents: 'none' },
         {
           opacity: progress,
           transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-24, 0] }) }],
@@ -83,10 +83,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     paddingVertical: spacing.sm + 6,
     paddingHorizontal: spacing.md,
-    shadowColor: '#000',
-    shadowOpacity: 0.45,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 10 },
+    ...dropShadow(10, 20, 0.45),
   },
   text: { ...typography.callout, color: colors.textPrimary, flex: 1, lineHeight: 20 },
 });

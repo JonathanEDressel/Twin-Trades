@@ -3,8 +3,8 @@ import { Animated, LayoutChangeEvent, Pressable, StyleSheet, Text, View } from '
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
-import { colors, radius, spacing } from '@/helpers/designTokens';
-import { haptic, prefersReducedMotion } from '@/helpers/motion';
+import { colors, radius, spacing, dropShadow } from '@/helpers/designTokens';
+import { haptic, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -27,13 +27,13 @@ export function TabBar({ state, navigation }: BottomTabBarProps) {
   useEffect(() => {
     if (current < 0) return;
     if (prefersReducedMotion()) x.setValue(current);
-    else Animated.spring(x, { toValue: current, useNativeDriver: true, speed: 18, bounciness: 5 }).start();
+    else Animated.spring(x, { toValue: current, useNativeDriver: NATIVE_DRIVER, speed: 18, bounciness: 5 }).start();
   }, [current]);
 
   const slot = width > 0 ? (width - 12) / routes.length : 0;
 
   return (
-    <View pointerEvents="box-none" style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>
+    <View style={[styles.wrap, { pointerEvents: 'box-none' }, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>
       <View style={styles.bar} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)} accessibilityRole="tablist">
         {slot > 0 && current >= 0 && (
           <Animated.View style={[styles.highlight, { width: slot, transform: [{ translateX: Animated.multiply(x, slot) }] }]} />
@@ -75,10 +75,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderStrong,
     padding: 6,
-    shadowColor: '#000',
-    shadowOpacity: 0.5,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 12 },
+    ...dropShadow(12, 24, 0.5),
     elevation: 16,
   },
   highlight: {

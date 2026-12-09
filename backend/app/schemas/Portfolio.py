@@ -1,4 +1,4 @@
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from datetime import date, datetime
 from decimal import Decimal
 from urllib.parse import urlsplit
@@ -101,16 +101,34 @@ class CreatePortfolioPayload(BaseModel):
 class UpdatePortfolioPayload(BaseModel):
     name: str | None = None
     description: str | None = None
-    icon_url: str | None = None
+    icon_url: str | None = None   # "" removes the image
 
     @field_validator("icon_url")
     @classmethod
     def _icon_url_https(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            return ""
         return _https_icon_url(v)
 
 
+class HoldingInput(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    ticker: str = Field(min_length=1, max_length=10, pattern=r"^[A-Za-z][A-Za-z0-9.\-]{0,9}$")
+    target_pct: Decimal = Field(gt=0, le=100, max_digits=6, decimal_places=2)
+
+
 class UpdateHoldingsPayload(BaseModel):
-    holdings: list[dict]   # [{"ticker": "AAPL", "target_pct": "45.00"}, ...]
+    # [{"ticker": "AAPL", "target_pct": "45.00"}, ...]; the service checks they sum to 100.
+    holdings: list[HoldingInput] = Field(min_length=1, max_length=200)
+
+    @field_validator("holdings")
+    @classmethod
+    def _unique_tickers(cls, holdings: list[HoldingInput]) -> list[HoldingInput]:
+        tickers = [h.ticker.upper() for h in holdings]
+        if len(set(tickers)) != len(tickers):
+            raise ValueError("Each ticker can appear only once")
+        return holdings
 
 
 class JoinPortfolioPayload(BaseModel):

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, PanResponder, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, typography } from '@/helpers/designTokens';
+import { colors, typography, dropShadow } from '@/helpers/designTokens';
 import { haptic } from '@/helpers/motion';
 
 const THUMB_SIZE = 52;
@@ -149,10 +149,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.textPrimary,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
+    ...dropShadow(4, 8, 0.35),
     elevation: 4,
   },
   thumbDisabled: {

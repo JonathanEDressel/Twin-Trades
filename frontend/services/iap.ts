@@ -59,19 +59,20 @@ export async function purchaseProduct(productId: string): Promise<Subscription |
   });
 }
 
-export async function restorePurchases(): Promise<void> {
+/** Sends every purchase this Apple ID has made to the server (which checks each with
+ * Apple), so a new phone or a reinstall picks the plan up again. Returns how many were sent. */
+export async function restorePurchases(): Promise<number> {
   const IAP = getIAP();
-  if (!IAP) return;
+  if (!IAP) return 0;
   const { results } = await IAP.getPurchaseHistoryAsync();
+  let sent = 0;
   for (const purchase of results ?? []) {
-    if (!purchase.acknowledged) {
-      await verifyApplePurchase({
-        transaction_id: purchase.orderId ?? '',
-        product_id: purchase.productId,
-      });
-      await IAP.finishTransactionAsync(purchase, true);
-    }
+    if (!purchase.orderId) continue;
+    await verifyApplePurchase({ transaction_id: purchase.orderId, product_id: purchase.productId });
+    sent += 1;
+    if (!purchase.acknowledged) await IAP.finishTransactionAsync(purchase, true);
   }
+  return sent;
 }
 
 export async function disconnectIAP(): Promise<void> {

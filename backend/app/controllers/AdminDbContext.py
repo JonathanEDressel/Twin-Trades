@@ -90,18 +90,14 @@ class AdminDbContext:
         )).all()
         portfolio_map = {row[0]: row[1] for row in portfolio_rows}
 
+        # Invested = the money directed into the user's open copies (start + adds - withdrawals).
         trade_rows = (await self.session.execute(
             select(
-                Trade.user_id,
-                func.coalesce(func.sum(Trade.quantity * Trade.price), 0).label("total"),
+                UserPortfolio.user_id,
+                func.coalesce(func.sum(UserPortfolio.allocated_amount), 0).label("total"),
             )
-            .where(
-                Trade.user_id.in_(user_ids),
-                Trade.action == TradeAction.buy,
-                Trade.status == TradeStatus.filled,
-                Trade.price.isnot(None),
-            )
-            .group_by(Trade.user_id)
+            .where(UserPortfolio.user_id.in_(user_ids), UserPortfolio.left_at.is_(None))
+            .group_by(UserPortfolio.user_id)
         )).all()
         invested_map = {row[0]: str(row[1]) for row in trade_rows}
 
@@ -142,20 +138,14 @@ class AdminDbContext:
         )).all()
         user_count_map = {r[0]: r[1] for r in user_count_rows}
 
-        from app.models.TradeModel import RebalanceEvent as _RE
+        # Invested = the money followers directed into their open copies.
         invested_rows = (await self.session.execute(
             select(
-                _RE.portfolio_id,
-                func.coalesce(func.sum(Trade.quantity * Trade.price), 0).label("total"),
+                UserPortfolio.portfolio_id,
+                func.coalesce(func.sum(UserPortfolio.allocated_amount), 0).label("total"),
             )
-            .join(_RE, Trade.rebalance_event_id == _RE.id)
-            .where(
-                _RE.portfolio_id.in_(portfolio_ids),
-                Trade.action == TradeAction.buy,
-                Trade.status == TradeStatus.filled,
-                Trade.price.isnot(None),
-            )
-            .group_by(_RE.portfolio_id)
+            .where(UserPortfolio.portfolio_id.in_(portfolio_ids), UserPortfolio.left_at.is_(None))
+            .group_by(UserPortfolio.portfolio_id)
         )).all()
         invested_map = {r[0]: str(r[1]) for r in invested_rows}
 
@@ -178,14 +168,8 @@ class AdminDbContext:
         )).scalar_one()
 
         total_invested = (await self.session.execute(
-            select(func.coalesce(func.sum(Trade.quantity * Trade.price), 0))
-            .join(RebalanceEvent, Trade.rebalance_event_id == RebalanceEvent.id)
-            .where(
-                RebalanceEvent.portfolio_id == portfolio_id,
-                Trade.action == TradeAction.buy,
-                Trade.status == TradeStatus.filled,
-                Trade.price.isnot(None),
-            )
+            select(func.coalesce(func.sum(UserPortfolio.allocated_amount), 0))
+            .where(UserPortfolio.portfolio_id == portfolio_id, UserPortfolio.left_at.is_(None))
         )).scalar_one()
 
         return {"user_count": user_count, "total_invested": str(total_invested)}

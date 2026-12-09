@@ -33,7 +33,7 @@ async def get_portfolio_detail(portfolio_id: int, current_user=Depends(get_curre
 async def get_portfolio_performance(portfolio_id: int, current_user=Depends(get_current_user),
                                     session: AsyncSession = Depends(get_session)):
     """Hypothetical performance against SPY (404 until it has been computed)."""
-    return await PortfolioService(session).performance(portfolio_id)
+    return await PortfolioService(session).performance(portfolio_id, current_user.id)
 
 
 @router.post("/join")

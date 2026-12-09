@@ -84,6 +84,31 @@ class _Account:
         self.has_sells = False
 
 
+async def cancel_open_orders(session: AsyncSession, user_id: int, portfolio_id: int | None = None,
+                             reason: str = "left_portfolio") -> None:
+    """Stop what is still waiting for this user (in one portfolio, or everywhere): previewed
+    batches are cancelled and buys deferred for sale proceeds won't be retried. Used when
+    a user leaves or is removed from a portfolio, and when an account is deleted. Doesn't
+    commit."""
+    batches = select(TradeBatch.id).where(TradeBatch.user_id == user_id)
+    if portfolio_id is not None:
+        batches = batches.where(TradeBatch.portfolio_id == portfolio_id)
+    previewed = (await session.execute(batches.where(TradeBatch.status == TradeBatchStatus.previewed))).scalars().all()
+    if previewed:
+        await session.execute(
+            update(TradeBatch).where(TradeBatch.id.in_(previewed))
+            .values(status=TradeBatchStatus.cancelled).execution_options(synchronize_session=False)
+        )
+    open_ids = (await session.execute(batches)).scalars().all()
+    if open_ids:
+        await session.execute(
+            update(TradeBatchOrder)
+            .where(TradeBatchOrder.batch_id.in_(open_ids), TradeBatchOrder.status == BatchOrderStatus.deferred)
+            .values(status=BatchOrderStatus.cancelled, block_reason=reason)
+            .execution_options(synchronize_session=False)
+        )
+
+
 class OrderGateway:
 
     def __init__(self, session: AsyncSession, direct_sessions: dict | None = None):
@@ -185,6 +210,12 @@ class OrderGateway:
         """Placement-time checks. Raise OrderBlocked(reason) to refuse."""
         if account.connection.can_trade is False:
             raise OrderBlocked("read_only_account")
+        if not user.is_active or user.deleted_at is not None:
+            raise OrderBlocked("account_closed")
+        if order.action == "buy" and order.membership_id:
+            membership = await self.session.get(UserPortfolio, order.membership_id)
+            if membership is not None and membership.left_at is not None:
+                raise OrderBlocked("left_portfolio")
         if account.adapter.IS_SIMULATED and not user.sim_trading_enabled:
             raise OrderBlocked("sim_trading_off")
         if account.adapter.IS_LIVE and not user.live_trading_enabled:
@@ -334,16 +365,19 @@ class OrderGateway:
         for conn_id, account in accounts.items():
             if account is None or not account.adapter.USER_PRESENT:
                 continue
-            trades = (await self.session.execute(
-                select(Trade).where(Trade.brokerage_connection_id == conn_id, Trade.status == TradeStatus.submitted,
-                                    Trade.broker_order_id.is_not(None)).limit(200)
+            # Ids, not rows: a rollback after one failure expires every loaded row.
+            trade_ids = (await self.session.execute(
+                select(Trade.id).where(Trade.brokerage_connection_id == conn_id, Trade.status == TradeStatus.submitted,
+                                       Trade.broker_order_id.is_not(None)).limit(200)
             )).scalars().all()
-            for trade in trades:
+            for trade_id in trade_ids:
                 try:
-                    await self.reconcile_trade(trade)
+                    trade = await self.session.get(Trade, trade_id, populate_existing=True)
+                    if trade is not None and trade.status == TradeStatus.submitted:
+                        await self.reconcile_trade(trade)
                 except Exception as exc:  # noqa: BLE001 - best effort
                     await self.session.rollback()
-                    logger.warning("present_reconcile_failed", trade_id=trade.id, error=type(exc).__name__)
+                    logger.warning("present_reconcile_failed", trade_id=trade_id, error=type(exc).__name__)
 
     async def reconcile_trade(self, trade: Trade) -> None:
         """Bring one submitted trade up to date with the broker."""

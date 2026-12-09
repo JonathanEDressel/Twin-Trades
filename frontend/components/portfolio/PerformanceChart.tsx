@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
+import { AnimatedPath } from '@/components/ui/AnimatedPath';
 import { PortfolioPerformance } from '@/models/Performance';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { easing, prefersReducedMotion } from '@/helpers/motion';
@@ -9,7 +10,6 @@ import { formatDate } from '@/helpers/formatters';
 const HEIGHT = 150;
 const PAD_Y = 10;
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
 
 function pct(value: string | number | null): string {
   if (value == null) return '—';

@@ -4,7 +4,8 @@ so the admin screens have something to show (development only).
     poetry run python -m scripts.seed_test_users           # add (skips if they exist)
     poetry run python -m scripts.seed_test_users --remove  # delete them and everything they own
 
-Every test user has an @twintrades.test email and a username starting with "test_".
+Every test user has an @example.com email (reserved, never delivered) and a username
+starting with "test_".
 They all sign in with the password printed at the end. Linked Robinhood and Fidelity
 accounts are placeholders with no stored login: they show up in the admin screens but
 can't trade (linking for real goes through the app). Nothing is written to the
@@ -23,7 +24,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_DOWN, Decimal
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 
 from app.helper.Config import settings
 from app.helper.Database import SessionFactory
@@ -41,7 +42,8 @@ from app.models.TradeModel import Trade, TradeAction, TradeStatus
 from app.models.UserModel import User, UserRole
 from app.schemas.TradeBatch import DISCLAIMER_VERSION
 
-DOMAIN = "twintrades.test"
+DOMAIN = "example.com"          # reserved (RFC 2606): mail to it goes nowhere
+OLD_DOMAINS = ("twintrades.test",)   # earlier seeds; .test fails email validation at sign-in
 PASSWORD = "TestUser!2026"
 ERROR_TAG = "[test data] "
 _P = "com.twintrades.app"
@@ -115,7 +117,11 @@ def _price(ticker: str) -> Decimal:
 
 
 async def _test_user_ids(session) -> list[int]:
-    rows = await session.execute(select(User.id).where(User.email.like(f"%@{DOMAIN}")))
+    domains = (DOMAIN, *OLD_DOMAINS)
+    rows = await session.execute(select(User.id).where(
+        User.username.like("test!_%", escape="!"),
+        or_(*(User.email.like(f"%@{d}") for d in domains)),
+    ))
     return [r[0] for r in rows]
 
 

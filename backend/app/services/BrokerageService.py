@@ -90,6 +90,7 @@ class BrokerageService:
         result = await self.session.execute(
             select(BrokerageConnection).where(
                 BrokerageConnection.is_active == True,
+                BrokerageConnection.revoked_at.is_(None),
                 BrokerageConnection.token_expires_at <= threshold,
                 BrokerageConnection.refresh_token_enc.is_not(None),
             )

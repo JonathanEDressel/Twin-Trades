@@ -16,7 +16,7 @@ import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { SectionLabel } from '@/components/ui/Screen';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
-import { easing, prefersReducedMotion } from '@/helpers/motion';
+import { easing, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 import { formatCurrency, formatDate } from '@/helpers/formatters';
 
 /** Smallest add or withdrawal; the server enforces the same. */
@@ -119,7 +119,7 @@ function AmountModal({
       return;
     }
     rise.setValue(0);
-    Animated.timing(rise, { toValue: 1, duration: 320, easing: easing.out, useNativeDriver: true }).start();
+    Animated.timing(rise, { toValue: 1, duration: 320, easing: easing.out, useNativeDriver: NATIVE_DRIVER }).start();
   }, [kind]);
 
   function close() {

@@ -6,6 +6,9 @@ import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Easing, Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
 
+/** The native animation driver exists only on iOS/Android; on the web Animated runs in JS. */
+export const NATIVE_DRIVER = Platform.OS !== 'web';
+
 export const duration = {
   fast: 160,
   base: 260,

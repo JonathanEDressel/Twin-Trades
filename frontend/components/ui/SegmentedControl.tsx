@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, LayoutChangeEvent, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { colors, radius, typography } from '@/helpers/designTokens';
-import { haptic, prefersReducedMotion } from '@/helpers/motion';
+import { haptic, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 
 interface SegmentedControlProps<T extends string> {
   options: { value: T; label: string }[];
@@ -18,7 +18,7 @@ export function SegmentedControl<T extends string>({ options, value, onChange, s
 
   useEffect(() => {
     if (prefersReducedMotion()) x.setValue(index);
-    else Animated.spring(x, { toValue: index, useNativeDriver: true, speed: 20, bounciness: 4 }).start();
+    else Animated.spring(x, { toValue: index, useNativeDriver: NATIVE_DRIVER, speed: 20, bounciness: 4 }).start();
   }, [index]);
 
   const segment = width > 0 ? (width - 6) / options.length : 0;

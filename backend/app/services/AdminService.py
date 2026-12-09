@@ -2,7 +2,7 @@ from decimal import Decimal
 from datetime import datetime, timezone
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 from app.controllers.AdminDbContext import AdminDbContext
 from app.controllers.UserDbContext import UserDbContext
 from app.controllers.AuthDbContext import AuthDbContext
@@ -15,7 +15,7 @@ from app.schemas.Portfolio import (
     PortfolioResponse, PortfolioHoldingResponse, PortfolioHoldingHistoryResponse,
     AdminPortfolioResponse, PaginatedAdminPortfoliosResponse, PaginatedPortfoliosResponse,
 )
-from app.helper.ErrorHandler import NotFoundError, BadRequestError, ForbiddenError
+from app.helper.ErrorHandler import ConflictError, NotFoundError, BadRequestError, ForbiddenError
 from app.services.CongressService import TrackerService
 
 logger = logging.getLogger(__name__)
@@ -119,6 +119,8 @@ class AdminService:
             if field == "password":
                 changes["password"] = value
                 continue
+            if field == "display_name":
+                value = value.strip() or None   # "" clears it
             current = getattr(user, field)
             if field == "role":
                 current = current.value
@@ -202,6 +204,8 @@ class AdminService:
         )
         await self.user_db.bump_token_version(user_id)
         await self.auth_db.revoke_all_refresh_tokens(user_id)
+        from app.services.OrderGateway import cancel_open_orders
+        await cancel_open_orders(self.session, user_id, reason="account_closed")
         await self.changelog.record(actor_id=actor_id, entity_type="user", entity_id=user_id, action="delete")
         await self.session.commit()
 
@@ -251,9 +255,9 @@ class AdminService:
         if name is not None:
             portfolio.name = name
         if description is not None:
-            portfolio.description = description
+            portfolio.description = description.strip() or None   # "" clears it
         if icon_url is not None:
-            portfolio.icon_url = icon_url
+            portfolio.icon_url = icon_url or None
         await self.session.flush()
         await self.changelog.record(actor_id=actor_id, entity_type="portfolio", entity_id=portfolio_id, action="update")
         await self.session.commit()
@@ -268,6 +272,16 @@ class AdminService:
         portfolio = result.scalar_one_or_none()
         if portfolio is None:
             raise NotFoundError("Portfolio not found")
+        # Followers' copies hold their position books and history (what the app can sell
+        # for them later); deleting the portfolio would erase them with it.
+        followed = (await self.session.execute(
+            select(func.count(UserPortfolio.id)).where(UserPortfolio.portfolio_id == portfolio_id)
+        )).scalar_one()
+        if followed:
+            raise ConflictError(
+                "People have followed this portfolio, so it can't be deleted (that would erase their records). "
+                "Make it private instead."
+            )
         await self.session.execute(
             sa_update(RebalanceEvent)
             .where(RebalanceEvent.portfolio_id == portfolio_id, RebalanceEvent.status == RebalanceEventStatus.pending_confirmation)
@@ -319,7 +333,9 @@ class AdminService:
         existing = await self.portfolio_db.find_user_portfolio(user_id, portfolio_id)
         if existing is None:
             raise NotFoundError("User is not a member of this portfolio")
+        from app.services.OrderGateway import cancel_open_orders
         await self.portfolio_db.set_user_portfolio_left_at(user_id, portfolio_id)
+        await cancel_open_orders(self.session, user_id, portfolio_id)
         await self.changelog.record(actor_id=actor_id, entity_type="user_portfolio", entity_id=portfolio_id, action="remove_user", detail=f"user_id={user_id}")
         await self.session.commit()
 

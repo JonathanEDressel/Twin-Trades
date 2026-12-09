@@ -8,7 +8,7 @@ import { getPendingJoin, setPendingJoin } from '@/services/joinContext';
 import { LogoMark } from '@/components/brand/LogoMark';
 import { Reveal } from '@/components/ui/Reveal';
 import { colors, spacing, typography } from '@/helpers/designTokens';
-import { prefersReducedMotion } from '@/helpers/motion';
+import { prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 
 /**
  * Landing route for twintrades://oauth/callback when the redirect arrives as a
@@ -24,8 +24,8 @@ export default function OAuthCallbackScreen() {
     if (prefersReducedMotion()) return;
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulse, { toValue: 0.55, duration: 900, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 1, duration: 900, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0.55, duration: 900, easing: Easing.inOut(Easing.sin), useNativeDriver: NATIVE_DRIVER }),
+        Animated.timing(pulse, { toValue: 1, duration: 900, easing: Easing.inOut(Easing.sin), useNativeDriver: NATIVE_DRIVER }),
       ]),
     );
     loop.start();

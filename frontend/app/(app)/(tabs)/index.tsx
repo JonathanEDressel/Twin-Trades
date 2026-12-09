@@ -173,7 +173,7 @@ export default function DashboardScreen() {
     : null;
 
   const following = portfolios.length;
-  const planLine = entitlement
+  const planLine = entitlement?.active
     ? entitlement.slots === null
       ? `${entitlement.tier_name ?? 'Unlimited'} plan · no portfolio limit`
       : `${entitlement.used} of ${entitlement.slots} plan ${entitlement.slots === 1 ? 'slot' : 'slots'} used`

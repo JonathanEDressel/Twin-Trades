@@ -52,7 +52,7 @@ export default function RegisterScreen() {
       });
       const user = await fetchMe();
       setUser(user);
-      router.replace('/(app)/(tabs)/');
+      router.replace(useAuthStore.getState().takeReturnTo() as never);
     } catch (err) {
       const message = err instanceof ApiError ? err.userMessage : 'Registration failed.';
       setToast({ message, variant: 'error' });

@@ -93,7 +93,7 @@ class Trade(Base):
     action = Column(SAEnum(TradeAction), nullable=False)
     # For buys, quantity holds the notional USD amount (e.g. 200.00 for $200);
     # for sells it holds share units. Matches the existing trade convention.
-    quantity = Column(Numeric(18, 2), nullable=False)
+    quantity = Column(Numeric(18, 6), nullable=False)   # units, or dollars for a dollar-amount buy
     price = Column(Numeric(18, 2), nullable=True)
     status = Column(SAEnum(TradeStatus), nullable=False, default=TradeStatus.pending)
     broker_order_id = Column(String(255), nullable=True)

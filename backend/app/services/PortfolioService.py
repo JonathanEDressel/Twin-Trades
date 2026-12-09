@@ -62,7 +62,7 @@ class PortfolioService:
         return [await self._build_response(p) for p in portfolios]
 
     async def get_detail(self, portfolio_id: int, user_id: int) -> PortfolioResponse:
-        portfolio = await self.portfolio_db.find_by_id(portfolio_id)
+        portfolio = await self.portfolio_db.find_visible(portfolio_id, user_id)
         if portfolio is None:
             raise NotFoundError("Portfolio not found")
         response = await self._build_response(portfolio)
@@ -71,8 +71,9 @@ class PortfolioService:
         response.my_copies = await self._my_copies(user_id, portfolio_id)
         return response
 
-    async def performance(self, portfolio_id: int) -> dict:
-        portfolio = await self.portfolio_db.find_by_id(portfolio_id)
+    async def performance(self, portfolio_id: int, user_id: int | None = None) -> dict:
+        portfolio = (await self.portfolio_db.find_visible(portfolio_id, user_id) if user_id is not None
+                     else await self.portfolio_db.find_by_id(portfolio_id))
         if portfolio is None:
             raise NotFoundError("Portfolio not found")
         from app.services.PerformanceService import PerformanceService
@@ -159,14 +160,7 @@ class PortfolioService:
 
         # Stop following without selling: the shares stay in the account.
         # Selling goes through a full_sell preview and a swiped confirmation.
-        from sqlalchemy import update
-        from app.models.OrderModel import TradeBatch, TradeBatchStatus
+        from app.services.OrderGateway import cancel_open_orders
         await self.portfolio_db.set_user_portfolio_left_at(user_id, portfolio_id)
-        await self.session.execute(
-            update(TradeBatch)
-            .where(TradeBatch.user_id == user_id, TradeBatch.portfolio_id == portfolio_id,
-                   TradeBatch.status == TradeBatchStatus.previewed)
-            .values(status=TradeBatchStatus.cancelled)
-            .execution_options(synchronize_session=False)
-        )
+        await cancel_open_orders(self.session, user_id, portfolio_id)
         await self.session.commit()

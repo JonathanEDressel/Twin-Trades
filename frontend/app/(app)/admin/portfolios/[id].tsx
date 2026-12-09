@@ -32,7 +32,7 @@ import { TextField } from '@/components/ui/TextField';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Reveal } from '@/components/ui/Reveal';
 import { EmptyState, Skeleton, SkeletonCard } from '@/components/ui/Skeleton';
-import { AdminSheet, TAP, confirmAction } from '@/components/admin/AdminKit';
+import { AdminSheet, TAP, confirmAction, errorMessage } from '@/components/admin/AdminKit';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { haptic } from '@/helpers/motion';
 import { formatCurrency, formatPercent, formatDate, formatRelativeDate } from '@/helpers/formatters';
@@ -104,8 +104,8 @@ export default function AdminPortfolioDetailScreen() {
     mutationFn: () =>
       adminUpdatePortfolio(portfolioId, {
         name: draftName.trim() || undefined,
-        description: draftDescription.trim() || undefined,
-        icon_url: draftIconUrl.trim() || undefined,
+        description: draftDescription.trim(),
+        icon_url: draftIconUrl.trim(),
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-portfolio', portfolioId] });
@@ -122,7 +122,10 @@ export default function AdminPortfolioDetailScreen() {
       qc.invalidateQueries({ queryKey: ['admin-portfolio', portfolioId] });
       qc.invalidateQueries({ queryKey: ['admin-portfolios'] });
     },
-    onError: () => setToast({ message: 'Failed to toggle portfolio', variant: 'error' }),
+    onError: (err: unknown) => {
+      const msg = errorMessage(err, 'Failed to toggle portfolio');
+      if (msg) setToast({ message: msg, variant: 'error' });
+    },
   });
 
   const updateHoldingsMutation = useMutation({
@@ -133,9 +136,9 @@ export default function AdminPortfolioDetailScreen() {
       setShowEditHoldings(false);
       setToast({ message: 'Holdings updated', variant: 'success' });
     },
-    onError: (err: any) => {
-      const msg = err?.response?.data?.detail ?? 'Failed to update holdings';
-      setToast({ message: String(msg), variant: 'error' });
+    onError: (err: unknown) => {
+      const msg = errorMessage(err, 'Failed to update holdings');
+      if (msg) setToast({ message: msg, variant: 'error' });
     },
   });
 
@@ -145,7 +148,10 @@ export default function AdminPortfolioDetailScreen() {
       qc.invalidateQueries({ queryKey: ['admin-portfolios'] });
       router.back();
     },
-    onError: () => setToast({ message: 'Failed to delete portfolio', variant: 'error' }),
+    onError: (err: unknown) => {
+      const msg = errorMessage(err, 'Failed to delete portfolio');
+      if (msg) setToast({ message: msg, variant: 'error' });
+    },
   });
 
   function openEditMeta() {

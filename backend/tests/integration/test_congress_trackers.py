@@ -338,7 +338,12 @@ class TestApi:
         body = r.json()
         assert body["source"] == "congress"
         tracker = body["tracker"]
-        assert tracker["party"] == "R" and tracker["photo_url"] == "/congress/photos/R000222"
+        # No portrait stored yet: no link (the app shows initials).
+        assert tracker["party"] == "R" and tracker["photo_url"] is None
+        await CongressDbContext(session).save_photo("R000222", "ok", JPEG)
+        await session.commit()
+        tracker = (await client.get(f"/portfolios/{portfolio.id}", headers=headers)).json()["tracker"]
+        assert tracker["photo_url"] == "/congress/photos/R000222"
         assert "not investment advice" in tracker["disclaimer"] and "45 days" in tracker["data_limits"]
 
     async def test_portraits_are_served_only_for_valid_ids(self, client, session):

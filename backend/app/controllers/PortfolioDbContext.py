@@ -26,6 +26,21 @@ class PortfolioDbContext:
         )
         return result.scalar_one_or_none()
 
+    async def find_visible(self, portfolio_id: int, user_id: int) -> Portfolio | None:
+        """A public portfolio, or a private one this user still follows (so they can see it,
+        sell and leave after an admin hides it)."""
+        follows = (
+            select(UserPortfolio.id)
+            .where(UserPortfolio.portfolio_id == Portfolio.id, UserPortfolio.user_id == user_id,
+                   UserPortfolio.left_at.is_(None))
+            .correlate(Portfolio)
+            .exists()
+        )
+        result = await self.session.execute(
+            select(Portfolio).where(Portfolio.id == portfolio_id, (Portfolio.is_active == True) | follows)  # noqa: E712
+        )
+        return result.scalar_one_or_none()
+
     async def find_holdings(self, portfolio_id: int) -> list[PortfolioHolding]:
         result = await self.session.execute(
             select(PortfolioHolding)
@@ -135,12 +150,13 @@ class PortfolioDbContext:
 
     async def find_user_portfolios(self, user_id: int) -> list[Portfolio]:
         result = await self.session.execute(
-            select(Portfolio)
-            .join(UserPortfolio, UserPortfolio.portfolio_id == Portfolio.id)
-            .where(
-                UserPortfolio.user_id == user_id,
-                UserPortfolio.left_at.is_(None),
-            )
+            # One row per portfolio, however many accounts copy it.
+            select(Portfolio).where(Portfolio.id.in_(
+                select(UserPortfolio.portfolio_id).where(
+                    UserPortfolio.user_id == user_id,
+                    UserPortfolio.left_at.is_(None),
+                )
+            ))
         )
         return list(result.scalars().all())
 
@@ -200,11 +216,12 @@ class PortfolioDbContext:
     async def find_active_members(self, portfolio_id: int) -> list:
         from app.models.UserModel import User
         result = await self.session.execute(
-            select(User)
-            .join(UserPortfolio, UserPortfolio.user_id == User.id)
-            .where(
-                UserPortfolio.portfolio_id == portfolio_id,
-                UserPortfolio.left_at.is_(None),
-            )
+            # One row per user, however many accounts copy the portfolio (one push each).
+            select(User).where(User.id.in_(
+                select(UserPortfolio.user_id).where(
+                    UserPortfolio.portfolio_id == portfolio_id,
+                    UserPortfolio.left_at.is_(None),
+                )
+            ))
         )
         return list(result.scalars().all())

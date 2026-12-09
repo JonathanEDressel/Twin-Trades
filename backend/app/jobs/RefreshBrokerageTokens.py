@@ -1,8 +1,15 @@
+from app.helper.Database import SessionFactory
 from app.helper.Logger import logger
 
 
 async def refresh_expiring_tokens() -> None:
-    # Query brokerage_connections where token_expires_at < now() + 1 hour and is_active = True.
-    # For each connection, call the appropriate adapter's refresh_token method and save the new encrypted tokens.
-    # Runs every 6 hours; log successes and failures separately — a failed refresh should not abort the batch.
-    pass
+    """Refresh OAuth tokens that expire within the hour. A failed refresh is logged and
+    skipped (BrokerageService.refresh_expiring_tokens); it never aborts the run.
+    Direct brokers (Robinhood, Fidelity) have no stored OAuth tokens and aren't touched."""
+    from app.helper.JobLock import single_flight
+    from app.services.BrokerageService import BrokerageService
+    async with SessionFactory() as session, single_flight(session, "refresh_brokerage_tokens") as mine:
+        if not mine:
+            return
+        refreshed = await BrokerageService(session).refresh_expiring_tokens()
+        logger.info("brokerage_tokens_refreshed", count=refreshed)

@@ -9,7 +9,8 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.helper.Config import settings
 from app.helper.Logger import configure_logging
-from app.helper.ErrorHandler import AppError, app_error_handler, unexpected_error_handler
+from sqlalchemy.exc import IntegrityError
+from app.helper.ErrorHandler import AppError, app_error_handler, integrity_error_handler, unexpected_error_handler
 from app.middleware.RateLimiters import limiter
 from app.middleware.RequestId import RequestIdMiddleware
 from app.Routes import register_routes
@@ -95,6 +96,7 @@ def create_app() -> FastAPI:
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
     app.add_exception_handler(AppError, app_error_handler)
+    app.add_exception_handler(IntegrityError, integrity_error_handler)
     app.add_exception_handler(Exception, unexpected_error_handler)
     app.add_middleware(SlowAPIMiddleware)
 

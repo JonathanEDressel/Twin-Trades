@@ -425,12 +425,16 @@ class TrackerService:
 
     async def refresh_all(self, source: PortfolioSource = PortfolioSource.congress) -> int:
         """Re-estimate every tracker from `source`. Returns how many new drafts were made."""
-        portfolios = (await self.session.execute(
-            select(Portfolio).where(Portfolio.source == source)
+        # Ids, not rows: a rollback after one tracker fails expires every loaded row.
+        portfolio_ids = (await self.session.execute(
+            select(Portfolio.id).where(Portfolio.source == source).order_by(Portfolio.id)
         )).scalars().all()
         made = 0
-        for portfolio in portfolios:
+        for portfolio_id in portfolio_ids:
             try:
+                portfolio = await self.session.get(Portfolio, portfolio_id, populate_existing=True)
+                if portfolio is None:
+                    continue
                 if await self.refresh(portfolio):
                     made += 1
                 await self.session.commit()
@@ -438,7 +442,7 @@ class TrackerService:
                 await self.session.rollback()   # e.g. a Senate tracker while Senate is off
             except Exception as e:  # noqa: BLE001 - one tracker mustn't stop the rest
                 await self.session.rollback()
-                logger.error("tracker_refresh_failed", portfolio_id=portfolio.id, error_type=type(e).__name__)
+                logger.error("tracker_refresh_failed", portfolio_id=portfolio_id, error_type=type(e).__name__)
         if made:
             await self._notify_admins(made)
         return made
@@ -512,7 +516,10 @@ class TrackerService:
     async def list_members(self, search: Optional[str]) -> list[dict]:
         start = lookback_start(settings.CONGRESS_LOOKBACK_MONTHS)
         members = await self.db.list_members(start, settings.CONGRESS_SENATE_ENABLED, search)
-        return [{**m, "photo_url": self.photo_url(m["bioguide_id"])} for m in members]
+        # Only link portraits that are stored; the app shows initials for the rest.
+        stored = await self.db.stored_photos([m["bioguide_id"] for m in members])
+        return [{**m, "photo_url": self.photo_url(m["bioguide_id"]) if m["bioguide_id"] in stored else None}
+                for m in members]
 
     def groups(self) -> list[dict]:
         return [{"key": k, "label": v} for k, v in GROUPS.items()
@@ -566,7 +573,8 @@ class TrackerService:
             member = await self.db.get_member(int(portfolio.source_key))
             if member:
                 info.party, info.chamber, info.state = member["party"], member["chamber"], member["state"]
-                info.photo_url = self.photo_url(member["bioguide_id"])
+                if member["bioguide_id"] in await self.db.stored_photos([member["bioguide_id"]]):
+                    info.photo_url = self.photo_url(member["bioguide_id"])
         return info
 
     async def _followers(self, portfolio_id: int) -> int:

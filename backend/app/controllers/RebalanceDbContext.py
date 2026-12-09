@@ -21,11 +21,15 @@ class RebalanceDbContext:
             .exists()
         )
         result = await self.session.execute(
+            # One row per event, however many accounts copy the portfolio.
             select(RebalanceEvent)
-            .join(UserPortfolio, UserPortfolio.portfolio_id == RebalanceEvent.portfolio_id)
             .where(
-                UserPortfolio.user_id == user_id,
-                UserPortfolio.left_at.is_(None),
+                RebalanceEvent.portfolio_id.in_(
+                    select(UserPortfolio.portfolio_id).where(
+                        UserPortfolio.user_id == user_id,
+                        UserPortfolio.left_at.is_(None),
+                    )
+                ),
                 RebalanceEvent.status == RebalanceEventStatus.pending_confirmation,
                 RebalanceEvent.expires_at > datetime.now(timezone.utc),
                 ~already_decided,

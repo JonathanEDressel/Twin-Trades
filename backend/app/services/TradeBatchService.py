@@ -25,7 +25,7 @@ from app.models.OrderModel import (
     TradeBatchOrder, TradeBatchStatus, UserConfirmation,
 )
 from app.models.PortfolioModel import Portfolio, UserPortfolio
-from app.models.TradeModel import RebalanceEventStatus, UserRebalanceDecision
+from app.models.TradeModel import RebalanceEvent, RebalanceEventStatus, UserRebalanceDecision
 from app.models.UserModel import User
 from app.schemas.TradeBatch import (
     ACKNOWLEDGEMENT_TEXT, DISCLAIMER_VERSION, PreviewCheck, PreviewOrder, ReceiptOrder,
@@ -39,6 +39,8 @@ ZERO = Decimal("0")
 REASON_TEXT = {
     "live_trading_off": "Live trading is off. Turn it on in Settings › Trading.",
     "sim_trading_off": "Simulated trading is off for your account.",
+    "left_portfolio": "You stopped following this portfolio.",
+    "account_closed": "This account is closed.",
     "over_per_order_limit": "Over your per-order limit.",
     "over_daily_limit": "Over your daily trading limit.",
     "not_enough_shares_in_copy": "This portfolio doesn't hold that many shares.",
@@ -305,6 +307,14 @@ class TradeBatchService:
             await self.session.rollback()
             raise AppError(409, "The orders changed. Review the trades again.", code="BATCH_EXPIRED")
 
+        if batch.kind == TradeBatchKind.rebalance:
+            # A newer update (or the 72-hour window) may have closed this one since the preview.
+            event = await self.session.get(RebalanceEvent, batch.rebalance_event_id) if batch.rebalance_event_id else None
+            if event is None or event.status != RebalanceEventStatus.pending_confirmation:
+                await self.session.rollback()
+                raise AppError(409, "This update was replaced by a newer one. Review the trades again.",
+                               code="BATCH_EXPIRED")
+
         try:
             if batch.kind == TradeBatchKind.rebalance:
                 self.session.add(UserRebalanceDecision(
@@ -355,6 +365,8 @@ class TradeBatchService:
     async def receipt(self, user_id: int, batch_id: int) -> TradeReceiptResponse:
         batch = (await self.session.execute(
             select(TradeBatch).where(TradeBatch.id == batch_id, TradeBatch.user_id == user_id)
+            # The confirm claims the batch with a bulk UPDATE; re-read it rather than a stale copy.
+            .execution_options(populate_existing=True)
         )).scalar_one_or_none()
         if batch is None:
             raise NotFoundError("Not found")

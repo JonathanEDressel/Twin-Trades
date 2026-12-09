@@ -26,7 +26,7 @@ import { Badge, Callout, Card } from '@/components/ui/Card';
 import { ListGroup, ListRow } from '@/components/ui/ListRow';
 import { Toast } from '@/components/ui/Toast';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
-import { duration, easing, haptic, prefersReducedMotion } from '@/helpers/motion';
+import { duration, easing, haptic, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 import { formatCurrency } from '@/helpers/formatters';
 import { BrokerageConnection } from '@/models/Brokerage';
 import { PortfolioHolding } from '@/models/Portfolio';
@@ -139,7 +139,8 @@ export default function JoinFlowScreen() {
     setReviewRequest(null);
     setReceipt(result);
     qc.invalidateQueries({ queryKey: ['my-portfolios'] });
-    qc.invalidateQueries({ queryKey: ['marketplace'] });
+    qc.invalidateQueries({ queryKey: ['marketplace-all'] });
+    qc.invalidateQueries({ queryKey: ['entitlement'] });
     qc.invalidateQueries({ queryKey: ['trade-history'] });
     setStep('success');
   }
@@ -166,11 +167,15 @@ export default function JoinFlowScreen() {
     try {
       await restorePurchases();
       qc.invalidateQueries({ queryKey: ['subscription-status'] });
-      setToast({ message: 'Purchases restored.', variant: 'success' });
-      // Small delay so the subscription query can refetch before we check.
-      setTimeout(() => setStep('brokerage'), 800);
-    } catch {
-      setToast({ message: 'Could not restore purchases.', variant: 'error' });
+      const entitlement = await qc.fetchQuery({ queryKey: ['entitlement'], queryFn: fetchEntitlement, staleTime: 0 });
+      if (entitlement.active) {
+        setToast({ message: 'Purchases restored.', variant: 'success' });
+        setStep('brokerage');
+      } else {
+        setToast({ message: 'No active plan was found for this Apple ID.', variant: 'error' });
+      }
+    } catch (e) {
+      setToast({ message: e instanceof ApiError ? e.userMessage : 'Could not restore purchases.', variant: 'error' });
     } finally {
       setPurchasing(false);
     }
@@ -641,7 +646,7 @@ function SuccessBadge({ letter }: { letter: string }) {
   useEffect(() => {
     haptic.success();
     if (prefersReducedMotion()) return;
-    Animated.spring(pop, { toValue: 1, useNativeDriver: true, speed: 10, bounciness: 10 }).start();
+    Animated.spring(pop, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 10, bounciness: 10 }).start();
   }, []);
   return (
     <Animated.View style={[styles.successAvatar, { opacity: pop, transform: [{ scale: pop }] }]}>

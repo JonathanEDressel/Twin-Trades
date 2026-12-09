@@ -238,11 +238,32 @@ class DirectLoginService:
 
     async def _reseal(self, conn: BrokerageConnection, login: dict, state: Optional[dict], key: bytes,
                       context: str) -> None:
-        """Robinhood refreshed the tokens while signing in: keep the new ones."""
-        if not state or state == login.get("session"):
+        """Robinhood refreshed the tokens while signing in: keep the new ones, in this account
+        and in every other account linked through the same login (they all hold the same
+        session, and the old refresh token may no longer work)."""
+        old_session = login.get("session")
+        if not state or state == old_session:
             return
         conn.direct_login_enc = await self.keys.seal_with_device(
             conn.user_id, DIRECT_LOGIN, _padded({**login, "session": state}), key, context)
+        siblings = (await self.session.execute(select(BrokerageConnection).where(
+            BrokerageConnection.user_id == conn.user_id, BrokerageConnection.brokerage_slug == conn.brokerage_slug,
+            BrokerageConnection.id != conn.id, BrokerageConnection.revoked_at.is_(None),
+            BrokerageConnection.direct_login_enc.is_not(None),
+        ))).scalars().all()
+        for other in siblings:
+            other_context = _context(other.brokerage_slug, other.account_id or "")
+            try:
+                other_login = json.loads(await self.keys.unseal_with_device(
+                    other.user_id, DIRECT_LOGIN, other.direct_login_enc, key, other_context))
+            except (Crypto.CryptoError, ValueError):
+                continue   # linked from another phone, or a different login
+            try:
+                if other_login.get("session") == old_session:
+                    other.direct_login_enc = await self.keys.seal_with_device(
+                        other.user_id, DIRECT_LOGIN, _padded({**other_login, "session": state}), key, other_context)
+            finally:
+                other_login.clear()
         await self.session.commit()
 
 

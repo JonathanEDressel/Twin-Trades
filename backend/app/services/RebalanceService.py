@@ -5,7 +5,7 @@ from app.controllers.RebalanceDbContext import RebalanceDbContext
 from app.controllers.PortfolioDbContext import PortfolioDbContext
 from app.models.TradeModel import RebalanceEvent, RebalanceEventStatus
 from app.schemas.Rebalance import PendingRebalanceResponse, RebalanceHoldingDiff, ConfirmRebalanceResponse
-from app.helper.ErrorHandler import NotFoundError, ForbiddenError
+from app.helper.ErrorHandler import ConflictError, NotFoundError, ForbiddenError
 import logging
 
 logger = logging.getLogger(__name__)
@@ -58,6 +58,17 @@ class RebalanceService:
         for ticker, old_pct in old_map.items():
             if ticker not in new_ticker_set:
                 event_holdings.append({"ticker": ticker, "target_pct": Decimal("0"), "previous_target_pct": old_pct})
+
+        # A newer update replaces any still open for this portfolio, so nobody can approve
+        # trades back to targets that no longer apply.
+        from sqlalchemy import update
+        await self.session.execute(
+            update(RebalanceEvent)
+            .where(RebalanceEvent.portfolio_id == portfolio_id,
+                   RebalanceEvent.status == RebalanceEventStatus.pending_confirmation)
+            .values(status=RebalanceEventStatus.expired)
+            .execution_options(synchronize_session=False)
+        )
 
         expires_at = datetime.now(timezone.utc) + timedelta(hours=REBALANCE_WINDOW_HOURS)
         event = await self.rebalance_db.insert_pending_rebalance(
@@ -113,6 +124,9 @@ class RebalanceService:
         membership = await self.portfolio_db.find_user_portfolio(user_id, event.portfolio_id)
         if membership is None:
             raise ForbiddenError("You are not a member of this portfolio")
+        existing = await self.rebalance_db.find_user_decision(user_id, event_id)
+        if existing is not None and existing.decision == "confirmed":
+            raise ConflictError("You already approved this update")
         await self.rebalance_db.insert_user_decision(user_id, event_id, "ignored")
         await self.session.commit()
         return ConfirmRebalanceResponse(

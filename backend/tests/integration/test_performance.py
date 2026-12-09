@@ -60,7 +60,7 @@ async def _curated(session, holdings: dict, days_old: int = 400) -> Portfolio:
 
 
 def _tickers():
-    tag = uuid.uuid4().hex[:3].upper()
+    tag = uuid.uuid4().hex[:6].upper()
     return f"A{tag}", f"B{tag}"
 
 

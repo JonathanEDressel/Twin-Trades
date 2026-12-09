@@ -6,7 +6,8 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
-import { easing as curves } from '@/helpers/motion';
+import { AnimatedPath } from '@/components/ui/AnimatedPath';
+import { easing as curves, NATIVE_DRIVER } from '@/helpers/motion';
 
 const LEFT_ARC = 'M86.1 21.2 A80 80 0 0 0 86.1 178.8';
 const RIGHT_ARC = 'M113.9 21.2 A80 80 0 0 1 113.9 178.8';
@@ -79,7 +80,6 @@ export function LogoMark({ size = 48 }: { size?: number }) {
   );
 }
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
 
 interface AnimatedLogoMarkProps {
   size: number;
@@ -109,8 +109,8 @@ export function AnimatedLogoMark({ size, play, instant = false, onDone }: Animat
     onDone?.();
     Animated.loop(
       Animated.sequence([
-        Animated.timing(glow, { toValue: 0.55, duration: 2600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(glow, { toValue: 1, duration: 2600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(glow, { toValue: 0.55, duration: 2600, easing: Easing.inOut(Easing.sin), useNativeDriver: NATIVE_DRIVER }),
+        Animated.timing(glow, { toValue: 1, duration: 2600, easing: Easing.inOut(Easing.sin), useNativeDriver: NATIVE_DRIVER }),
       ]),
     ).start();
   }
@@ -129,13 +129,13 @@ export function AnimatedLogoMark({ size, play, instant = false, onDone }: Animat
       return;
     }
     const build = Animated.parallel([
-      Animated.timing(glow, { toValue: 1, duration: 1100, easing: curves.out, useNativeDriver: true }),
+      Animated.timing(glow, { toValue: 1, duration: 1100, easing: curves.out, useNativeDriver: NATIVE_DRIVER }),
       Animated.timing(arcs, { toValue: 1, duration: 820, easing: curves.out, useNativeDriver: false }),
-      Animated.timing(twins, { toValue: 1, duration: 700, delay: 260, easing: curves.out, useNativeDriver: true }),
+      Animated.timing(twins, { toValue: 1, duration: 700, delay: 260, easing: curves.out, useNativeDriver: NATIVE_DRIVER }),
       Animated.stagger(
         70,
         candles.map((c) =>
-          Animated.timing(c, { toValue: 1, duration: 320, delay: 820, easing: curves.out, useNativeDriver: true }),
+          Animated.timing(c, { toValue: 1, duration: 320, delay: 820, easing: curves.out, useNativeDriver: NATIVE_DRIVER }),
         ),
       ),
     ]);
