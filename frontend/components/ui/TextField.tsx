@@ -1,5 +1,5 @@
 import React, { forwardRef, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, TextInput, TextInputProps, View } from 'react-native';
+import { Animated, Platform, Pressable, StyleSheet, Text, TextInput, TextInputProps, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 
@@ -11,6 +11,26 @@ interface TextFieldProps extends TextInputProps {
   /** For passwords: adds a show/hide toggle. */
   secure?: boolean;
 }
+
+/**
+ * On web the browser draws its own square focus ring inside our rounded field, and
+ * autofill paints the field light blue/yellow. Turn both off once; our border shows focus.
+ */
+function installWebInputStyles() {
+  if (Platform.OS !== 'web' || typeof document === 'undefined' || document.getElementById('tt-input-css')) return;
+  const el = document.createElement('style');
+  el.id = 'tt-input-css';
+  el.textContent = `
+    input:focus, textarea:focus { outline: none; }
+    input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus {
+      -webkit-box-shadow: 0 0 0 1000px ${colors.surface} inset;
+      -webkit-text-fill-color: ${colors.textPrimary};
+      caret-color: ${colors.textPrimary};
+      transition: background-color 9999s;
+    }`;
+  document.head.appendChild(el);
+}
+installWebInputStyles();
 
 /** A labelled input whose outline brightens on focus. */
 export const TextField = forwardRef<TextInput, TextFieldProps>(function TextField(
@@ -27,12 +47,13 @@ export const TextField = forwardRef<TextInput, TextFieldProps>(function TextFiel
 
   const borderColor = error
     ? colors.danger
-    : focus.interpolate({ inputRange: [0, 1], outputRange: [colors.border, colors.accent] });
+    : focus.interpolate({ inputRange: [0, 1], outputRange: [colors.borderStrong, colors.accent] });
+  const backgroundColor = focus.interpolate({ inputRange: [0, 1], outputRange: [colors.surface, colors.surfaceRaised] });
 
   return (
     <View style={styles.wrap}>
       <Text style={[styles.label, focused && { color: colors.textSecondary }]}>{label}</Text>
-      <Animated.View style={[styles.field, { borderColor }]}>
+      <Animated.View style={[styles.field, { borderColor, backgroundColor }]}>
         <TextInput
           ref={ref}
           placeholderTextColor={colors.textFaint}
@@ -57,6 +78,7 @@ export const TextField = forwardRef<TextInput, TextFieldProps>(function TextFiel
           <Pressable
             onPress={() => setHidden((h) => !h)}
             hitSlop={10}
+            style={styles.toggle}
             accessibilityRole="button"
             accessibilityLabel={hidden ? 'Show password' : 'Hide password'}
           >
@@ -79,13 +101,20 @@ const styles = StyleSheet.create({
   field: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surface,
     borderWidth: 1,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     minHeight: 52,
   },
-  input: { flex: 1, ...typography.body, color: colors.textPrimary, paddingVertical: 14 },
+  input: {
+    flex: 1,
+    ...typography.body,
+    color: colors.textPrimary,
+    paddingVertical: 14,
+    paddingHorizontal: 0,
+    ...(Platform.OS === 'android' ? { includeFontPadding: false, textAlignVertical: 'center' as const } : null),
+  },
+  toggle: { marginLeft: spacing.sm },
   error: { ...typography.caption, color: colors.danger, marginTop: 6 },
   hint: { ...typography.caption, color: colors.textMuted, marginTop: 6, lineHeight: 18 },
 });

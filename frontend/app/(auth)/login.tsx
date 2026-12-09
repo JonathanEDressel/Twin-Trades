@@ -160,6 +160,7 @@ export default function LoginScreen() {
           <Animated.View style={rise(1)}>
             <TextField
               label="Email"
+              placeholder="you@example.com"
               value={email}
               onChangeText={(v) => {
                 setEmail(v);
@@ -179,6 +180,7 @@ export default function LoginScreen() {
             <TextField
               ref={passwordRef}
               label="Password"
+              placeholder="Your password"
               value={password}
               onChangeText={(v) => {
                 setPassword(v);
