@@ -46,7 +46,7 @@ class EntitlementService:
         slots = sub.portfolio_slots
         renews_to = Plans.product(sub.renews_to_product_id)
         return {
-            "active": True, "tier": tier, "tier_name": Plans.TIER_NAMES[tier], "slots": slots, "used": used,
+            "active": True, "tier": tier, "tier_name": Plans.TIER_NAMES.get(tier, str(tier).title()), "slots": slots, "used": used,
             "over_limit": max(0, used - slots) if slots is not None else 0, "exempt": False,
             "renews_to_tier": renews_to.tier if renews_to and renews_to.tier != tier else None,
         }

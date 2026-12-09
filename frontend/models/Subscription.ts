@@ -15,6 +15,7 @@ export interface Subscription {
   portfolio_slots?: number | null;
 }
 
+/** Only 'unlimited' is on sale; limited tiers may come back later. */
 export type PlanTier = 'starter' | 'plus' | 'unlimited';
 
 export interface PlanOption {

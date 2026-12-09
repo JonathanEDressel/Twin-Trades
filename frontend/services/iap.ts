@@ -35,7 +35,7 @@ export async function purchaseProduct(productId: string): Promise<Subscription |
   const IAP = getIAP();
   if (!IAP) return null;
   return new Promise((resolve, reject) => {
-    IAP.setPurchaseListener(async ({ responseCode, results }) => {
+    IAP.setPurchaseListener(async ({ responseCode, results }: { responseCode: number; results?: any[] }) => {
       if (responseCode === IAP.IAPResponseCode.OK && results?.length) {
         const purchase = results[0];
         try {

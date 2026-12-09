@@ -11,17 +11,17 @@ class TestMapProductToPlan:
     def test_monthly(self):
         plan, amount = StorekitService().map_product_to_plan("com.twintrades.app.monthly")
         assert plan == SubscriptionPlan.monthly
-        assert amount == Decimal("15.00")
+        assert amount == Decimal("8.99")
 
     def test_annual(self):
         plan, amount = StorekitService().map_product_to_plan("com.twintrades.app.annual")
         assert plan == SubscriptionPlan.annual
-        assert amount == Decimal("150.00")
+        assert amount == Decimal("89.99")
 
     def test_lifetime(self):
         plan, amount = StorekitService().map_product_to_plan("com.twintrades.app.lifetime")
         assert plan == SubscriptionPlan.lifetime
-        assert amount == Decimal("450.00")
+        assert amount == Decimal("270.00")
 
     def test_unknown_raises(self):
         with pytest.raises(BadRequestError) as exc:

@@ -219,7 +219,7 @@ export default function SubscriptionScreen() {
           </Reveal>
         )}
 
-        {/* Tiers: subscribe, re-subscribe or change plan (Apple handles the proration) */}
+        {/* Monthly, yearly or lifetime: subscribe, re-subscribe or switch (Apple handles the proration) */}
         {Platform.OS === 'ios' && !isLifetime && !entitlement?.exempt && (
           <Reveal delay={140}>
             <SectionLabel>{showSubscribeCards ? (isCancelled ? 'Re-subscribe' : 'Choose a plan') : 'Change plan'}</SectionLabel>
@@ -230,8 +230,9 @@ export default function SubscriptionScreen() {
               onSelect={(plan) => handlePurchase(plan.product_id)}
             />
             <Text style={styles.finePrint}>
-              Upgrades start right away. A smaller plan starts at your next renewal; if you follow more portfolios than
-              it covers, you choose which to keep. Nothing is sold for you.
+              Every option includes unlimited portfolios. Switching between monthly and yearly is handled by the App
+              Store. Lifetime is a one-time purchase: it doesn't cancel an App Store subscription, so cancel that in
+              your Apple ID settings.
             </Text>
           </Reveal>
         )}

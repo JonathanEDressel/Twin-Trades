@@ -54,21 +54,21 @@ PRICES = {
     "PG": 170, "NFLX": 880, "BRK.B": 470, "KO": 63, "BAC": 46, "AXP": 300, "OXY": 50, "CVX": 155, "KHC": 30,
 }
 
-# username, display name, role, active, exempt, sim, product (tier.period or None), sub status,
+# username, display name, role, active, exempt, sim, product (monthly | annual | lifetime | None), sub status,
 # joined days ago, connections [(slug, last4, can_trade, revoked)], copies [(portfolio, amount)]
 USERS = [
-    ("test_maya", "Maya Chen", "user", True, False, True, "plus.monthly", "active", 120,
+    ("test_maya", "Maya Chen", "user", True, False, True, "monthly", "active", 120,
      [("simulated", "4821", True, False)], [("Nancy Pelosi", 2500), ("Warren Buffett", 1500)]),
-    ("test_jordan", "Jordan Patel", "user", True, False, False, "starter.monthly", "active", 95,
+    ("test_jordan", "Jordan Patel", "user", True, False, False, "monthly", "active", 95,
      [("robinhood", "1934", True, False)], [("Josh Gottheimer", 800)]),
     ("test_sam", "Sam Rivera", "user", True, False, False, "monthly", "active", 80,
      [("fidelity", "7710", True, False), ("robinhood", "5521", None, False)],
      [("Ro Khanna", 5000), ("Congress Democrats", 3000), ("Cathie Wood", 1200)]),
     ("test_alex", "Alex Kim", "user", True, False, False, "annual", "active", 200,
      [("fidelity", "0042", True, False)], [("Bill Ackman", 10000)]),
-    ("test_riley", "Riley Brooks", "user", True, False, True, "plus.annual", "grace_period", 150,
+    ("test_riley", "Riley Brooks", "user", True, False, True, "annual", "grace_period", 150,
      [("simulated", "3307", True, False)], [("Nancy Pelosi", 1000)]),
-    ("test_casey", "Casey Morgan", "user", True, False, False, "starter.annual", "cancelled", 60,
+    ("test_casey", "Casey Morgan", "user", True, False, False, "annual", "cancelled", 60,
      [("robinhood", "8890", True, True)], []),
     ("test_taylor", "Taylor Nguyen", "user", True, False, False, "monthly", "expired", 300,
      [], []),

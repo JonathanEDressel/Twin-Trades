@@ -1,5 +1,6 @@
-"""Tiered pricing (plan 3.3): portfolio slots per product, the downgrade "choose which to
-keep" flow, and signed App Store Server Notifications."""
+"""Pricing (plan 3.3): the single plan on sale, the portfolio-slot machinery (kept for
+limited tiers later, exercised here with test-only products), the downgrade "choose
+which to keep" flow, and signed App Store Server Notifications."""
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -20,10 +21,25 @@ from tests.integration.test_trade_safety import (  # noqa: F401 - _fresh_broker 
     _confirm, _connection, _fresh_broker, _membership, _portfolio, _preview, _user,
 )
 
-STARTER = "com.twintrades.app.starter.monthly"
-PLUS = "com.twintrades.app.plus.monthly"
+# Limited tiers are not on sale; these test-only products exercise the slot machinery.
+STARTER = "com.twintrades.app.test.starter.monthly"
+PLUS = "com.twintrades.app.test.plus.monthly"
 UNLIMITED = "com.twintrades.app.monthly"
 MS_DAY = 86_400_000
+_TEST_PRODUCTS = {
+    STARTER: Plans.Product(STARTER, "starter", SubscriptionPlan.monthly, Decimal("5.99"), 1),
+    PLUS: Plans.Product(PLUS, "plus", SubscriptionPlan.monthly, Decimal("11.99"), 3),
+}
+
+
+@pytest.fixture(autouse=True)
+def _limited_test_tiers(monkeypatch):
+    from app.services import StorekitService
+    for pid, prod in _TEST_PRODUCTS.items():
+        monkeypatch.setitem(Plans.PRODUCTS, pid, prod)
+        monkeypatch.setitem(StorekitService.PRODUCT_PLAN_MAP, pid, (prod.plan, prod.price))
+        monkeypatch.setitem(Plans.TIER_NAMES, prod.tier, prod.tier.title())
+        monkeypatch.setitem(Plans.TIER_SLOTS, prod.tier, prod.slots)
 
 
 def _ms(days: float) -> int:
@@ -45,13 +61,16 @@ async def _subscribed(session, product_id=STARTER, status=SubscriptionStatus.act
 
 # ── Catalogue ───────────────────────────────────────────────────────────────
 
-def test_every_product_has_a_tier_and_the_originals_stay_unlimited():
-    assert Plans.product(STARTER).slots == 1 and Plans.product(PLUS).slots == 3
-    for legacy in ("monthly", "annual", "lifetime"):
-        assert Plans.product(f"com.twintrades.app.{legacy}").slots is None
-    tiers = [p["tier"] for p in Plans.catalogue()]
-    assert tiers == sorted(tiers, key=["starter", "plus", "unlimited"].index)
-    assert all(p["plan"] != "lifetime" for p in Plans.catalogue())
+def test_one_unlimited_plan_monthly_yearly_or_lifetime(monkeypatch):
+    for pid in _TEST_PRODUCTS:
+        monkeypatch.delitem(Plans.PRODUCTS, pid)
+    on_sale = [(p["product_id"], p["plan"], p["price"], p["slots"]) for p in Plans.catalogue()]
+    assert on_sale == [
+        ("com.twintrades.app.monthly", "monthly", Decimal("8.99"), None),
+        ("com.twintrades.app.annual", "annual", Decimal("89.99"), None),
+        ("com.twintrades.app.lifetime", "lifetime", Decimal("270.00"), None),
+    ]
+    assert {p["tier_name"] for p in Plans.catalogue()} == {"Twin Trades"}
 
 
 async def test_a_verified_purchase_records_the_signed_products_slots(session):
@@ -171,10 +190,12 @@ async def test_over_the_limit_the_user_chooses_what_to_keep(client, session):
     assert (await client.get("/subscriptions/entitlement", headers=headers)).json()["over_limit"] == 0
 
 
-async def test_plans_endpoint_lists_the_tiers(client, session):
+async def test_plans_endpoint_lists_the_plan(client, session):
     user = await _user(session)
     body = (await client.get("/subscriptions/plans", headers=await auth_headers(session, user))).json()
-    assert {p["product_id"] for p in body} >= {STARTER, PLUS, UNLIMITED}
+    assert {p["product_id"] for p in body} >= {
+        "com.twintrades.app.monthly", "com.twintrades.app.annual", "com.twintrades.app.lifetime",
+    }
 
 
 # ── App Store Server Notifications ──────────────────────────────────────────

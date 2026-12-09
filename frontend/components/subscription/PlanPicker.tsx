@@ -1,30 +1,38 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import { fetchPlans } from '@/services/subscription';
-import { PlanOption, PlanTier } from '@/models/Subscription';
+import { PlanOption } from '@/models/Subscription';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
-import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { Badge } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { haptic, prefersReducedMotion } from '@/helpers/motion';
 
-type Period = 'monthly' | 'annual';
+const RECOMMENDED = 'annual';
 
-const RECOMMENDED: PlanTier = 'plus';
+const LABELS: Record<string, { name: string; per: string }> = {
+  monthly: { name: 'Monthly', per: 'per month' },
+  annual: { name: 'Yearly', per: 'per year' },
+  lifetime: { name: 'Lifetime', per: 'one time' },
+};
 
-function slotsLabel(slots: number | null): string {
-  if (slots == null) return 'Unlimited portfolios';
-  return slots === 1 ? '1 portfolio' : `${slots} portfolios`;
+/** "Save 17%" for the yearly plan against twelve monthly payments. */
+function savings(plan: PlanOption, plans: PlanOption[]): string | null {
+  if (plan.plan !== 'annual') return null;
+  const monthly = plans.find((p) => p.plan === 'monthly');
+  if (!monthly) return null;
+  const pct = Math.round((1 - Number(plan.price) / (Number(monthly.price) * 12)) * 100);
+  return pct > 0 ? `Save ${pct}%` : null;
 }
 
 /**
- * Tiers on sale (from the server) with a monthly / yearly switch. Tap a plan to choose it,
- * then confirm with the button below (the App Store sheet follows). The price shown is the
- * App Store's localised price when StoreKit has loaded it, else the server's USD price.
+ * The plan's three ways to pay (from the server): monthly, yearly, lifetime. Every option
+ * covers unlimited portfolios. Tap one, then confirm with the button below (the App Store
+ * sheet follows). The price is the App Store's localised price when StoreKit has loaded
+ * it, else the server's USD price.
  */
 export function PlanPicker({
   currentProductId,
@@ -37,36 +45,22 @@ export function PlanPicker({
   disabled?: boolean;
   onSelect: (plan: PlanOption) => void;
 }) {
-  const [period, setPeriod] = useState<Period>('monthly');
   const { data: plans = [], isLoading } = useQuery({ queryKey: ['subscription-plans'], queryFn: fetchPlans });
-  const shown = useMemo(() => plans.filter((p) => p.plan === period), [plans, period]);
-  const [chosenTier, setChosenTier] = useState<PlanTier | null>(null);
+  const [chosenId, setChosenId] = useState<string | null>(null);
 
-  // Default to the recommended plan (or the first one that isn't the current plan).
-  const selectable = shown.filter((p) => p.product_id !== currentProductId);
+  const selectable = plans.filter((p) => p.product_id !== currentProductId);
   const chosen =
-    selectable.find((p) => p.tier === chosenTier) ??
-    selectable.find((p) => p.tier === RECOMMENDED) ??
+    selectable.find((p) => p.product_id === chosenId) ??
+    selectable.find((p) => p.plan === RECOMMENDED) ??
     selectable[0] ??
     null;
 
-  const per = period === 'monthly' ? 'month' : 'year';
   const action = chosen
-    ? `${currentProductId ? 'Switch to' : 'Continue with'} ${chosen.tier_name}`
+    ? `${currentProductId ? 'Switch to' : 'Continue with'} ${LABELS[chosen.plan]?.name ?? chosen.plan}`
     : 'Choose a plan';
 
   return (
     <View>
-      <SegmentedControl
-        options={[
-          { value: 'monthly', label: 'Monthly' },
-          { value: 'annual', label: 'Yearly · save ~17%' },
-        ]}
-        value={period}
-        onChange={setPeriod}
-        style={{ marginBottom: spacing.md }}
-      />
-
       {isLoading && (
         <View style={{ gap: spacing.sm + 4 }}>
           {[0, 1, 2].map((i) => (
@@ -75,7 +69,7 @@ export function PlanPicker({
         </View>
       )}
 
-      {shown.map((plan) => {
+      {plans.map((plan) => {
         const current = plan.product_id === currentProductId;
         const price = storePrices[plan.product_id] ?? `$${Number(plan.price).toFixed(2)}`;
         return (
@@ -83,19 +77,19 @@ export function PlanPicker({
             key={plan.product_id}
             plan={plan}
             price={price}
-            per={per}
+            note={savings(plan, plans)}
             current={current}
             selected={!current && chosen?.product_id === plan.product_id}
             disabled={disabled || current}
             onPress={() => {
               haptic.select();
-              setChosenTier(plan.tier);
+              setChosenId(plan.product_id);
             }}
           />
         );
       })}
 
-      {shown.length > 0 && (
+      {plans.length > 0 && (
         <PrimaryButton
           title={action}
           onPress={() => chosen && onSelect(chosen)}
@@ -110,7 +104,7 @@ export function PlanPicker({
 function PlanCard({
   plan,
   price,
-  per,
+  note,
   current,
   selected,
   disabled,
@@ -118,7 +112,7 @@ function PlanCard({
 }: {
   plan: PlanOption;
   price: string;
-  per: string;
+  note: string | null;
   current: boolean;
   selected: boolean;
   disabled?: boolean;
@@ -132,6 +126,7 @@ function PlanCard({
 
   const borderColor = ring.interpolate({ inputRange: [0, 1], outputRange: [colors.border, colors.accent] });
   const backgroundColor = ring.interpolate({ inputRange: [0, 1], outputRange: [colors.surface, '#111A28'] });
+  const label = LABELS[plan.plan] ?? { name: plan.plan, per: '' };
 
   return (
     <PressableScale
@@ -140,7 +135,7 @@ function PlanCard({
       scaleTo={0.98}
       accessibilityRole="radio"
       accessibilityState={{ checked: selected, disabled: !!disabled }}
-      accessibilityLabel={`${plan.tier_name}, ${slotsLabel(plan.slots)}, ${price} per ${per}${current ? ', current plan' : ''}`}
+      accessibilityLabel={`${label.name}, unlimited portfolios, ${price} ${label.per}${current ? ', current plan' : ''}`}
       style={{ marginBottom: spacing.sm + 4 }}
     >
       <Animated.View style={[styles.card, { borderColor, backgroundColor }]}>
@@ -149,18 +144,18 @@ function PlanCard({
         </View>
         <View style={{ flex: 1 }}>
           <View style={styles.nameRow}>
-            <Text style={styles.name}>{plan.tier_name}</Text>
+            <Text style={styles.name}>{label.name}</Text>
             {current ? (
               <Badge label="Current" />
-            ) : plan.tier === RECOMMENDED ? (
-              <Badge label="Popular" tone="accent" />
+            ) : note ? (
+              <Badge label={note} tone="accent" />
             ) : null}
           </View>
-          <Text style={styles.slots}>{slotsLabel(plan.slots)}</Text>
+          <Text style={styles.slots}>Unlimited portfolios</Text>
         </View>
         <View style={{ alignItems: 'flex-end' }}>
           <Text style={styles.price}>{price}</Text>
-          <Text style={styles.per}>per {per}</Text>
+          <Text style={styles.per}>{label.per}</Text>
         </View>
       </Animated.View>
     </PressableScale>

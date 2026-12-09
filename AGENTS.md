@@ -94,17 +94,17 @@ A boolean on `User`. When `true`, the user bypasses all subscription checks and 
 
 ## Subscription System
 
-### Plans and tiers
+### Plan and prices
 
-Pricing is per portfolio through tiers in one App Store subscription group (`app/helper/Plans.py`). Each product has a tier, a billing period (`plan`) and a number of portfolio slots:
+One plan, "Twin Trades", with unlimited portfolios, paid one of three ways (`app/helper/Plans.py`):
 
-| Tier | Products | Portfolios |
+| Product | Price | Kind |
 |---|---|---|
-| Starter | `com.twintrades.app.starter.monthly` / `.annual` | 1 |
-| Plus | `com.twintrades.app.plus.monthly` / `.annual` | 3 |
-| Unlimited | the original `com.twintrades.app.monthly` / `.annual` / `.lifetime` | no limit |
+| `com.twintrades.app.monthly` | $8.99 / month | auto-renewing subscription |
+| `com.twintrades.app.annual` | $89.99 / year | auto-renewing subscription (same group) |
+| `com.twintrades.app.lifetime` | $270 once | non-consumable purchase |
 
-`expires_at` is set for monthly and annual and `null` for lifetime. Prices in `Plans.py` are for records only; Apple charges what App Store Connect says.
+`expires_at` is set for monthly and annual and `null` for lifetime. Prices in `Plans.py` are for records and revenue figures only; Apple charges what App Store Connect says, so keep the two in step. `GET /subscriptions/plans` lists all three (the app's `PlanPicker`).
 
 ### Statuses
 
@@ -122,10 +122,11 @@ Pricing is per portfolio through tiers in one App Store subscription group (`app
 4. App Store Server Notifications V2 arrive at `POST /webhooks/apple`. `StorekitService.verify_notification` checks the JWS against Apple's root certificates (fails closed), then the transaction and renewal info inside it. Each notification is applied once (`apple_notifications.notification_uuid`) and never over a newer one (`apple_last_signed_at`). Renewals, upgrades (immediate), downgrades (at the next renewal, shown as `renews_to_product_id`), auto-renew off (`cancelled`, access until `expires_at`), billing grace, expiry and refunds are handled.
 5. The `SubscriptionSync` job runs **daily at midnight UTC** and asks Apple about every subscription expiring within a day, in case a notification was missed.
 
-### Portfolio slots
+### Portfolio slots (dormant)
+Every product on sale is unlimited, so none of this limits anyone today; it stays for limited tiers later (tested with test-only products in `test_tiered_pricing.py`).
 - A slot is one portfolio followed, however many brokerage accounts copy it. `EntitlementService.assert_can_start` refuses a new portfolio with `403 SLOT_LIMIT` on `POST /portfolios/join`, on an `initial_buy` preview and again at confirm (so two previews can't race for one slot).
 - After a downgrade a user may follow more than their plan covers. Nothing is sold or left for them: `GET /subscriptions/entitlement` reports `over_limit`, the app asks them to choose (`POST /subscriptions/keep`), and until then starting a portfolio or adding money is refused (`SLOT_LIMIT`). Rebalances, withdrawals, full sells and leaving keep working.
-- Exempt users and the Unlimited tier have no limit.
+- Exempt users and unlimited products have no limit.
 
 ### Subscription-gated features
 A subscription gives access while it is `active`, in `grace_period`, or `cancelled` with `expires_at` still ahead (`SubscriptionDbContext.find_active_for_user`). Checked by `EntitlementService`:
