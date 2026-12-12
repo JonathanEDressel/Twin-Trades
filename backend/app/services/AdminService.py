@@ -91,8 +91,19 @@ class AdminService:
             phone = await DataKeyService(self.session).unseal_optional(user.id, PHONE_NUMBER, user.phone_number)
         except Exception:
             phone = None        # key gone (an erased account): nothing readable
-        return AdminUserDetailResponse(**self._user_fields(rows[0]), phone_number=phone,
-                                       must_change_password=bool(user.must_change_password))
+        from app.models.PortfolioModel import UserPortfolio
+        followed = (await self.session.execute(
+            select(Portfolio.id, Portfolio.name, func.count(UserPortfolio.id), func.min(UserPortfolio.joined_at))
+            .join(UserPortfolio, UserPortfolio.portfolio_id == Portfolio.id)
+            .where(UserPortfolio.user_id == user.id, UserPortfolio.left_at.is_(None))
+            .group_by(Portfolio.id, Portfolio.name)
+            .order_by(Portfolio.name)
+        )).all()
+        return AdminUserDetailResponse(
+            **self._user_fields(rows[0]), phone_number=phone,
+            must_change_password=bool(user.must_change_password),
+            portfolios=[{"portfolio_id": r[0], "name": r[1], "copies": r[2], "joined_at": r[3]} for r in followed],
+        )
 
     async def list_users(self, page: int, page_size: int, search: str | None = None, sort_by: str = "created_at", sort_order: str = "desc", deleted: bool = False) -> PaginatedUsersResponse:
         from app.helper.Security import Security

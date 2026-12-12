@@ -73,10 +73,18 @@ class AdminUserResponse(BaseModel):
     invested_amount: str
 
 
+class AdminFollowedPortfolio(BaseModel):
+    portfolio_id: int
+    name: str
+    copies: int                    # open copies (one per brokerage account)
+    joined_at: datetime
+
+
 class AdminUserDetailResponse(AdminUserResponse):
     """One account, for its detail page: full email and phone."""
     phone_number: str | None = None
     must_change_password: bool = False
+    portfolios: list[AdminFollowedPortfolio] = []
 
 
 class PaginatedUsersResponse(BaseModel):

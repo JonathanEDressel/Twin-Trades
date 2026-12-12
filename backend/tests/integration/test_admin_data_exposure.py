@@ -96,6 +96,21 @@ class TestUserViews:
         assert body["email"] == target.email and body["phone_number"] == "+15551234567"
         assert "password_hash" not in body
 
+    async def test_detail_lists_followed_portfolios(self, client, session):
+        from app.models.PortfolioModel import UserPortfolio
+        admin = await _user(session, UserRole.admin)
+        target = await _user(session)
+        followed = Portfolio(name=f"F {uuid.uuid4().hex[:6]}", is_active=True)
+        left = Portfolio(name=f"L {uuid.uuid4().hex[:6]}", is_active=True)
+        session.add_all([followed, left])
+        await session.flush()
+        from datetime import datetime, timezone
+        session.add_all([UserPortfolio(user_id=target.id, portfolio_id=followed.id),
+                         UserPortfolio(user_id=target.id, portfolio_id=left.id, left_at=datetime.now(timezone.utc))])
+        await session.commit()
+        resp = await client.get(f"/admin/users/{target.id}", headers=await auth_headers(session, admin))
+        assert [(p["portfolio_id"], p["copies"]) for p in resp.json()["portfolios"]] == [(followed.id, 1)]
+
     async def test_detail_is_admin_only(self, client, session):
         user = await _user(session)
         other = await _user(session)
