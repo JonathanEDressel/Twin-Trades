@@ -53,10 +53,10 @@ that came with it. Date: 2026-12-12.
 
 ## Remaining risks
 1. **No end-to-end run against a real backend.** The local MySQL database is at `f1a3c5e7b9d2`, behind the new migrations, and the backend tests run on SQLite. Before deploying: `alembic upgrade head`, then walk through the steps in the plan's Verification section.
-2. **Mobile npm audit: 6 high.**
+2. **Mobile npm audit: 6 high, 0 critical.** All six are in Expo SDK 54's own dependencies:
    - 4 need an Expo SDK major upgrade: `expo-router` → `query-string` → `decode-uri-component`, and `postcss` via `@expo/metro-config`. CI already allows highs for mobile.
-   - 2 (`image-size`, `tar`) are reported as fixable, but `npm audit fix` changed nothing, because the lockfile's dependency tree conflicts.
-   - Related: the lockfile from commit `aadabfc` installs a stray `react-native@0.89.0` under `node_modules/react-native/node_modules/`, pulled in by `@react-native/virtualized-lists`. Bundling fails with it present; I moved it aside to verify the build, then put it back. That needs fixing in `frontend/package-lock.json` (pin `@react-native/virtualized-lists` or regenerate the lockfile) before the next release build.
+   - `image-size` (in Metro) and `tar` (in the Expo CLI) are build-time tools. Their fixes are only in newer major versions that SDK 54 doesn't accept.
+   - **Fixed on this branch:** the lockfile from commit `aadabfc` installed a stray `react-native@0.89.0` (plus Metro 0.88 and about 45 other packages) under `node_modules/react-native/node_modules/`, which broke `expo export`. I removed that cluster and let npm re-resolve with `--package-lock-only`. Every other version is unchanged, apart from `ws` 6.2.7 → 6.2.8 inside React Native. Both bundles now build from a clean `npm ci`. `npm audit fix` brings the cluster back, so don't run it in `frontend/`.
 3. **The API's `/admin` routes are reachable from any IP.** The WAF allowlist protects only the static dashboard. Anyone with an admin's password and authenticator could call the API from anywhere.
 4. **HSTS `preload` is on** in the template. Once the domain is submitted to the preload list, removing it is slow.
 5. **Job error text on the System page.** Congress and 13F fetch errors store exception text (capped at 160 to 300 characters). This text can include source URLs, but it has no credentials: the OpenFIGI key goes in a header.
@@ -67,6 +67,5 @@ that came with it. Date: 2026-12-12.
 ## Decisions needed
 1. **HSTS preload:** keep it, or remove `Preload` until the whole domain is HTTPS-only?
 2. **WAF on the API:** restrict `/admin/*` (and `/auth/mfa/*`, `/auth/step-up`) on the API to the same IP set as the dashboard?
-3. **Mobile lockfile:** regenerate `frontend/package-lock.json` to fix the nested `react-native@0.89.0` and the two fixable highs, or wait for the Expo SDK upgrade?
-4. **Local Node:** upgrade from 22.16 to at least 22.22. react-router 8's engines field asks for it; CI already uses Node 22.
-5. **Existing admins:** at their next dashboard sign-in, every current admin has to set up an authenticator app. Tell them before deploying.
+3. **Local Node:** upgrade from 22.16 to at least 22.22. react-router 8's engines field asks for it; CI already uses Node 22.
+4. **Existing admins:** at their next dashboard sign-in, every current admin has to set up an authenticator app. Tell them before deploying.
