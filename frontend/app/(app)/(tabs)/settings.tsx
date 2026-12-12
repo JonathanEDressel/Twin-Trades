@@ -20,7 +20,6 @@ export default function AccountTab() {
   const [loading, setLoading] = useState(false);
   const { data: entitlement } = useQuery({ queryKey: ['entitlement'], queryFn: fetchEntitlement });
 
-  const isAdmin = user?.role === 'admin' || user?.role === 'ultimate_admin';
   const displayName = user?.display_name ?? user?.username ?? '';
   const planLabel = entitlement?.exempt
     ? 'Complimentary'
@@ -103,20 +102,6 @@ export default function AccountTab() {
             <ListRow icon="key-outline" title="Change password" onPress={() => router.push('/change-password')} />
           </ListGroup>
         </Reveal>
-
-        {isAdmin && (
-          <Reveal delay={240}>
-            <SectionLabel>Admin</SectionLabel>
-            <ListGroup>
-              <ListRow
-                icon="shield-checkmark-outline"
-                iconColor={colors.accent}
-                title="Admin dashboard"
-                onPress={() => router.push('/(app)/admin')}
-              />
-            </ListGroup>
-          </Reveal>
-        )}
 
         <Reveal delay={265}>
           <SectionLabel>About</SectionLabel>

@@ -19,7 +19,7 @@ import { Screen } from "@/components/ui/Screen";
 import { SkeletonCard, EmptyState } from "@/components/ui/Skeleton";
 import { PrimaryButton } from "@/components/ui/PrimaryButton";
 import { PressableScale } from "@/components/ui/PressableScale";
-import { FilterChips } from "@/components/admin/AdminKit";
+import { FilterChips } from "@/components/ui/FilterChips";
 import { TickerLogo } from "@/components/ui/TickerLogo";
 import {
   colors,

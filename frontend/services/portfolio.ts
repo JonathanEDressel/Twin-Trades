@@ -4,7 +4,6 @@ import apiClient from '@/services/api/client';
 import { endpoints } from '@/services/api/endpoints';
 import {
   Portfolio,
-  CreatePortfolioPayload,
   JoinPortfolioPayload,
   PaginatedPortfolios,
 } from '@/models/Portfolio';

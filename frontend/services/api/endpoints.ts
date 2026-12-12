@@ -61,36 +61,4 @@ export const endpoints = {
   // Direct, user-present brokerages (Robinhood, Fidelity)
   directConsent: (broker: string) => `/brokerages/direct/${broker}/consent`,
   directLink: (broker: string) => `/brokerages/direct/${broker}/link`,
-
-  // Admin
-  adminUsers: (page: number, pageSize: number, search?: string, sortBy = 'created_at', sortOrder = 'desc', deleted = false) =>
-    `/admin/users?page=${page}&page_size=${pageSize}&sort_by=${sortBy}&sort_order=${sortOrder}${search ? `&search=${encodeURIComponent(search)}` : ''}${deleted ? '&deleted=true' : ''}`,
-  adminUser: (id: number) => `/admin/users/${id}`,
-  adminUserExport: (id: number) => `/admin/users/${id}/export`,
-  adminUserErase: (id: number) => `/admin/users/${id}/erase`,
-  adminPortfolios: () => '/admin/portfolios',
-  adminPortfolio: (id: number) => `/admin/portfolios/${id}`,
-  adminPortfolioHoldings: (id: number) => `/admin/portfolios/${id}/holdings`,
-  adminPortfolioToggle: (id: number) => `/admin/portfolios/${id}/toggle`,
-  adminRemoveUserFromPortfolio: (portfolioId: number, userId: number) =>
-    `/admin/portfolios/${portfolioId}/users/${userId}`,
-  adminRevenue: () => '/admin/revenue',
-  adminChangelog: (page: number, pageSize: number) =>
-    `/admin/changelog?page=${page}&page_size=${pageSize}`,
-  adminLogs: (page: number, pageSize: number) =>
-    `/admin/logs?page=${page}&page_size=${pageSize}`,
-  adminUserBillingHistory: (userId: number, page: number, pageSize: number) =>
-    `/admin/users/${userId}/billing-history?page=${page}&page_size=${pageSize}`,
-  adminCancelSubscription: (userId: number) =>
-    `/admin/users/${userId}/subscription/cancel`,
-  adminTradeBatches: () => '/admin/trades/batches',
-  adminTradeBatch: (id: number) => `/admin/trades/batches/${id}`,
-  adminTradeSummary: () => '/admin/trades/summary',
-  adminSystem: () => '/admin/system',
-  adminBrokerages: () => '/admin/brokerages',
-  adminRebalances: (page: number, open?: boolean) =>
-    `/admin/rebalances?page=${page}&page_size=20${open === undefined ? '' : `&open=${open}`}`,
-  adminSubscriptions: (page: number, status?: string) =>
-    `/admin/subscriptions?page=${page}&page_size=25${status ? `&status=${encodeURIComponent(status)}` : ''}`,
-  adminSettings: () => '/admin/settings',
 } as const;

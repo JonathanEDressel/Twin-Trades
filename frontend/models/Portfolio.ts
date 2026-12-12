@@ -4,6 +4,7 @@ export interface PortfolioHolding {
   target_pct: string;
 }
 
+/** Also used by the admin web app (admin/, via @shared). */
 export interface PortfolioHoldingHistory {
   id: number;
   ticker: string;
@@ -77,28 +78,6 @@ export interface TrackerInfo {
   data_limits: string;
 }
 
-export interface AdminPortfolio extends Portfolio {
-  holding_history: PortfolioHoldingHistory[];
-  user_count: number;
-  total_invested: string;
-}
-
-export interface CreatePortfolioPayload {
-  name: string;
-  description?: string;
-  icon_url?: string;
-}
-
-export interface UpdatePortfolioPayload {
-  name?: string;
-  description?: string;
-  icon_url?: string;
-}
-
-export interface UpdateHoldingsPayload {
-  holdings: { ticker: string; target_pct: string }[];
-}
-
 export interface JoinPortfolioPayload {
   portfolio_id: number;
   brokerage_connection_id?: number;
@@ -106,13 +85,6 @@ export interface JoinPortfolioPayload {
 
 export interface PaginatedPortfolios {
   portfolios: Portfolio[];
-  total: number;
-  page: number;
-  page_size: number;
-}
-
-export interface PaginatedAdminPortfolios {
-  portfolios: AdminPortfolio[];
   total: number;
   page: number;
   page_size: number;

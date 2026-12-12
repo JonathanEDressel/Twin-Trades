@@ -1,4 +1,4 @@
-// The web build (development and admin use) has no push notifications. Kept separate so
+// The web build (development only) has no push notifications. Kept separate so
 // expo-notifications isn't loaded on the web, where it only logs that it is unsupported.
 
 export async function requestPushPermission(): Promise<boolean> {
