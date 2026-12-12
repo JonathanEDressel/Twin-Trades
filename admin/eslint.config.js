@@ -62,6 +62,11 @@ export default tseslint.config(
     },
   },
   {
+    // Tests read Web Storage and cookies only to prove they stay empty.
+    files: ['src/test/**'],
+    rules: { 'no-restricted-properties': 'off', 'no-restricted-globals': 'off' },
+  },
+  {
     files: ['scripts/**/*.mjs', 'vite.config.ts', 'eslint.config.js'],
     languageOptions: { globals: globals.node },
   },

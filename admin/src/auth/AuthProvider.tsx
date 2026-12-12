@@ -110,6 +110,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [signOut]);
 
+  // Tokens already present at mount (not after a reload: they live in memory): check them.
+  React.useEffect(() => {
+    // An async check against the server (external state), run once.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (tokenStore.get()) void resolve();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount
+  }, []);
+
   // A request answered MFA_REQUIRED (e.g. the 12-hour 2FA session ran out): check again.
   React.useEffect(() => mfaEvents.subscribe(() => void resolve()), [resolve]);
 
