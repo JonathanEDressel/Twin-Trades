@@ -7,6 +7,9 @@ Admin roles need two-factor authentication before any /admin route answers. By
 default these helpers give an admin an enrolled authenticator and a verified
 session, so tests about other rules aren't about 2FA. Pass mfa=False to get a
 password-only session (tests/integration/test_admin_mfa.py does).
+
+Sensitive admin routes also need a single-use X-Step-Up-Token: pass step_up=True,
+or add a fresh one to existing headers with with_step_up(headers, user).
 """
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -40,6 +43,15 @@ async def make_token(session, user, mfa: bool | None = None) -> str:
     return Security.create_access_token(user, await start_session(session, user, mfa))
 
 
-async def auth_headers(session, user, mfa: bool | None = None) -> dict:
+async def auth_headers(session, user, mfa: bool | None = None, step_up: bool = False) -> dict:
     sid = await start_session(session, user, mfa)
-    return {"Authorization": f"Bearer {Security.create_access_token(user, sid)}"}
+    headers = {"Authorization": f"Bearer {Security.create_access_token(user, sid)}"}
+    return with_step_up(headers, user) if step_up else headers
+
+
+def with_step_up(headers: dict, user) -> dict:
+    """The same headers plus a fresh step-up token for their session (as if the admin
+    had just entered an authenticator code). Each token works for one request."""
+    from app.helper.Security import TOKEN_TYPE_ACCESS
+    sid = Security.verify_jwt(headers["Authorization"][7:], TOKEN_TYPE_ACCESS)["sid"]
+    return {**headers, "X-Step-Up-Token": Security.create_step_up_token(user, sid)}

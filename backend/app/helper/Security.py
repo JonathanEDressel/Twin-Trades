@@ -30,6 +30,10 @@ JWT_ISSUER = "twintrades-api"
 JWT_AUDIENCE = "twintrades-app"
 
 TOKEN_TYPE_ACCESS = "access"
+# Proof of a fresh authenticator code for one sensitive admin action
+# (header X-Step-Up-Token). Bound to the user, session and token_version; single use.
+TOKEN_TYPE_STEP_UP = "step_up"
+STEP_UP_EXPIRE_MINUTES = 5
 SCOPE_CHANGE_PASSWORD_ONLY = "change_password_only"
 
 _dummy_hash: str | None = None
@@ -149,6 +153,11 @@ class Security:
         if user.must_change_password:
             claims["scope"] = SCOPE_CHANGE_PASSWORD_ONLY
         return Security.sign_jwt(claims, TOKEN_TYPE_ACCESS, timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
+
+    @staticmethod
+    def create_step_up_token(user, session_id: str) -> str:
+        claims = {"sub": str(user.id), "ver": user.token_version or 0, "sid": session_id}
+        return Security.sign_jwt(claims, TOKEN_TYPE_STEP_UP, timedelta(minutes=STEP_UP_EXPIRE_MINUTES))
 
     # ── Opaque tokens (refresh tokens, OAuth state) ──────────────────────────
 

@@ -305,7 +305,7 @@ class TestApi:
         assert detail["followers"] == 0 and detail["method"]["label"].startswith("Quinn Test")
 
         r = await client.post(f"/admin/congress/drafts/{draft_id}/publish",
-                              headers=await auth_headers(session, admin))
+                              headers=await auth_headers(session, admin, step_up=True))
         assert r.status_code == 200, r.text
 
     async def test_tracker_payload_is_validated(self, client, session):

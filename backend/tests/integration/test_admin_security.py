@@ -30,7 +30,7 @@ async def _user(session, role=UserRole.user, **kw) -> User:
 
 
 async def _patch(client, session, actor, target, body):
-    headers = await auth_headers(session, actor)
+    headers = await auth_headers(session, actor, step_up=True)
     return await client.patch(f"/admin/users/{target.id}", json=body, headers=headers)
 
 
@@ -104,10 +104,10 @@ class TestAdminLimits:
         {"display_name": "x", "sim_trading_enabled": True, "subscription_exempt": True},
     ])
     async def test_no_password_check_needed(self, client, session, body):
-        # Only signing in asks for a password; the admin role is the gate here.
+        # No password prompt: an authenticator code (step-up) and the role are the gate.
         actor = await _user(session, UserRole.ultimate_admin)
         target = await _user(session)
-        headers = await auth_headers(session, actor)
+        headers = await auth_headers(session, actor, step_up=True)
         resp = await client.patch(f"/admin/users/{target.id}", json=body, headers=headers)
         assert resp.status_code == 200, resp.text
 

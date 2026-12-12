@@ -113,6 +113,16 @@ class MfaRecoveryCode(Base):
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
 
 
+class UsedStepUpToken(Base):
+    """Step-up tokens already spent: each one authorizes a single sensitive action."""
+    __tablename__ = "used_step_up_tokens"
+
+    jti = Column(String(32), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
 class LoginAudit(Base):
     __tablename__ = "login_audits"
 

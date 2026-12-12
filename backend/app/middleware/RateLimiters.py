@@ -51,6 +51,11 @@ auth_limiter = limiter.limit("10/15minutes")
 otp_limiter = limiter.limit("5/10minutes")
 otp_user_limiter = _per_user("5/10minutes")
 
+# /auth/step-up: one fresh authenticator code per sensitive admin action. Wrong codes
+# also count toward the account lockout (5 for admins).
+step_up_limiter = limiter.limit("20/10minutes")
+step_up_user_limiter = _per_user("20/10minutes")
+
 # forgot-password and reset-password
 password_reset_limiter = limiter.limit("5/hour")
 

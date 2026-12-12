@@ -5,13 +5,16 @@ from app.helper.Database import get_session
 from app.middleware.AuthMiddleware import (
     AuthContext, get_auth_context, get_full_auth_context, get_current_user, get_current_user_any_scope,
 )
-from app.middleware.RateLimiters import auth_limiter, otp_limiter, otp_user_limiter, password_reset_limiter
+from app.middleware.RateLimiters import (
+    auth_limiter, otp_limiter, otp_user_limiter, password_reset_limiter, step_up_limiter, step_up_user_limiter,
+)
 from app.services.AuthService import AuthService
 from app.schemas.Auth import (
     LoginPayload, RegisterPayload, OtpPayload, RequestOtpPayload,
     ChangePasswordPayload, ForgotPasswordPayload, ResetPasswordPayload,
     RefreshPayload, LogoutPayload, TokenResponse,
     MfaStatusResponse, MfaSetupResponse, MfaCodePayload, MfaVerifyPayload, MfaConfirmResponse,
+    StepUpResponse,
 )
 from app.services.MfaService import MfaService
 
@@ -132,3 +135,14 @@ async def mfa_verify(request: Request, body: MfaVerifyPayload, ctx: AuthContext 
     """Prove the second factor for this sign-in. Returns a new, verified session."""
     ip, user_agent = _client_info(request)
     return await MfaService(session).verify(ctx.user, ctx.session_id, body.code, body.recovery_code, ip, user_agent)
+
+
+@router.post("/step-up", response_model=StepUpResponse)
+@step_up_limiter
+@step_up_user_limiter
+async def step_up(request: Request, body: MfaCodePayload, ctx: AuthContext = Depends(get_full_auth_context),
+                  session: AsyncSession = Depends(get_session)):
+    """A fresh authenticator code for one sensitive admin action. Returns a 5-minute,
+    single-use token for the X-Step-Up-Token header. Admin sessions only."""
+    ip, user_agent = _client_info(request)
+    return await MfaService(session).step_up(ctx.user, ctx.session_id, body.code, ip, user_agent)

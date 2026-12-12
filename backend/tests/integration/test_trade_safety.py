@@ -506,10 +506,10 @@ class TestOldPathsAndSettings:
         session.add(user)
         await session.commit()
         assert user.live_trading_enabled is True
-        admin = await auth_headers(session, await _user(session, role=UserRole.admin))
+        admin = await auth_headers(session, await _user(session, role=UserRole.admin), step_up=True)
         resp = await client.patch(f"/admin/users/{user.id}", json={"live_trading_enabled": False}, headers=admin)
         assert resp.status_code == 403
-        site = await auth_headers(session, await _user(session, role=UserRole.ultimate_admin))
+        site = await auth_headers(session, await _user(session, role=UserRole.ultimate_admin), step_up=True)
         resp = await client.patch(f"/admin/users/{user.id}", json={"live_trading_enabled": False}, headers=site)
         assert resp.status_code == 200
         body = (await client.get("/users/me/trading", headers=await auth_headers(session, user))).json()

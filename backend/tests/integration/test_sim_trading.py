@@ -9,7 +9,7 @@ from app.brokerages.simulated.Adapter import SimulatedAdapter
 from app.models.BrokerageModel import BrokerageConnection
 from app.models.OrderModel import BatchOrderStatus, TradeBatchOrder
 from app.models.UserModel import User, UserRole
-from tests.helpers import auth_headers
+from tests.helpers import auth_headers, with_step_up
 from tests.integration.test_trade_safety import _confirm, _portfolio, _preview, _user
 
 if "simulated" not in Factory._registry:
@@ -92,7 +92,8 @@ async def test_admin_turns_it_on_per_user(client, session):
     admin = await _user(session, role=UserRole.ultimate_admin)
     user = await _user(session)
     headers = await auth_headers(session, admin)
-    resp = await client.patch(f"/admin/users/{user.id}", json={"sim_trading_enabled": True}, headers=headers)
+    resp = await client.patch(f"/admin/users/{user.id}", json={"sim_trading_enabled": True},
+                              headers=with_step_up(headers, admin))
     assert resp.status_code == 200, resp.text
     listing = await client.get("/admin/users", params={"search": user.username}, headers=headers)
     row = next(u for u in listing.json()["users"] if u["id"] == user.id)

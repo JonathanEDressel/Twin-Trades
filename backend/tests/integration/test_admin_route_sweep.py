@@ -94,7 +94,8 @@ class TestSiteAdminOnly:
     async def test_admin_refused(self, client, session, method, suffix):
         admin = await _user(session, UserRole.admin)
         target = await _user(session)
-        resp = await _call(client, method, f"/admin/users/{target.id}{suffix}", await auth_headers(session, admin))
+        resp = await _call(client, method, f"/admin/users/{target.id}{suffix}",
+                           await auth_headers(session, admin, step_up=True))
         assert resp.status_code == 403, resp.text
 
     async def test_admin_cannot_list_deleted_accounts(self, client, session):
@@ -106,7 +107,7 @@ class TestSiteAdminOnly:
         admin = await _user(session, UserRole.admin)
         target = await _user(session)
         resp = await client.patch(f"/admin/users/{target.id}", json={"role": "ultimate_admin"},
-                                  headers=await auth_headers(session, admin))
+                                  headers=await auth_headers(session, admin, step_up=True))
         assert resp.status_code == 403
         await session.refresh(target)
         assert target.role == UserRole.user
@@ -115,5 +116,5 @@ class TestSiteAdminOnly:
         admin = await _user(session, UserRole.admin)
         site_admin = await _user(session, UserRole.ultimate_admin)
         resp = await client.patch(f"/admin/users/{site_admin.id}", json={"display_name": "Taken over"},
-                                  headers=await auth_headers(session, admin))
+                                  headers=await auth_headers(session, admin, step_up=True))
         assert resp.status_code == 403

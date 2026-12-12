@@ -230,7 +230,7 @@ class TestReset:
         admin = await _user(session)
         _, admin_tokens = await _enroll(client, admin)
         resp = await client.patch(f"/admin/users/{admin.id}", json={"reset_mfa": True},
-                                  headers=await auth_headers(session, site_admin))
+                                  headers=await auth_headers(session, site_admin, step_up=True))
         assert resp.status_code == 200, resp.text
         await session.refresh(admin)
         assert admin.totp_enabled_at is None and admin.totp_secret_enc is None
@@ -243,20 +243,21 @@ class TestReset:
         actor = await _user(session)
         target = await _user(session)
         resp = await client.patch(f"/admin/users/{target.id}", json={"reset_mfa": True},
-                                  headers=await auth_headers(session, actor))
+                                  headers=await auth_headers(session, actor, step_up=True))
         assert resp.status_code == 403
 
     async def test_nobody_resets_their_own_2fa(self, client, session):
         site_admin = await _user(session, UserRole.ultimate_admin)
         resp = await client.patch(f"/admin/users/{site_admin.id}", json={"reset_mfa": True},
-                                  headers=await auth_headers(session, site_admin))
+                                  headers=await auth_headers(session, site_admin, step_up=True))
         assert resp.status_code == 403
 
     async def test_export_leaves_out_2fa_secrets(self, client, session):
         site_admin = await _user(session, UserRole.ultimate_admin)
         admin = await _user(session)
         await _enroll(client, admin)
-        resp = await client.get(f"/admin/users/{admin.id}/export", headers=await auth_headers(session, site_admin))
+        resp = await client.get(f"/admin/users/{admin.id}/export",
+                                headers=await auth_headers(session, site_admin, step_up=True))
         assert resp.status_code == 200
         profile = resp.json()["profile"]
         assert not {"totp_secret_enc", "totp_pending_enc", "totp_last_step"} & profile.keys()

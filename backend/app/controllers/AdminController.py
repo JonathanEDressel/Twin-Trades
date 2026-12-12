@@ -39,7 +39,7 @@ async def update_user(
     request: Request,
     user_id: int,
     body: AdminUserUpdatePayload,
-    current_user=Depends(require_admin("admin", "ultimate_admin")),
+    current_user=Depends(require_admin("admin", "ultimate_admin", step_up=True)),
     session: AsyncSession = Depends(get_session)
 ):
     return await AdminService(session).update_user(current_user.id, current_user.role.value, user_id, body)
@@ -50,7 +50,7 @@ async def update_user(
 async def delete_user(
     request: Request,
     user_id: int,
-    current_user=Depends(require_admin("ultimate_admin")),
+    current_user=Depends(require_admin("ultimate_admin", step_up=True)),
     session: AsyncSession = Depends(get_session)
 ):
     await AdminService(session).delete_user(current_user.id, user_id)
@@ -62,7 +62,7 @@ async def delete_user(
 async def export_user(
     request: Request,
     user_id: int,
-    current_user=Depends(require_admin("ultimate_admin")),
+    current_user=Depends(require_admin("ultimate_admin", step_up=True)),
     session: AsyncSession = Depends(get_session)
 ):
     """A copy of everything stored about the user (a privacy request), secrets left out."""
@@ -75,7 +75,7 @@ async def export_user(
 async def erase_user(
     request: Request,
     user_id: int,
-    current_user=Depends(require_admin("ultimate_admin")),
+    current_user=Depends(require_admin("ultimate_admin", step_up=True)),
     session: AsyncSession = Depends(get_session)
 ):
     """Erase a deleted account's personal data; keeps orders, approvals and purchases."""
@@ -135,7 +135,7 @@ async def update_portfolio(
 async def delete_portfolio(
     request: Request,
     portfolio_id: int,
-    current_user=Depends(require_admin("admin", "ultimate_admin")),
+    current_user=Depends(require_admin("admin", "ultimate_admin", step_up=True)),
     session: AsyncSession = Depends(get_session)
 ):
     await AdminService(session).delete_portfolio(current_user.id, portfolio_id)
@@ -144,7 +144,7 @@ async def delete_portfolio(
 
 @router.put("/portfolios/{portfolio_id}/holdings", response_model=AdminPortfolioResponse)
 @admin_limiter
-async def update_holdings(request: Request, portfolio_id: int, body: UpdateHoldingsPayload, current_user=Depends(require_admin("admin", "ultimate_admin")), session: AsyncSession = Depends(get_session)):
+async def update_holdings(request: Request, portfolio_id: int, body: UpdateHoldingsPayload, current_user=Depends(require_admin("admin", "ultimate_admin", step_up=True)), session: AsyncSession = Depends(get_session)):
     return await AdminService(session).update_holdings(
         current_user.id, portfolio_id, [h.model_dump() for h in body.holdings])
 
@@ -166,7 +166,7 @@ async def remove_user_from_portfolio(
     request: Request,
     portfolio_id: int,
     user_id: int,
-    current_user=Depends(require_admin("admin", "ultimate_admin")),
+    current_user=Depends(require_admin("admin", "ultimate_admin", step_up=True)),
     session: AsyncSession = Depends(get_session)
 ):
     await AdminService(session).remove_user_from_portfolio(current_user.id, portfolio_id, user_id)
@@ -225,7 +225,7 @@ async def admin_user_billing_history(
 async def admin_cancel_subscription(
     request: Request,
     user_id: int,
-    current_user=Depends(require_admin("admin", "ultimate_admin")),
+    current_user=Depends(require_admin("admin", "ultimate_admin", step_up=True)),
     session: AsyncSession = Depends(get_session),
 ):
     return await AdminService(session).cancel_user_subscription(current_user.id, user_id)

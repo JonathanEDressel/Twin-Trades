@@ -74,7 +74,7 @@ async def get_draft(request: Request, draft_id: int, current_user=Depends(requir
 @router.post("/drafts/{draft_id}/publish")
 @admin_limiter
 async def publish_draft(request: Request, draft_id: int,
-                        current_user=Depends(require_admin(*ADMINS)),
+                        current_user=Depends(require_admin(*ADMINS, step_up=True)),
                         session: AsyncSession = Depends(get_session)):
     """Replace the tracker's holdings. Followers get a rebalance to review and approve;
     nothing is traded until each of them does."""

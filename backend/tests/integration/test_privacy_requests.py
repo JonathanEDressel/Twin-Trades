@@ -10,7 +10,7 @@ from app.models.BrokerageModel import BrokerageConnection
 from app.models.UserModel import LoginAudit, RefreshToken, User, UserRole
 from app.services.DataKeyService import PHONE_NUMBER, DataKeyService
 from scripts import seed_review_account as review
-from tests.helpers import auth_headers
+from tests.helpers import auth_headers, with_step_up
 from tests.integration.test_trade_safety import _connection, _user
 
 
@@ -36,7 +36,7 @@ async def _person(session):
 async def test_export_gives_the_users_data_without_secrets(client, session):
     user, conn = await _person(session)
     admin = await _site_admin(session)
-    resp = await client.get(f"/admin/users/{user.id}/export", headers=await auth_headers(session, admin))
+    resp = await client.get(f"/admin/users/{user.id}/export", headers=await auth_headers(session, admin, step_up=True))
     assert resp.status_code == 200
     data = resp.json()
     assert data["profile"]["email"] == user.email and data["profile"]["phone_number"] == "+15551234567"
@@ -58,7 +58,7 @@ async def test_only_a_site_admin_can_export_or_erase(client, session):
 async def test_erase_needs_a_deleted_account(client, session):
     user, _ = await _person(session)
     admin = await _site_admin(session)
-    resp = await client.post(f"/admin/users/{user.id}/erase", headers=await auth_headers(session, admin))
+    resp = await client.post(f"/admin/users/{user.id}/erase", headers=await auth_headers(session, admin, step_up=True))
     assert resp.status_code == 400
     assert (await _fresh(session, User, user.id)).email == user.email
 
@@ -73,7 +73,7 @@ async def test_erase_removes_identity_and_secrets_and_keeps_records(client, sess
     user.deleted_at, user.is_active = datetime.now(timezone.utc), False
     await session.commit()
 
-    assert (await client.post(f"/admin/users/{user.id}/erase", headers=headers)).status_code == 200
+    assert (await client.post(f"/admin/users/{user.id}/erase", headers=with_step_up(headers, admin))).status_code == 200
     gone = await _fresh(session, User, user.id)
     assert gone.email == f"erased-{user.id}@erased.invalid" and gone.username == f"erased#{user.id}"
     assert gone.display_name is None and gone.phone_number is None and gone.dek_wrapped is None
@@ -86,7 +86,7 @@ async def test_erase_removes_identity_and_secrets_and_keeps_records(client, sess
     assert (await session.execute(select(RefreshToken).where(RefreshToken.user_id == user.id))).first() is None
     # The old email can sign up again; erasing twice changes nothing.
     assert (await session.execute(select(User).where(User.email == email))).first() is None
-    assert (await client.post(f"/admin/users/{user.id}/erase", headers=headers)).status_code == 200
+    assert (await client.post(f"/admin/users/{user.id}/erase", headers=with_step_up(headers, admin))).status_code == 200
 
 
 # ── Reviewer account ────────────────────────────────────────────────────────

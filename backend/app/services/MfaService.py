@@ -16,13 +16,17 @@ from datetime import datetime, timedelta, timezone
 
 import structlog
 from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.controllers.AuthDbContext import AuthDbContext
 from app.helper import Totp
 from app.helper.ErrorHandler import AppError, BadRequestError, ConflictError, ForbiddenError
-from app.models.UserModel import MfaRecoveryCode, User
-from app.schemas.Auth import MfaConfirmResponse, MfaSetupResponse, MfaStatusResponse, TokenResponse
+from app.helper.Security import STEP_UP_EXPIRE_MINUTES, TOKEN_TYPE_STEP_UP, Security
+from app.models.UserModel import MfaRecoveryCode, UsedStepUpToken, User
+from app.schemas.Auth import (
+    MfaConfirmResponse, MfaSetupResponse, MfaStatusResponse, StepUpResponse, TokenResponse,
+)
 from app.services.DataKeyService import TOTP_PENDING, TOTP_SECRET, DataKeyService
 
 log = structlog.get_logger(__name__)
@@ -41,6 +45,16 @@ def _utcnow() -> datetime:
 class MfaEnrollRequiredError(AppError):
     def __init__(self):
         super().__init__(403, "Set up two-factor authentication to use the admin tools.", code="MFA_ENROLL_REQUIRED")
+
+
+class StepUpRequiredError(AppError):
+    def __init__(self):
+        super().__init__(403, "Confirm this action with a code from your authenticator app.", code="STEP_UP_REQUIRED")
+
+
+class CodeAlreadyUsedError(AppError):
+    def __init__(self):
+        super().__init__(400, "That code was already used. Wait for the next one.", code="CODE_ALREADY_USED")
 
 
 class MfaRequiredError(AppError):
@@ -155,17 +169,63 @@ class MfaService:
         await self.session.commit()
         return tokens
 
-    async def check_totp(self, user, code: str, ip: str | None, user_agent: str | None) -> None:
-        """A fresh authenticator code for a sensitive action (step-up). Recovery codes
-        are not accepted here. Raises on a wrong code; the caller commits."""
+    # ── Step-up (one fresh code per sensitive admin action) ──────────────────
+
+    async def step_up(self, user, session_id: str, code: str, ip: str | None,
+                      user_agent: str | None) -> StepUpResponse:
+        """Trade a fresh authenticator code (never a recovery code) for a 5-minute,
+        single-use X-Step-Up-Token bound to this session. Needs a verified session."""
+        self._only_admin_roles(user)
         await self.session.refresh(user)
         if user.totp_enabled_at is None:
             raise MfaEnrollRequiredError()
+        if not await self.session_verified(user.id, session_id):
+            raise MfaRequiredError()
         await self._refuse_if_locked(user, ip, user_agent)
         if not await self._accept_totp(user, code):
             await self._failed(user, ip, user_agent)
+        # Spent tokens are only needed until they expire.
+        await self.session.execute(delete(UsedStepUpToken).where(
+            UsedStepUpToken.user_id == user.id, UsedStepUpToken.expires_at < _utcnow()))
+        await self.session.commit()
+        log.info("step_up_issued", user_id=user.id)
+        return StepUpResponse(step_up_token=Security.create_step_up_token(user, session_id),
+                              expires_in=STEP_UP_EXPIRE_MINUTES * 60)
+
+    async def consume_step_up(self, user, session_id: str, token: str | None) -> None:
+        """Accept a step-up token once, for this user's session; otherwise 403
+        STEP_UP_REQUIRED. Spending it is committed at once, so it stays spent even
+        if the action it authorized then fails."""
+        if not token:
+            raise StepUpRequiredError()
+        try:
+            claims = Security.verify_jwt(token, TOKEN_TYPE_STEP_UP)
+        except AppError:
+            raise StepUpRequiredError()
+        if (claims.get("sub") != str(user.id) or claims.get("sid") != session_id
+                or claims.get("ver") != (user.token_version or 0)):
+            raise StepUpRequiredError()
+        jti = str(claims["jti"])
+        expires_at = datetime.fromtimestamp(int(claims["exp"]), tz=timezone.utc)
+        result = await self.session.execute(
+            select(UsedStepUpToken.jti).where(UsedStepUpToken.jti == jti))
+        if result.scalar_one_or_none() is not None:
+            log.warning("step_up_reused", user_id=user.id)
+            raise StepUpRequiredError()
+        self.session.add(UsedStepUpToken(jti=jti, user_id=user.id, expires_at=expires_at))
+        try:
+            await self.session.commit()
+        except IntegrityError:       # spent by a concurrent request
+            await self.session.rollback()
+            log.warning("step_up_reused", user_id=user.id)
+            raise StepUpRequiredError()
+
+    # ── Checking codes ───────────────────────────────────────────────────────
 
     async def _accept_totp(self, user, code: str) -> bool:
+        """True for a valid code whose time step hasn't been used. A valid but
+        already-used code raises CodeAlreadyUsedError: it is the right factor
+        retyped too soon, so it doesn't count as a failure."""
         secret = await self.keys.unseal(user.id, TOTP_SECRET, user.totp_secret_enc)
         step = Totp.matching_step(secret, code)
         if step is None:
@@ -178,7 +238,7 @@ class MfaService:
             .execution_options(synchronize_session=False)
         )
         if result.rowcount != 1:
-            return False
+            raise CodeAlreadyUsedError()
         user.totp_last_step = step      # keep the loaded object in step with the row
         return True
 

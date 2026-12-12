@@ -115,5 +115,10 @@ class MfaVerifyPayload(BaseModel):
         return self
 
 
+class StepUpResponse(BaseModel):
+    step_up_token: str
+    expires_in: int                # seconds
+
+
 class MfaConfirmResponse(TokenResponse):
     recovery_codes: list[str]

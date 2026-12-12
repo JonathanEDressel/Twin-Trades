@@ -12,7 +12,7 @@ from app.helper.Config import settings
 from app.middleware.RateLimiters import limiter
 from app.helper.Security import Security, JWT_AUDIENCE, JWT_ISSUER
 from app.models.UserModel import User, UserRole
-from tests.helpers import auth_headers, start_session
+from tests.helpers import auth_headers, start_session, with_step_up
 
 PASSWORD = "Correct-Horse1!"
 NEW_PASSWORD = "Battery-Staple2@"
@@ -228,25 +228,35 @@ class TestChangePassword:
         assert (await client.get("/users/me", headers=_bearer(resp.json()["access_token"]))).status_code == 200
 
 
-class TestNoPasswordStepUp:
-    """Only signing in asks for a password; sensitive actions need just the session."""
+class TestStepUp:
+    """No action asks for the password again. The phone app's sensitive actions need
+    only the session; sensitive admin actions need a fresh authenticator code
+    (X-Step-Up-Token, see test_admin_step_up.py)."""
 
-    async def test_step_up_endpoint_is_gone(self, client, session):
+    async def test_step_up_does_not_take_a_password(self, client, session):
+        admin = await _user(session, role=UserRole.admin)
+        headers = await auth_headers(session, admin)
+        resp = await client.post("/auth/step-up", json={"password": PASSWORD}, headers=headers)
+        assert resp.status_code == 422
+
+    async def test_plain_users_have_no_step_up(self, client, session):
         user = await _user(session)
         headers = await auth_headers(session, user)
-        resp = await client.post("/auth/step-up", json={"password": PASSWORD}, headers=headers)
-        assert resp.status_code in (404, 405)
+        resp = await client.post("/auth/step-up", json={"code": "123456"}, headers=headers)
+        assert resp.status_code == 403
 
     async def test_delete_account_needs_only_the_session(self, client, session):
         user = await _user(session)
         headers = await auth_headers(session, user)
         assert (await client.delete("/users/me", headers=headers)).status_code == 200
 
-    async def test_admin_delete_needs_only_the_session(self, client, session):
+    async def test_admin_delete_needs_a_step_up(self, client, session):
         admin = await _user(session, role=UserRole.ultimate_admin)
         target = await _user(session)
         headers = await auth_headers(session, admin)
         resp = await client.delete(f"/admin/users/{target.id}", headers=headers)
+        assert resp.status_code == 403 and resp.json()["code"] == "STEP_UP_REQUIRED"
+        resp = await client.delete(f"/admin/users/{target.id}", headers=with_step_up(headers, admin))
         assert resp.status_code == 200, resp.text
 
 
