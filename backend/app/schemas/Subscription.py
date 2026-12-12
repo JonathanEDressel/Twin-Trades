@@ -84,6 +84,26 @@ class BillingEventResponse(BaseModel):
     occurred_at: datetime
 
 
+class AdminBillingEventResponse(BaseModel):
+    """Billing history for the admin dashboard: store transaction and order ids stay
+    on the server."""
+    model_config = {"from_attributes": True}
+
+    id: int
+    event_type: BillingEventType
+    amount: Decimal
+    currency: str
+    store: SubscriptionStore | None = None
+    occurred_at: datetime
+
+
+class AdminBillingHistoryResponse(BaseModel):
+    events: list[AdminBillingEventResponse]
+    total: int
+    page: int
+    page_size: int
+
+
 class PaginatedBillingHistoryResponse(BaseModel):
     events: list[BillingEventResponse]
     total: int

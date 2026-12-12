@@ -55,29 +55,51 @@ class AdminService:
         self.portfolio_db = PortfolioDbContext(session)
         self.changelog = ChangeLogService(session)
 
+    @staticmethod
+    def _user_fields(row: dict) -> dict:
+        u = row["user"]
+        return dict(
+            id=u.id,
+            email=u.email,
+            username=u.username,
+            display_name=u.display_name,
+            avatar_url=u.avatar_url,
+            role=u.role,
+            is_active=u.is_active,
+            subscription_exempt=u.subscription_exempt,
+            sim_trading_enabled=bool(u.sim_trading_enabled),
+            live_trading_enabled=bool(u.live_trading_enabled),
+            mfa_enabled=u.totp_enabled_at is not None,
+            created_at=u.created_at,
+            deleted_at=u.deleted_at,
+            subscription_status=row["subscription_status"],
+            subscription_plan=row["subscription_plan"],
+            subscription_store=row.get("subscription_store"),
+            portfolio_count=row["portfolio_count"],
+            invested_amount=row["invested_amount"],
+        )
+
+    async def get_user_detail(self, user_id: int):
+        """One account with its full email and phone (the list shows them masked)."""
+        from app.schemas.User import AdminUserDetailResponse
+        from app.services.DataKeyService import PHONE_NUMBER, DataKeyService
+        rows, _ = await self.admin_db.find_all_users(1, 1, user_id=user_id)
+        if not rows:
+            raise NotFoundError("User not found")
+        user = rows[0]["user"]
+        try:
+            phone = await DataKeyService(self.session).unseal_optional(user.id, PHONE_NUMBER, user.phone_number)
+        except Exception:
+            phone = None        # key gone (an erased account): nothing readable
+        return AdminUserDetailResponse(**self._user_fields(rows[0]), phone_number=phone,
+                                       must_change_password=bool(user.must_change_password))
+
     async def list_users(self, page: int, page_size: int, search: str | None = None, sort_by: str = "created_at", sort_order: str = "desc", deleted: bool = False) -> PaginatedUsersResponse:
+        from app.helper.Security import Security
         from app.schemas.User import AdminUserResponse
         rows, total = await self.admin_db.find_all_users(page, page_size, search=search, sort_by=sort_by, sort_order=sort_order, deleted=deleted)
         users = [
-            AdminUserResponse(
-                id=row["user"].id,
-                email=row["user"].email,
-                username=row["user"].username,
-                display_name=row["user"].display_name,
-                avatar_url=row["user"].avatar_url,
-                role=row["user"].role,
-                is_active=row["user"].is_active,
-                subscription_exempt=row["user"].subscription_exempt,
-                sim_trading_enabled=bool(row["user"].sim_trading_enabled),
-                live_trading_enabled=bool(row["user"].live_trading_enabled),
-                mfa_enabled=row["user"].totp_enabled_at is not None,
-                created_at=row["user"].created_at,
-                deleted_at=row["user"].deleted_at,
-                subscription_status=row["subscription_status"],
-                subscription_plan=row["subscription_plan"],
-                portfolio_count=row["portfolio_count"],
-                invested_amount=row["invested_amount"],
-            )
+            AdminUserResponse(**{**self._user_fields(row), "email": Security.mask_email(row["user"].email)})
             for row in rows
         ]
         return PaginatedUsersResponse(users=users, total=total, page=page, page_size=page_size)
@@ -383,17 +405,17 @@ class AdminService:
 
     async def get_user_billing_history(self, user_id: int, page: int, page_size: int) -> dict:
         from app.controllers.SubscriptionDbContext import SubscriptionDbContext
-        from app.schemas.Subscription import BillingEventResponse, PaginatedBillingHistoryResponse
+        from app.schemas.Subscription import AdminBillingEventResponse, AdminBillingHistoryResponse
         user = await self.user_db.find_by_id(user_id)
         if user is None:
             raise NotFoundError("User not found")
         events, total = await SubscriptionDbContext(self.session).get_billing_history(user_id, page, page_size)
-        return PaginatedBillingHistoryResponse(
-            events=[BillingEventResponse.model_validate(e) for e in events],
+        return AdminBillingHistoryResponse(
+            events=[AdminBillingEventResponse.model_validate(e) for e in events],
             total=total,
             page=page,
             page_size=page_size,
-        ).model_dump()
+        )
 
     async def cancel_user_subscription(self, actor_id: int, user_id: int) -> dict:
         from app.controllers.SubscriptionDbContext import SubscriptionDbContext
@@ -437,10 +459,16 @@ class AdminService:
         )
         await self.session.commit()
 
+        store = getattr(sub.store, "value", sub.store)
+        if store == "apple":
+            message = ("Subscription cancelled here. Apple keeps billing until the user cancels "
+                       "in their Apple subscription settings.")
+        elif store == "google":
+            message = "Subscription cancelled here and at Google Play."
+        else:
+            message = "Subscription cancelled."
         return {
-            "message": (
-                "Subscription cancelled. Note: this does not stop future Apple charges — "
-                "the user must also cancel in their Apple subscription settings."
-            ),
+            "message": message,
+            "store": store,
             "expires_at": sub.expires_at.isoformat() if sub.expires_at else None,
         }

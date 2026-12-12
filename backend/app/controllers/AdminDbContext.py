@@ -12,7 +12,7 @@ class AdminDbContext:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def find_all_users(self, page: int, page_size: int, search: str | None = None, sort_by: str = "created_at", sort_order: str = "desc", deleted: bool = False) -> tuple[list[dict], int]:
+    async def find_all_users(self, page: int, page_size: int, search: str | None = None, sort_by: str = "created_at", sort_order: str = "desc", deleted: bool = False, user_id: int | None = None) -> tuple[list[dict], int]:
         from app.models.TradeModel import Trade, TradeAction, TradeStatus
         from app.models.PortfolioModel import UserPortfolio
 
@@ -20,6 +20,8 @@ class AdminDbContext:
 
         # Deleted accounts are listed only when asked for (privacy requests: export, erase).
         alive = User.deleted_at.is_not(None) if deleted else User.deleted_at.is_(None)
+        if user_id is not None:
+            alive = User.id == user_id       # one account's detail, deleted or not
         base_query = select(User).where(alive)
         count_query = select(func.count(User.id)).where(alive)
 
@@ -74,16 +76,18 @@ class AdminDbContext:
         user_ids = [u.id for u in users]
 
         sub_rows = (await self.session.execute(
-            select(Subscription.user_id, Subscription.status, Subscription.plan)
+            select(Subscription.user_id, Subscription.status, Subscription.plan, Subscription.store)
             .where(Subscription.user_id.in_(user_ids))
             .order_by(Subscription.user_id.asc(), Subscription.created_at.desc())
         )).all()
         sub_map: dict[int, str | None] = {}
         sub_plan_map: dict[int, str | None] = {}
+        sub_store_map: dict[int, str | None] = {}
         for row in sub_rows:
             if row[0] not in sub_map:
                 sub_map[row[0]] = row[1].value
                 sub_plan_map[row[0]] = row[2].value
+                sub_store_map[row[0]] = row[3].value if row[3] is not None else None
 
         portfolio_rows = (await self.session.execute(
             select(UserPortfolio.user_id, func.count(UserPortfolio.id))
@@ -108,6 +112,7 @@ class AdminDbContext:
                 "user": u,
                 "subscription_status": sub_map.get(u.id),
                 "subscription_plan": sub_plan_map.get(u.id),
+                "subscription_store": sub_store_map.get(u.id),
                 "portfolio_count": portfolio_map.get(u.id, 0),
                 "invested_amount": invested_map.get(u.id, "0.00"),
             }
@@ -177,18 +182,14 @@ class AdminDbContext:
         return {"user_count": user_count, "total_invested": str(total_invested)}
 
     async def insert_change_log(self, actor_id: int | None, entity_type: str, entity_id: int | None, action: str, detail: str | None = None) -> None:
-        try:
-            entry = ChangeLog(
-                actor_id=actor_id,
-                entity_type=entity_type,
-                entity_id=entity_id,
-                action=action,
-                detail=detail,
-            )
-            self.session.add(entry)
-            await self.session.flush()
-        except Exception as e:
-            logger.warning("change_log_insert_failed", error=type(e).__name__)
+        self.session.add(ChangeLog(
+            actor_id=actor_id,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            action=action,
+            detail=detail,
+        ))
+        await self.session.flush()
 
     async def find_change_log(self, page: int, page_size: int) -> tuple[list, int]:
         offset = (page - 1) * page_size

@@ -489,6 +489,10 @@ class TrackerService:
             raise AppError(409, "This draft was already reviewed.", code="DRAFT_REVIEWED")
         portfolio.allocation_hash = draft.allocation_hash
         await self.session.flush()
+        from app.services.ChangeLogService import ChangeLogService
+        await ChangeLogService(self.session).record(actor_id=actor_id, entity_type="allocation_draft",
+                                                    entity_id=draft_id, action="publish",
+                                                    detail=f"portfolio_id={portfolio.id}")
         from app.services.AdminService import AdminService
         # Records history and the change log, commits, then creates the followers' rebalance.
         await AdminService(self.session).update_holdings(
@@ -505,6 +509,9 @@ class TrackerService:
         )
         if claimed.rowcount != 1:
             raise AppError(409, "This draft was already reviewed.", code="DRAFT_REVIEWED")
+        from app.services.ChangeLogService import ChangeLogService
+        await ChangeLogService(self.session).record(actor_id=actor_id, entity_type="allocation_draft",
+                                                    entity_id=draft_id, action="discard")
         await self.session.commit()
 
     # ── Read models ─────────────────────────────────────────────────────────

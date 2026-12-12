@@ -25,9 +25,14 @@ async def status(request: Request, current_user=Depends(require_admin(*ADMINS)),
 
 @router.post("/fetch", status_code=202)
 @admin_limiter
-async def fetch_now(request: Request, background: BackgroundTasks, current_user=Depends(require_admin(*ADMINS))):
+async def fetch_now(request: Request, background: BackgroundTasks, current_user=Depends(require_admin(*ADMINS)),
+                    session: AsyncSession = Depends(get_session)):
     """Fetch new filings now instead of waiting for the schedule (same single-flight lock)."""
     from app.jobs.CongressFetch import fetch_congress
+    from app.services.ChangeLogService import ChangeLogService
+    await ChangeLogService(session).record(actor_id=current_user.id, entity_type="congress", entity_id=None,
+                                           action="fetch")
+    await session.commit()
     background.add_task(fetch_congress, force=True)
     return {"message": "Fetching new filings. Drafts appear here when allocations change."}
 

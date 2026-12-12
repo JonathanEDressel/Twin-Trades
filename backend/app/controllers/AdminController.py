@@ -3,7 +3,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.helper.Database import get_session
 from app.middleware.RoleMiddleware import require_admin
 from app.middleware.RateLimiters import admin_limiter
-from app.schemas.User import UserResponse, AdminUserUpdatePayload, PaginatedUsersResponse, AdminUserResponse
+from app.schemas.User import UserResponse, AdminUserUpdatePayload, PaginatedUsersResponse, AdminUserDetailResponse
+from app.schemas.Subscription import AdminBillingHistoryResponse
 from app.schemas.Portfolio import (
     AdminPortfolioResponse, CreatePortfolioPayload, UpdatePortfolioPayload,
     UpdateHoldingsPayload, PaginatedAdminPortfoliosResponse,
@@ -31,6 +32,18 @@ async def list_users(
     if deleted and current_user.role.value != "ultimate_admin":
         raise ForbiddenError("Only a site admin can list deleted accounts")
     return await AdminService(session).list_users(page, page_size, search, sort_by, sort_order, deleted=deleted)
+
+
+@router.get("/users/{user_id}", response_model=AdminUserDetailResponse)
+@admin_limiter
+async def get_user(
+    request: Request,
+    user_id: int,
+    current_user=Depends(require_admin("admin", "ultimate_admin")),
+    session: AsyncSession = Depends(get_session)
+):
+    """One account with its full email and phone (lists show them masked)."""
+    return await AdminService(session).get_user_detail(user_id)
 
 
 @router.patch("/users/{user_id}", response_model=UserResponse)
@@ -207,7 +220,7 @@ async def get_change_log(
     return await AdminService(session).get_change_log(page, page_size)
 
 
-@router.get("/users/{user_id}/billing-history")
+@router.get("/users/{user_id}/billing-history", response_model=AdminBillingHistoryResponse)
 @admin_limiter
 async def admin_user_billing_history(
     request: Request,

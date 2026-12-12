@@ -51,6 +51,8 @@ class AdminUserUpdatePayload(BaseModel):
 
 
 class AdminUserResponse(BaseModel):
+    """A row in the admin user list. The email is masked here (j***@e***.com); the
+    full address and phone are only in AdminUserDetailResponse."""
     id: int
     email: str
     username: str
@@ -66,8 +68,15 @@ class AdminUserResponse(BaseModel):
     deleted_at: datetime | None = None
     subscription_status: str | None
     subscription_plan: str | None
+    subscription_store: str | None = None      # apple | google (null: none or exempt)
     portfolio_count: int
     invested_amount: str
+
+
+class AdminUserDetailResponse(AdminUserResponse):
+    """One account, for its detail page: full email and phone."""
+    phone_number: str | None = None
+    must_change_password: bool = False
 
 
 class PaginatedUsersResponse(BaseModel):

@@ -29,8 +29,13 @@ async def presets(request: Request, current_user=Depends(require_admin(*ADMINS))
 
 @router.post("/fetch", status_code=202)
 @admin_limiter
-async def fetch_now(request: Request, background: BackgroundTasks, current_user=Depends(require_admin(*ADMINS))):
+async def fetch_now(request: Request, background: BackgroundTasks, current_user=Depends(require_admin(*ADMINS)),
+                    session: AsyncSession = Depends(get_session)):
     from app.jobs.Sec13fFetch import fetch_13f
+    from app.services.ChangeLogService import ChangeLogService
+    await ChangeLogService(session).record(actor_id=current_user.id, entity_type="sec13f", entity_id=None,
+                                           action="fetch")
+    await session.commit()
     background.add_task(fetch_13f, force=True)
     return {"message": "Fetching the latest 13F filings. Drafts appear when allocations change."}
 

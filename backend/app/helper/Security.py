@@ -200,6 +200,17 @@ class Security:
     # ── Account numbers ──────────────────────────────────────────────────────
 
     @staticmethod
+    def mask_email(value: str | None) -> str | None:
+        """For lists: "jane.doe@example.com" -> "j***@e***.com". The full address is
+        shown only on a single account's detail view."""
+        if not value or "@" not in value:
+            return None if not value else "***"
+        local, _, domain = value.rpartition("@")
+        name, dot, tld = domain.rpartition(".")
+        masked_domain = f"{(name or tld)[:1]}***" + (f".{tld}" if dot else "")
+        return f"{local[:1]}***@{masked_domain}"
+
+    @staticmethod
     def mask_account_number(value: str | None) -> str | None:
         """Keep only the last 4 characters; the full number is never stored."""
         if not value:
