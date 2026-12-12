@@ -24,7 +24,7 @@ pydantic-settings = "^2.3.0"
 # Legacy bcrypt hashes are still verified (and rehashed to Argon2id at sign-in)
 bcrypt = "^5.0.0"
 pyotp = "^2.9.0"
-cryptography = "^50.0.0"
+cryptography = ">=50,<52"
 
 # Rate limiting (redis: shared counters for RATE_LIMIT_STORAGE_URI=redis://...)
 slowapi = "^0.1.9"
