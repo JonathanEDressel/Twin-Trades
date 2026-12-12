@@ -28,7 +28,7 @@ cryptography = "^50.0.0"
 
 # Rate limiting (redis: shared counters for RATE_LIMIT_STORAGE_URI=redis://...)
 slowapi = "^0.1.9"
-redis = "^5.0.0"
+redis = ">=5,<9"
 
 # Scheduling
 apscheduler = "^3.10.4"
