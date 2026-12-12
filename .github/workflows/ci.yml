@@ -62,3 +62,32 @@ jobs:
         run: |
           npm audit --audit-level=high || true
           npm audit --audit-level=critical
+
+  admin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin
+    env:
+      # Public build settings only (they end up in the bundle).
+      VITE_API_URL: https://api.example.invalid
+      VITE_APP_ENV: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - name: Install dependencies (exactly the lockfile)
+        run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Lint (no dangerouslySetInnerHTML, no Web Storage, shared code limited)
+        run: npm run lint
+      - name: Tests
+        run: npm test
+      - name: Build (fails on source maps, inline scripts or secret-looking values)
+        run: npm run build
+      - name: Audit dependencies (fails on high or critical)
+        run: npm audit --audit-level=high
