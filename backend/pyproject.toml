@@ -41,7 +41,7 @@ jinja2 = "^3.1.0"
 app-store-server-library = "^3.1.2"
 
 # Logging
-structlog = "^24.1.0"
+structlog = ">=24.1,<27.0"
 
 # AWS S3 (optional)
 aioboto3 = "^13.0.0"
