@@ -31,7 +31,7 @@ from app.models.PortfolioModel import Portfolio, UserPortfolio
 from app.models.SubscriptionBillingEventModel import SubscriptionBillingEvent
 from app.models.SubscriptionModel import Subscription
 from app.models.TradeModel import Trade, UserRebalanceDecision
-from app.models.UserModel import LoginAudit, OAuthState, OtpToken, RefreshToken, User
+from app.models.UserModel import LoginAudit, MfaRecoveryCode, OAuthState, OtpToken, RefreshToken, User
 from app.services.ChangeLogService import ChangeLogService
 from app.services.DataKeyService import PHONE_NUMBER, DataKeyService
 
@@ -41,6 +41,7 @@ _SECRET_COLUMNS = frozenset({
     "store_account_token", "access_token_enc", "refresh_token_enc", "direct_login_enc",
     "token_hash", "otp_hash", "state_hash", "payload_hash", "prev_hash", "entry_hash",
     "step_up_jti", "google_purchase_token", "google_token_hash",
+    "totp_secret_enc", "totp_pending_enc", "totp_last_step", "code_hash",
 })
 
 ERASED_DOMAIN = "erased.invalid"
@@ -151,6 +152,10 @@ class PrivacyService:
             is_active=False,
             dek_wrapped=None,                             # anything still sealed can't be opened
             dek_kek_id=None,
+            totp_secret_enc=None,
+            totp_pending_enc=None,
+            totp_enabled_at=None,
+            totp_last_step=None,
             token_version=User.token_version + 1,
         ).execution_options(synchronize_session=False))
 
@@ -161,6 +166,7 @@ class PrivacyService:
         await self.session.execute(update(BrokerageConnection).where(
             BrokerageConnection.user_id == user_id, BrokerageConnection.revoked_at.is_(None)).values(revoked_at=now))
         await self.session.execute(delete(OtpToken).where(OtpToken.user_id == user_id))
+        await self.session.execute(delete(MfaRecoveryCode).where(MfaRecoveryCode.user_id == user_id))
         await self.session.execute(delete(RefreshToken).where(RefreshToken.user_id == user_id))
         await self.session.execute(delete(OAuthState).where(OAuthState.user_id == user_id))
         await self.session.execute(update(LoginAudit).where(LoginAudit.user_id == user_id).values(

@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.helper.Database import get_session
 from app.middleware.RateLimiters import admin_limiter
-from app.middleware.RoleMiddleware import require_role
+from app.middleware.RoleMiddleware import require_admin
 from app.schemas.Sec13f import CreateFundTrackerPayload, CreateFundTrackerResponse, FundPreset, Sec13fStatusResponse
 from app.services.Sec13fService import Sec13fService
 
@@ -15,21 +15,21 @@ ADMINS = ("admin", "ultimate_admin")
 
 @router.get("/status", response_model=Sec13fStatusResponse)
 @admin_limiter
-async def status(request: Request, current_user=Depends(require_role(*ADMINS)),
+async def status(request: Request, current_user=Depends(require_admin(*ADMINS)),
                  session: AsyncSession = Depends(get_session)):
     return await Sec13fService(session).status()
 
 
 @router.get("/presets", response_model=list[FundPreset])
 @admin_limiter
-async def presets(request: Request, current_user=Depends(require_role(*ADMINS)),
+async def presets(request: Request, current_user=Depends(require_admin(*ADMINS)),
                   session: AsyncSession = Depends(get_session)):
     return Sec13fService(session).presets()
 
 
 @router.post("/fetch", status_code=202)
 @admin_limiter
-async def fetch_now(request: Request, background: BackgroundTasks, current_user=Depends(require_role(*ADMINS))):
+async def fetch_now(request: Request, background: BackgroundTasks, current_user=Depends(require_admin(*ADMINS))):
     from app.jobs.Sec13fFetch import fetch_13f
     background.add_task(fetch_13f, force=True)
     return {"message": "Fetching the latest 13F filings. Drafts appear when allocations change."}
@@ -38,7 +38,7 @@ async def fetch_now(request: Request, background: BackgroundTasks, current_user=
 @router.post("/trackers", response_model=CreateFundTrackerResponse, status_code=201)
 @admin_limiter
 async def create_tracker(request: Request, body: CreateFundTrackerPayload, background: BackgroundTasks,
-                         current_user=Depends(require_role(*ADMINS)), session: AsyncSession = Depends(get_session)):
+                         current_user=Depends(require_admin(*ADMINS)), session: AsyncSession = Depends(get_session)):
     """A new private fund tracker. Its filings are fetched in the background; the first
     draft appears for review when that finishes."""
     portfolio = await Sec13fService(session).create_tracker(

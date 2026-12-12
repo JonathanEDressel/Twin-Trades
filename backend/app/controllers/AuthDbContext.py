@@ -24,8 +24,10 @@ class AuthDbContext:
         )
         return result.scalar_one_or_none()
 
-    async def insert_refresh_token(self, user_id: int, token_hash: str, expires_at: datetime, family_id: str) -> RefreshToken:
-        token = RefreshToken(user_id=user_id, token_hash=token_hash, expires_at=expires_at, family_id=family_id)
+    async def insert_refresh_token(self, user_id: int, token_hash: str, expires_at: datetime, family_id: str,
+                                   mfa_verified_at: datetime | None = None) -> RefreshToken:
+        token = RefreshToken(user_id=user_id, token_hash=token_hash, expires_at=expires_at, family_id=family_id,
+                             mfa_verified_at=mfa_verified_at)
         self.session.add(token)
         await self.session.flush()
         return token
@@ -63,6 +65,19 @@ class AuthDbContext:
                 RefreshToken.family_id == family_id,
                 RefreshToken.revoked_at.is_(None),
                 RefreshToken.expires_at > _now(),
+            ).limit(1)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def is_session_mfa_verified(self, user_id: int, family_id: str, since: datetime) -> bool:
+        """The session is live and proved a second factor at or after `since`."""
+        result = await self.session.execute(
+            select(RefreshToken.id).where(
+                RefreshToken.user_id == user_id,
+                RefreshToken.family_id == family_id,
+                RefreshToken.revoked_at.is_(None),
+                RefreshToken.expires_at > _now(),
+                RefreshToken.mfa_verified_at >= since,
             ).limit(1)
         )
         return result.scalar_one_or_none() is not None

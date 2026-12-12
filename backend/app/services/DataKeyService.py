@@ -14,9 +14,11 @@ from app.models.UserModel import User
 # Every sealed column, as (table, column) — the column name used in the
 # associated data drops the "_enc" suffix so it names the secret, not storage.
 PHONE_NUMBER = ("users", "phone_number")
+TOTP_SECRET = ("users", "totp_secret")
+TOTP_PENDING = ("users", "totp_pending")
 ACCESS_TOKEN = ("brokerage_connections", "access_token")
 REFRESH_TOKEN = ("brokerage_connections", "refresh_token")
-SEALED_FIELDS = (PHONE_NUMBER, ACCESS_TOKEN, REFRESH_TOKEN)
+SEALED_FIELDS = (PHONE_NUMBER, ACCESS_TOKEN, REFRESH_TOKEN, TOTP_SECRET, TOTP_PENDING)
 # Sealed with a key that also needs the phone's device key (not re-wrappable by
 # rotate_keys without the phone, and deliberately absent from SEALED_FIELDS).
 DIRECT_LOGIN = ("brokerage_connections", "direct_login")

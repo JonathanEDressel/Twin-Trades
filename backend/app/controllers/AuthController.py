@@ -11,7 +11,9 @@ from app.schemas.Auth import (
     LoginPayload, RegisterPayload, OtpPayload, RequestOtpPayload,
     ChangePasswordPayload, ForgotPasswordPayload, ResetPasswordPayload,
     RefreshPayload, LogoutPayload, TokenResponse,
+    MfaStatusResponse, MfaSetupResponse, MfaCodePayload, MfaVerifyPayload, MfaConfirmResponse,
 )
+from app.services.MfaService import MfaService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -93,3 +95,40 @@ async def forgot_password(request: Request, body: ForgotPasswordPayload, session
 async def reset_password(request: Request, body: ResetPasswordPayload, session: AsyncSession = Depends(get_session)):
     await AuthService(session).reset_password(body.email, body.token, body.new_password)
     return {"message": "Password reset successfully"}
+
+
+# -- Two-factor (authenticator app; required for admin roles) -----------------
+
+@router.get("/mfa/status", response_model=MfaStatusResponse)
+async def mfa_status(ctx: AuthContext = Depends(get_full_auth_context), session: AsyncSession = Depends(get_session)):
+    return await MfaService(session).status(ctx.user, ctx.session_id)
+
+
+@router.post("/mfa/totp/setup", response_model=MfaSetupResponse)
+@otp_limiter
+@otp_user_limiter
+async def mfa_setup(request: Request, ctx: AuthContext = Depends(get_full_auth_context),
+                    session: AsyncSession = Depends(get_session)):
+    """Start setting up an authenticator app. The secret is returned this once."""
+    return await MfaService(session).setup(ctx.user)
+
+
+@router.post("/mfa/totp/confirm", response_model=MfaConfirmResponse)
+@otp_limiter
+@otp_user_limiter
+async def mfa_confirm(request: Request, body: MfaCodePayload, ctx: AuthContext = Depends(get_full_auth_context),
+                      session: AsyncSession = Depends(get_session)):
+    """Finish setting up with a first code: returns recovery codes (once) and a new,
+    verified session (the old session is ended)."""
+    ip, user_agent = _client_info(request)
+    return await MfaService(session).confirm(ctx.user, ctx.session_id, body.code, ip, user_agent)
+
+
+@router.post("/mfa/verify", response_model=TokenResponse)
+@otp_limiter
+@otp_user_limiter
+async def mfa_verify(request: Request, body: MfaVerifyPayload, ctx: AuthContext = Depends(get_full_auth_context),
+                     session: AsyncSession = Depends(get_session)):
+    """Prove the second factor for this sign-in. Returns a new, verified session."""
+    ip, user_agent = _client_info(request)
+    return await MfaService(session).verify(ctx.user, ctx.session_id, body.code, body.recovery_code, ip, user_agent)

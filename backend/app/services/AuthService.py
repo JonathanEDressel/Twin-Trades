@@ -21,6 +21,10 @@ OTP_MAX_ATTEMPTS = 5
 # can't be dodged by changing IP address.
 LOGIN_FAILURE_WINDOW = timedelta(minutes=15)
 LOGIN_MAX_FAILURES = 10
+# Admin accounts lock sooner. Wrong passwords, authenticator codes and recovery
+# codes all count (login_audits rows with success = false).
+ADMIN_LOGIN_MAX_FAILURES = 5
+ADMIN_ROLES = frozenset({"admin", "ultimate_admin"})
 OTP_SEND_WINDOW = timedelta(hours=1)
 OTP_MAX_SENDS = 3
 
@@ -42,8 +46,10 @@ class AuthService:
 
     # ── Sessions ─────────────────────────────────────────────────────────────
 
-    async def _issue_tokens(self, user, family_id: str | None = None) -> TokenResponse:
-        """New refresh token (in a new or existing session) plus a matching access token."""
+    async def _issue_tokens(self, user, family_id: str | None = None,
+                            mfa_verified_at: datetime | None = None) -> TokenResponse:
+        """New refresh token (in a new or existing session) plus a matching access token.
+        `mfa_verified_at` carries the session's second-factor time across rotations."""
         family_id = family_id or uuid.uuid4().hex
         raw_refresh = Security.new_opaque_token()
         await self.auth_db.insert_refresh_token(
@@ -51,6 +57,7 @@ class AuthService:
             Security.hash_refresh_token(raw_refresh),
             _utcnow() + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS),
             family_id,
+            mfa_verified_at=mfa_verified_at,
         )
         return TokenResponse(access_token=Security.create_access_token(user, family_id), refresh_token=raw_refresh)
 
@@ -59,9 +66,10 @@ class AuthService:
         await self.auth_db.revoke_all_refresh_tokens(user_id)
         await self.user_db.bump_token_version(user_id)
 
-    async def _account_locked(self, user_id: int) -> bool:
-        failures = await self.auth_db.count_failed_logins_since(user_id, _utcnow() - LOGIN_FAILURE_WINDOW)
-        return failures >= LOGIN_MAX_FAILURES
+    async def account_locked(self, user) -> bool:
+        failures = await self.auth_db.count_failed_logins_since(user.id, _utcnow() - LOGIN_FAILURE_WINDOW)
+        limit = ADMIN_LOGIN_MAX_FAILURES if user.role.value in ADMIN_ROLES else LOGIN_MAX_FAILURES
+        return failures >= limit
 
     async def login(self, payload: LoginPayload, ip: str | None, user_agent: str | None) -> TokenResponse:
         user = await self.user_db.find_by_email(payload.email)
@@ -73,7 +81,7 @@ class AuthService:
             log.warning("auth_failed_login", user_id=None, ip=ip, reason="unknown_user")
             raise UnauthorizedError(_INVALID_LOGIN)
 
-        locked = await self._account_locked(user.id)
+        locked = await self.account_locked(user)
         password_ok = Security.verify_password(payload.password, user.password_hash)
         if locked or not password_ok or not user.is_active:
             reason = "locked" if locked else "bad_password" if not password_ok else "inactive"
@@ -137,7 +145,7 @@ class AuthService:
 
         # _issue_tokens re-applies the change_password_only scope while
         # must_change_password is set, so refreshing can't skip a forced change.
-        tokens = await self._issue_tokens(user, family_id=token.family_id)
+        tokens = await self._issue_tokens(user, family_id=token.family_id, mfa_verified_at=token.mfa_verified_at)
         await self.session.commit()
         return tokens
 

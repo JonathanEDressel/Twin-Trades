@@ -45,6 +45,9 @@ class AdminUserUpdatePayload(BaseModel):
     email: EmailStr | None = None
     display_name: str | None = Field(default=None, max_length=100)
     password: StrongPassword | None = None
+    # Site admins only: remove the account's authenticator app and recovery codes
+    # (it must set 2FA up again before using admin tools). Ends its sessions.
+    reset_mfa: bool | None = None
 
 
 class AdminUserResponse(BaseModel):
@@ -58,6 +61,7 @@ class AdminUserResponse(BaseModel):
     subscription_exempt: bool
     sim_trading_enabled: bool
     live_trading_enabled: bool = True
+    mfa_enabled: bool = False
     created_at: datetime
     deleted_at: datetime | None = None
     subscription_status: str | None

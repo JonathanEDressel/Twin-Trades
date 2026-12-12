@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime, timezone
 from sqlalchemy import (
-    Column, Integer, String, Boolean, DateTime, Enum as SAEnum,
+    BigInteger, Column, Integer, String, Boolean, DateTime, Enum as SAEnum,
     ForeignKey, Text, Numeric, Index
 )
 from app.models.Base import Base
@@ -58,6 +58,14 @@ class User(Base):
     # (Google obfuscatedAccountId, Apple appAccountToken as a UUID), so a purchase
     # can be tied to this account. Made on first use; never derived from a secret.
     store_account_token = Column(String(64), nullable=True, unique=True)
+    # Authenticator-app 2FA (required for admin roles before any /admin route answers).
+    # Secrets are sealed with the user's data key (DataKeyService.TOTP_SECRET); the
+    # pending one is the secret being enrolled, not yet confirmed with a code.
+    totp_secret_enc = Column(Text, nullable=True)
+    totp_pending_enc = Column(Text, nullable=True)
+    totp_enabled_at = Column(DateTime(timezone=True), nullable=True)
+    # The last 30-second step a code was accepted for: each code works once.
+    totp_last_step = Column(BigInteger, nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
     deleted_at = Column(DateTime(timezone=True), nullable=True)
@@ -87,6 +95,21 @@ class RefreshToken(Base):
     family_id = Column(String(32), nullable=False, index=True)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
+    # When this session proved a second factor (copied on rotation). Admin routes
+    # need it within MFA_SESSION_HOURS (see MfaService).
+    mfa_verified_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class MfaRecoveryCode(Base):
+    """One-time codes that stand in for the authenticator app. 80 random bits each,
+    stored as SHA-256 (the code's entropy, not the hash's cost, is what protects it)."""
+    __tablename__ = "mfa_recovery_codes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    code_hash = Column(String(64), nullable=False, unique=True)
+    used_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
 
 
@@ -98,7 +121,8 @@ class LoginAudit(Base):
     ip_address = Column(String(45), nullable=True)
     user_agent = Column(Text, nullable=True)
     success = Column(Boolean, nullable=False)
-    # Why a failed attempt failed: unknown_user | bad_password | inactive | locked.
+    # Why a failed attempt failed: unknown_user | bad_password | inactive | locked |
+    # bad_totp (a wrong authenticator or recovery code).
     # Attempts refused because the account was already locked don't count
     # towards the lock, so it ends when the window does.
     reason = Column(String(20), nullable=True)

@@ -22,13 +22,14 @@ logger = logging.getLogger(__name__)
 
 ADMIN_ROLES = {"admin", "ultimate_admin"}
 # Fields a regular admin may not change on another admin's account.
-ADMIN_PROTECTED_FIELDS = {"email", "password", "role", "is_active"}
+ADMIN_PROTECTED_FIELDS = {"email", "password", "role", "is_active", "reset_mfa"}
 # Fields nobody may change on their own account through the admin screens.
-SELF_LOCKED_FIELDS = {"password", "role", "is_active"}
+SELF_LOCKED_FIELDS = {"password", "role", "is_active", "reset_mfa"}
 # Changing any of these signs the user out everywhere.
-SESSION_ENDING_FIELDS = {"email", "password", "role", "is_active"}
+SESSION_ENDING_FIELDS = {"email", "password", "role", "is_active", "reset_mfa"}
 # Values that are safe to keep in the audit log (no personal data).
-_LOGGED_VALUE_FIELDS = {"role", "is_active", "subscription_exempt", "sim_trading_enabled", "live_trading_enabled"}
+_LOGGED_VALUE_FIELDS = {"role", "is_active", "subscription_exempt", "sim_trading_enabled", "live_trading_enabled",
+                        "reset_mfa"}
 
 
 def _describe_user_changes(changes: dict, previous_role: str) -> str:
@@ -69,6 +70,7 @@ class AdminService:
                 subscription_exempt=row["user"].subscription_exempt,
                 sim_trading_enabled=bool(row["user"].sim_trading_enabled),
                 live_trading_enabled=bool(row["user"].live_trading_enabled),
+                mfa_enabled=row["user"].totp_enabled_at is not None,
                 created_at=row["user"].created_at,
                 deleted_at=row["user"].deleted_at,
                 subscription_status=row["subscription_status"],
@@ -117,6 +119,8 @@ class AdminService:
         if "email" in requested:
             requested["email"] = requested["email"].lower()
         changes: dict = {}
+        if requested.pop("reset_mfa", False):
+            changes["reset_mfa"] = True
         for field, value in requested.items():
             if field == "password":
                 changes["password"] = value
@@ -133,6 +137,8 @@ class AdminService:
             return user
 
         if not actor_is_site_admin:
+            if "reset_mfa" in changes:
+                raise ForbiddenError("Only a site admin can reset two-factor authentication")
             if "live_trading_enabled" in changes:
                 raise ForbiddenError("Only a site admin can turn live trading on or off")
             if target_role == "ultimate_admin":
@@ -166,7 +172,7 @@ class AdminService:
             if existing and existing.id != user_id:
                 raise BadRequestError("Email is already in use")
 
-        updates = {k: v for k, v in changes.items() if k != "password"}
+        updates = {k: v for k, v in changes.items() if k not in ("password", "reset_mfa")}
         if "role" in updates:
             from app.models.UserModel import UserRole
             updates["role"] = UserRole(updates["role"])
@@ -176,7 +182,10 @@ class AdminService:
             updates["password_hash"] = Security.hash_password(changes["password"])
             updates["must_change_password"] = True
 
-        updated = await self.user_db.update_by_id(user_id, **updates)
+        updated = await self.user_db.update_by_id(user_id, **updates) if updates else user
+        if changes.get("reset_mfa"):
+            from app.services.MfaService import MfaService
+            await MfaService(self.session).reset(user_id)
 
         # Any change to how the account signs in, or what it may do, ends
         # every existing session so old tokens can't keep the old access.
