@@ -8,12 +8,12 @@ package-mode = false
 [tool.poetry.dependencies]
 python = "^3.11"
 fastapi = "^0.166.0"
-uvicorn = { extras = ["standard"], version = "^0.30.0" }
+uvicorn = { extras = ["standard"], version = ">=0.30,<0.57" }
 gunicorn = "^22.0.0"
 
 # Database
 sqlalchemy = { extras = ["asyncio"], version = "^2.0.0" }
-asyncmy = "^0.2.9"
+asyncmy = ">=0.2.9,<0.4.0"
 alembic = "^1.13.0"
 
 # Validation
@@ -47,7 +47,7 @@ structlog = "^24.1.0"
 aioboto3 = "^13.0.0"
 
 # HTTP client for brokerage APIs
-httpx = "^0.28.0"
+httpx = ">=0.28,<0.30"
 
 # JWTs, and HTTP for logos and the Robinhood sign-in
 pyjwt = "^2.10"
@@ -62,8 +62,8 @@ google-auth = "^2.40"
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0.3"
 pytest-asyncio = "^1.0.0"
-httpx = "^0.28.0"
-aiosqlite = "^0.20.0"
+httpx = ">=0.28,<0.30"
+aiosqlite = ">=0.20,<0.23"
 
 [build-system]
 requires = ["poetry-core"]
