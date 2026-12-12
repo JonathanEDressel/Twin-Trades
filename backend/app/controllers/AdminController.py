@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.helper.Database import get_session
 from app.middleware.RoleMiddleware import require_role
+from app.middleware.RateLimiters import admin_limiter
 from app.schemas.User import UserResponse, AdminUserUpdatePayload, PaginatedUsersResponse, AdminUserResponse
 from app.schemas.Portfolio import (
     AdminPortfolioResponse, CreatePortfolioPayload, UpdatePortfolioPayload,
@@ -15,7 +16,9 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 @router.get("/users", response_model=PaginatedUsersResponse)
+@admin_limiter
 async def list_users(
+    request: Request,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     search: str | None = Query(None, max_length=100),
@@ -31,7 +34,9 @@ async def list_users(
 
 
 @router.patch("/users/{user_id}", response_model=UserResponse)
+@admin_limiter
 async def update_user(
+    request: Request,
     user_id: int,
     body: AdminUserUpdatePayload,
     current_user=Depends(require_role("admin", "ultimate_admin")),
@@ -41,7 +46,9 @@ async def update_user(
 
 
 @router.delete("/users/{user_id}")
+@admin_limiter
 async def delete_user(
+    request: Request,
     user_id: int,
     current_user=Depends(require_role("ultimate_admin")),
     session: AsyncSession = Depends(get_session)
@@ -51,7 +58,9 @@ async def delete_user(
 
 
 @router.get("/users/{user_id}/export")
+@admin_limiter
 async def export_user(
+    request: Request,
     user_id: int,
     current_user=Depends(require_role("ultimate_admin")),
     session: AsyncSession = Depends(get_session)
@@ -62,7 +71,9 @@ async def export_user(
 
 
 @router.post("/users/{user_id}/erase")
+@admin_limiter
 async def erase_user(
+    request: Request,
     user_id: int,
     current_user=Depends(require_role("ultimate_admin")),
     session: AsyncSession = Depends(get_session)
@@ -74,7 +85,9 @@ async def erase_user(
 
 
 @router.get("/portfolios", response_model=PaginatedAdminPortfoliosResponse)
+@admin_limiter
 async def list_portfolios(
+    request: Request,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     current_user=Depends(require_role("admin", "ultimate_admin")),
@@ -84,7 +97,9 @@ async def list_portfolios(
 
 
 @router.get("/portfolios/{portfolio_id}", response_model=AdminPortfolioResponse)
+@admin_limiter
 async def get_portfolio(
+    request: Request,
     portfolio_id: int,
     current_user=Depends(require_role("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
@@ -93,7 +108,9 @@ async def get_portfolio(
 
 
 @router.post("/portfolios", response_model=AdminPortfolioResponse)
+@admin_limiter
 async def create_portfolio(
+    request: Request,
     body: CreatePortfolioPayload,
     current_user=Depends(require_role("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
@@ -102,7 +119,9 @@ async def create_portfolio(
 
 
 @router.patch("/portfolios/{portfolio_id}", response_model=AdminPortfolioResponse)
+@admin_limiter
 async def update_portfolio(
+    request: Request,
     portfolio_id: int,
     body: UpdatePortfolioPayload,
     current_user=Depends(require_role("admin", "ultimate_admin")),
@@ -112,7 +131,9 @@ async def update_portfolio(
 
 
 @router.delete("/portfolios/{portfolio_id}")
+@admin_limiter
 async def delete_portfolio(
+    request: Request,
     portfolio_id: int,
     current_user=Depends(require_role("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
@@ -122,13 +143,16 @@ async def delete_portfolio(
 
 
 @router.put("/portfolios/{portfolio_id}/holdings", response_model=AdminPortfolioResponse)
-async def update_holdings(portfolio_id: int, body: UpdateHoldingsPayload, current_user=Depends(require_role("admin", "ultimate_admin")), session: AsyncSession = Depends(get_session)):
+@admin_limiter
+async def update_holdings(request: Request, portfolio_id: int, body: UpdateHoldingsPayload, current_user=Depends(require_role("admin", "ultimate_admin")), session: AsyncSession = Depends(get_session)):
     return await AdminService(session).update_holdings(
         current_user.id, portfolio_id, [h.model_dump() for h in body.holdings])
 
 
 @router.patch("/portfolios/{portfolio_id}/toggle", response_model=AdminPortfolioResponse)
+@admin_limiter
 async def toggle_portfolio_active(
+    request: Request,
     portfolio_id: int,
     current_user=Depends(require_role("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
@@ -137,7 +161,9 @@ async def toggle_portfolio_active(
 
 
 @router.delete("/portfolios/{portfolio_id}/users/{user_id}")
+@admin_limiter
 async def remove_user_from_portfolio(
+    request: Request,
     portfolio_id: int,
     user_id: int,
     current_user=Depends(require_role("admin", "ultimate_admin")),
@@ -148,7 +174,9 @@ async def remove_user_from_portfolio(
 
 
 @router.get("/logs", response_model=PaginatedLogsResponse)
+@admin_limiter
 async def list_error_logs(
+    request: Request,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     current_user=Depends(require_role("admin", "ultimate_admin")),
@@ -158,7 +186,9 @@ async def list_error_logs(
 
 
 @router.get("/revenue")
+@admin_limiter
 async def get_revenue(
+    request: Request,
     current_user=Depends(require_role("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
@@ -166,7 +196,9 @@ async def get_revenue(
 
 
 @router.get("/changelog", response_model=PaginatedChangeLogResponse)
+@admin_limiter
 async def get_change_log(
+    request: Request,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     current_user=Depends(require_role("admin", "ultimate_admin")),
@@ -176,7 +208,9 @@ async def get_change_log(
 
 
 @router.get("/users/{user_id}/billing-history")
+@admin_limiter
 async def admin_user_billing_history(
+    request: Request,
     user_id: int,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
@@ -187,7 +221,9 @@ async def admin_user_billing_history(
 
 
 @router.post("/users/{user_id}/subscription/cancel")
+@admin_limiter
 async def admin_cancel_subscription(
+    request: Request,
     user_id: int,
     current_user=Depends(require_role("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session),

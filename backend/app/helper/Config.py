@@ -1,3 +1,4 @@
+import re
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -179,10 +180,31 @@ class Settings(BaseSettings):
     ENV: str = "development"
     PORT: int = 8000
     FRONTEND_URL: str = ""
+    # Exact origin of the admin web dashboard (e.g. https://admin.example.com), no path,
+    # no trailing slash, never "*". Empty means no admin dashboard can call the API.
+    ADMIN_ORIGIN: str = ""
 
 
 KNOWN_ENVIRONMENTS = {"development", "test", "production"}
 _WEAK_SECRETS = {"", "secret", "changeme", "change-me", "password", "test", "dev", "jwt_secret"}
+
+
+_ORIGIN = re.compile(r"^https?://[A-Za-z0-9.-]+(:\d{1,5})?$")
+
+
+def _is_exact_origin(value: str) -> bool:
+    """Empty, or scheme://host[:port] with nothing else (CORS compares origins exactly)."""
+    return not value or bool(_ORIGIN.fullmatch(value))
+
+
+def cors_origins(s: "Settings") -> list[str]:
+    """Browser origins allowed to call the API. The native app isn't subject to CORS."""
+    origins = [o for o in (s.FRONTEND_URL, s.ADMIN_ORIGIN) if o]
+    if s.ENV == "development":
+        # Expo web (8081/19006), the old CRA port, and the admin dashboard's Vite dev
+        # server (5173) and preview (4173).
+        origins += [f"http://localhost:{p}" for p in (8081, 19006, 3000, 5173, 4173)]
+    return list(dict.fromkeys(origins))
 
 
 def settings_problems(s: "Settings") -> list[str]:
@@ -190,6 +212,9 @@ def settings_problems(s: "Settings") -> list[str]:
     problems = []
     if s.ENV not in KNOWN_ENVIRONMENTS:
         problems.append(f"ENV must be one of {sorted(KNOWN_ENVIRONMENTS)}, got {s.ENV!r}")
+    for name in ("FRONTEND_URL", "ADMIN_ORIGIN"):
+        if not _is_exact_origin(getattr(s, name)):
+            problems.append(f"{name} must be one exact origin like https://admin.example.com (no '*', path or slash)")
     if len(s.JWT_SECRET) < 32 or s.JWT_SECRET.lower() in _WEAK_SECRETS:
         problems.append("JWT_SECRET must be at least 32 random characters")
     if s.ENV == "production":
@@ -201,6 +226,8 @@ def settings_problems(s: "Settings") -> list[str]:
             problems.append("API_BASE_URL must be https:// in production")
         if s.FRONTEND_URL and not s.FRONTEND_URL.startswith("https://"):
             problems.append("FRONTEND_URL must be https:// in production")
+        if s.ADMIN_ORIGIN and not s.ADMIN_ORIGIN.startswith("https://"):
+            problems.append("ADMIN_ORIGIN must be https:// in production")
         if s.PASSWORD_PEPPER and len(s.PASSWORD_PEPPER) < 32:
             problems.append("PASSWORD_PEPPER must be at least 32 random characters")
         if s.PRICE_PROVIDER.lower() == "yahoo":

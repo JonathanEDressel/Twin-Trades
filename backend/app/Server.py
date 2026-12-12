@@ -102,21 +102,20 @@ def create_app() -> FastAPI:
     app.add_exception_handler(Exception, unexpected_error_handler)
     app.add_middleware(SlowAPIMiddleware)
 
-    # Browsers only: the native app isn't subject to CORS. Outside development
-    # only FRONTEND_URL is allowed (none if it isn't set).
-    if settings.FRONTEND_URL:
-        allowed_origins = [settings.FRONTEND_URL]
-    elif settings.ENV == "development":
-        allowed_origins = ["http://localhost:8081", "http://localhost:19006", "http://localhost:3000"]
-    else:
-        allowed_origins = []
+    # Browsers only: the native app isn't subject to CORS. Exact origins only
+    # (FRONTEND_URL, ADMIN_ORIGIN, plus localhost in development), no wildcards.
+    # No cookies are used (tokens travel in the Authorization header), so
+    # credentials stay off.
+    from app.helper.Config import cors_origins
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=allowed_origins,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_origins=cors_origins(settings),
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "Accept", "X-Step-Up-Token", "X-Request-ID",
+                       "X-Device-Key"],
         expose_headers=["X-Request-ID"],
+        max_age=600,
     )
     app.add_middleware(RequestIdMiddleware)
 
