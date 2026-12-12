@@ -10,14 +10,15 @@ and a session (app/direct/Session.py) only exists while they confirm a batch. So
 
 Each broker is off unless its flag is on (FLAG); turning it off stops linking and orders.
 """
-import asyncio
-from datetime import date, timedelta
 from decimal import Decimal
 
 from app.brokerages.Base import BrokerageCreds, IBrokerageAdapter
 from app.direct.Session import DirectError
 from app.helper.Config import settings
-from app.helper.ErrorHandler import BadRequestError
+from app.helper.ErrorHandler import AppError, BadRequestError
+
+
+PRICES_UNAVAILABLE = "Prices couldn't be loaded right now, so nothing was planned. Try again in a minute."
 
 
 def _dec(value) -> Decimal | None:
@@ -101,19 +102,13 @@ class DirectBrokerAdapter(IBrokerageAdapter):
         return quotes[ticker.upper()]
 
     async def get_quotes(self, creds: BrokerageCreds, tickers: list[str]) -> dict[str, Decimal]:
-        """Latest daily close from the market-data provider (app/prices)."""
-        from app.prices.Providers import get_provider
-        provider = get_provider(settings)
-        if provider is None or not tickers:
+        """Live prices from the market-data provider (app/prices/Quotes.py, shared one-minute cache).
+        No provider, or one that doesn't answer, is a 503 the app shows with "Try again", never a
+        review with its orders quietly left out."""
+        from app.prices.Quotes import QuotesUnavailable, quote_cache
+        if not tickers:
             return {}
-        today = date.today()
         try:
-            closes = await asyncio.to_thread(provider.daily_closes, [t.upper() for t in tickers],
-                                             today - timedelta(days=10), today)
-        except Exception:  # noqa: BLE001 - no price means the order is left out at preview
-            return {}
-        out = {}
-        for symbol, series in closes.items():
-            if series:
-                out[symbol.upper()] = Decimal(str(series[max(series)]))
-        return out
+            return await quote_cache.get(tickers)
+        except QuotesUnavailable:
+            raise AppError(503, PRICES_UNAVAILABLE, code="PRICES_UNAVAILABLE")

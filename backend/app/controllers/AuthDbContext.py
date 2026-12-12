@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import select, update, func
+from sqlalchemy import select, update, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.UserModel import RefreshToken, OtpToken, LoginAudit, OAuthState
@@ -128,12 +128,14 @@ class AuthDbContext:
 
     # ── Login audit / per-account throttling ────────────────────────────────
 
-    async def insert_login_audit(self, user_id: int | None, ip: str | None, user_agent: str | None, success: bool) -> None:
+    async def insert_login_audit(self, user_id: int | None, ip: str | None, user_agent: str | None, success: bool,
+                                 reason: str | None = None) -> None:
         audit = LoginAudit(
             user_id=user_id,
             ip_address=ip,
             user_agent=(user_agent or "")[:500] or None,
             success=success,
+            reason=reason,
         )
         self.session.add(audit)
         await self.session.flush()
@@ -143,6 +145,8 @@ class AuthDbContext:
             select(func.count(LoginAudit.id)).where(
                 LoginAudit.user_id == user_id,
                 LoginAudit.success.is_(False),
+                # Attempts made while already locked don't extend the lock.
+                or_(LoginAudit.reason.is_(None), LoginAudit.reason != "locked"),
                 LoginAudit.created_at >= since,
             )
         )

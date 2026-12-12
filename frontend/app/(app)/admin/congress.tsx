@@ -37,12 +37,12 @@ import { ApiError } from '@/services/api/errors';
 import { TAP, confirmAction } from '@/components/admin/AdminKit';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { formatDate, formatRelativeDate } from '@/helpers/formatters';
+import { TickerLogo } from '@/components/ui/TickerLogo';
 
 type ToastState = { message: string; variant: 'error' | 'success' } | null;
 type Mode = 'member' | 'group' | 'fund';
 
 function errorText(e: unknown, fallback: string): string {
-  if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') return '';
   return e instanceof ApiError && e.detail ? e.detail : fallback;
 }
 
@@ -602,6 +602,7 @@ function DraftModal({
                   <View key={r.ticker} style={styles.diffRow}>
                     <View style={[styles.diffCell, styles.diffTicker, styles.diffTickerCell]}>
                       <View style={[styles.dot, { backgroundColor: CHANGE_COLOR[r.change] }]} />
+                      <TickerLogo symbol={r.ticker} size={22} />
                       <Text style={styles.rowTitle}>{r.ticker}</Text>
                     </View>
                     <Text style={[styles.diffCell, styles.diffNum, { color: colors.textMuted }]}>{pct(r.current_pct)}</Text>

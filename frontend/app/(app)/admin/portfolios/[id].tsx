@@ -36,6 +36,7 @@ import { AdminSheet, TAP, confirmAction, errorMessage } from '@/components/admin
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { haptic } from '@/helpers/motion';
 import { formatCurrency, formatPercent, formatDate, formatRelativeDate } from '@/helpers/formatters';
+import { TickerLogo } from '@/components/ui/TickerLogo';
 
 const RETURN_KEYS = [
   { key: 'return_1w' as const, label: '1W' },
@@ -99,6 +100,7 @@ export default function AdminPortfolioDetailScreen() {
     queryKey: ['admin-portfolio', portfolioId],
     queryFn: () => adminFetchPortfolio(portfolioId),
   });
+  const saved = new Set((portfolio?.holdings ?? []).map((h) => h.ticker));
 
   const updateMeta = useMutation({
     mutationFn: () =>
@@ -313,6 +315,7 @@ export default function AdminPortfolioDetailScreen() {
               ) : (
                 portfolio.holdings.map((h, i) => (
                   <View key={h.id} style={[styles.holdingRow, i > 0 && { marginTop: spacing.sm + 4 }]}>
+                    <TickerLogo symbol={h.ticker} size={26} />
                     <Text style={styles.holdingTicker}>{h.ticker}</Text>
                     <View style={styles.holdingBar}>
                       <View
@@ -337,6 +340,7 @@ export default function AdminPortfolioDetailScreen() {
                 {portfolio.holding_history.map((h) => (
                   <View key={h.id} style={styles.historyRow}>
                     <Badge label={h.change_type} tone={CHANGE_TONES[h.change_type] ?? 'neutral'} />
+                    <TickerLogo symbol={h.ticker} size={24} />
                     <Text style={styles.historyTicker}>{h.ticker}</Text>
                     <View style={styles.historyRight}>
                       {h.change_type === 'changed' && h.old_target_pct != null ? (
@@ -428,6 +432,12 @@ export default function AdminPortfolioDetailScreen() {
             <ScrollView style={styles.holdingsScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               {draftHoldings.map((h, idx) => (
                 <View key={idx} style={styles.holdingEditRow}>
+                  {/* Only saved tickers: a half-typed one would make the server look up "A", "AA"… */}
+                  {saved.has(h.ticker.trim()) ? (
+                    <TickerLogo symbol={h.ticker} size={28} />
+                  ) : (
+                    <View style={styles.logoSlot} />
+                  )}
                   <TextInput
                     style={styles.tickerInput}
                     value={h.ticker}
@@ -622,6 +632,7 @@ const styles = StyleSheet.create({
   holdingColLabel: { ...typography.overline, color: colors.textMuted },
   holdingsScroll: { flexGrow: 0 },
   holdingEditRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  logoSlot: { width: 28, height: 28, borderRadius: 8, backgroundColor: colors.surfaceRaised },
   tickerInput: {
     flex: 2,
     ...typography.body,

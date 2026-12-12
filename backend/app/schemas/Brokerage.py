@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from datetime import datetime
 
 
@@ -9,6 +9,7 @@ class BrokerageConnectionResponse(BaseModel):
     brokerage_slug: str
     account_id: str | None
     brokerage_name: str | None = None
+    nickname: str | None = None          # the user's own name for the account
     account_name: str | None = None
     account_number_masked: str | None = None
     can_trade: bool | None = None       # False = read-only; null = not known
@@ -17,15 +18,32 @@ class BrokerageConnectionResponse(BaseModel):
     created_at: datetime
 
 
+class NicknamePayload(BaseModel):
+    """Rename an account in the app. Empty or null clears it (the broker's name shows again)."""
+    model_config = {"extra": "forbid"}
+
+    nickname: str | None = Field(default=None, max_length=40)
+
+    @field_validator("nickname")
+    @classmethod
+    def _clean(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = " ".join(v.split())          # trim and collapse whitespace (also drops tabs/newlines)
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in v):
+            raise ValueError("Use letters, numbers and punctuation only")
+        return v or None
+
+
 class OAuthInitiateResponse(BaseModel):
     auth_url: str
     state: str
 
 
 class OAuthCallbackPayload(BaseModel):
-    code: str
-    state: str
-    brokerage_slug: str
+    code: str = Field(min_length=1, max_length=2048)
+    state: str = Field(min_length=1, max_length=256)
+    brokerage_slug: str = Field(min_length=1, max_length=32)
 
 
 class OAuthInitiatePayload(BaseModel):

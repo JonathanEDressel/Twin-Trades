@@ -17,6 +17,16 @@ class BrokerageDbContext:
         )
         return list(result.scalars().all())
 
+    async def latest_for_slug(self, user_id: int, brokerage_slug: str) -> BrokerageConnection | None:
+        """The user's connection to this brokerage, linked or not: a linked one first, then the newest."""
+        result = await self.session.execute(
+            select(BrokerageConnection)
+            .where(BrokerageConnection.user_id == user_id, BrokerageConnection.brokerage_slug == brokerage_slug)
+            .order_by(desc(BrokerageConnection.is_active), desc(BrokerageConnection.id))
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
     async def find_by_id(self, connection_id: int) -> BrokerageConnection | None:
         result = await self.session.execute(
             select(BrokerageConnection)

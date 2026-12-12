@@ -50,7 +50,7 @@ class TestGetStatus:
         data = resp.json()
         assert data["plan"] == "lifetime"
         assert data["status"] == "active"
-        assert data["apple_transaction_id"] == "exempt"
+        assert data["apple_transaction_id"] is None and data["store"] is None
 
 
 class TestVerifyApple:

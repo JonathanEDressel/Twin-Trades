@@ -182,6 +182,7 @@ class PaginatedAdminRebalances(BaseModel):
 class AdminSubscriptionRow(BaseModel):
     id: int
     user: AdminUserRef
+    store: str = "apple"                    # apple | google
     plan: str
     product_id: Optional[str] = None
     status: str
@@ -193,6 +194,8 @@ class AdminSubscriptionRow(BaseModel):
 
 
 class AdminAppleNotice(BaseModel):
+    """A store notification (Apple or Google; the name is kept for older clients)."""
+    store: str = "apple"
     notification_type: str
     subtype: Optional[str] = None
     outcome: str
@@ -203,6 +206,7 @@ class AdminAppleNotice(BaseModel):
 class AdminSubscriptionsResponse(BaseModel):
     by_status: dict[str, int]
     by_plan: dict[str, int]                 # paying now (active, grace, or cancelled but not lapsed)
+    by_store: dict[str, int] = {}           # paying now, per store
     exempt_users: int
     renewing_soon: int                      # monthly/annual ending within 7 days
     subscriptions: list[AdminSubscriptionRow]

@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/Card';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { EmptyState, SkeletonCard } from '@/components/ui/Skeleton';
 import { FilterChips, brokerName, humanize, statusTone } from '@/components/admin/AdminKit';
+import { BrokerLogo } from '@/components/ui/BrokerLogo';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { formatCurrency, formatRelativeDate } from '@/helpers/formatters';
 
@@ -87,9 +88,12 @@ function BatchCard({ batch }: { batch: AdminBatchSummary }) {
         <View style={{ flex: 1 }} />
         <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
       </View>
-      <Text style={styles.meta} numberOfLines={1}>
-        {batch.portfolio_name ?? 'No portfolio'} · {brokerName(batch.brokerage_slug)}
-      </Text>
+      <View style={styles.brokerLine}>
+        <BrokerLogo slug={batch.brokerage_slug} size={16} />
+        <Text style={[styles.meta, { flexShrink: 1 }]} numberOfLines={1}>
+          {batch.portfolio_name ?? 'No portfolio'} · {brokerName(batch.brokerage_slug)}
+        </Text>
+      </View>
       <View style={styles.cardBottom}>
         <Text style={styles.metaStrong} numberOfLines={1}>
           @{batch.user.username ?? `user${batch.user.id}`}
@@ -178,6 +182,7 @@ export default function AdminTradesScreen() {
 }
 
 const styles = StyleSheet.create({
+  brokerLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   list: { paddingTop: spacing.xs, paddingBottom: spacing.xl },
   more: { marginVertical: spacing.md },
   summary: {

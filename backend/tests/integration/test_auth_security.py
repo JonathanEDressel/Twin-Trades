@@ -91,12 +91,6 @@ class TestAccessTokens:
         await client.post("/auth/logout-all", headers=_bearer(phone["access_token"]))
         assert (await client.get("/users/me", headers=_bearer(laptop["access_token"]))).status_code == 401
 
-    async def test_step_up_token_is_not_an_access_token(self, client, session):
-        user = await _user(session)
-        sid = await start_session(session, user)
-        step_up = Security.create_step_up_token(user, sid)
-        assert (await client.get("/users/me", headers=_bearer(step_up))).status_code == 401
-
     @pytest.mark.parametrize("change", ["alg_none", "wrong_aud", "wrong_iss", "wrong_secret"])
     async def test_forged_tokens_rejected(self, client, session, change):
         user = await _user(session)
@@ -234,39 +228,26 @@ class TestChangePassword:
         assert (await client.get("/users/me", headers=_bearer(resp.json()["access_token"]))).status_code == 200
 
 
-class TestStepUp:
+class TestNoPasswordStepUp:
+    """Only signing in asks for a password; sensitive actions need just the session."""
 
-    async def test_wrong_password_refused(self, client, session):
+    async def test_step_up_endpoint_is_gone(self, client, session):
         user = await _user(session)
         headers = await auth_headers(session, user)
-        resp = await client.post("/auth/step-up", json={"password": "Wrong-pass1!"}, headers=headers)
-        assert resp.status_code == 401
+        resp = await client.post("/auth/step-up", json={"password": PASSWORD}, headers=headers)
+        assert resp.status_code in (404, 405)
 
-    async def test_step_up_unlocks_sensitive_action(self, client, session):
+    async def test_delete_account_needs_only_the_session(self, client, session):
         user = await _user(session)
         headers = await auth_headers(session, user)
-        refused = await client.delete("/users/me", headers=headers)
-        assert refused.status_code == 403 and refused.json()["code"] == "STEP_UP_REQUIRED"
+        assert (await client.delete("/users/me", headers=headers)).status_code == 200
 
-        step = await client.post("/auth/step-up", json={"password": PASSWORD}, headers=headers)
-        assert step.status_code == 200
-        allowed = await client.delete("/users/me", headers={**headers, "X-Step-Up-Token": step.json()["step_up_token"]})
-        assert allowed.status_code == 200
-
-    async def test_step_up_token_bound_to_session(self, client, session):
-        user = await _user(session)
-        other_sid = await start_session(session, user)
-        foreign_step_up = Security.create_step_up_token(user, other_sid)
-        headers = await auth_headers(session, user)
-        resp = await client.delete("/users/me", headers={**headers, "X-Step-Up-Token": foreign_step_up})
-        assert resp.status_code == 403
-
-    async def test_admin_delete_requires_step_up(self, client, session):
+    async def test_admin_delete_needs_only_the_session(self, client, session):
         admin = await _user(session, role=UserRole.ultimate_admin)
         target = await _user(session)
         headers = await auth_headers(session, admin)
         resp = await client.delete(f"/admin/users/{target.id}", headers=headers)
-        assert resp.status_code == 403 and resp.json()["code"] == "STEP_UP_REQUIRED"
+        assert resp.status_code == 200, resp.text
 
 
 class TestOAuthState:

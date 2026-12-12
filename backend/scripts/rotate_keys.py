@@ -1,6 +1,8 @@
 """Re-wrap every user's data key with the current master key.
 
-Run after changing the master key:
+Run after changing the master key. Take a backup first
+(python -m scripts.backup_db) and keep the OLD key until a restore of that
+backup has been checked: see docs/RECOVERY.md.
 
 1. Local key: move the old key into BROKERAGE_ENCRYPTION_RETIRED_KEYS as
    "<old version>:<old hex>", put the new key in BROKERAGE_ENCRYPTION_KEY and

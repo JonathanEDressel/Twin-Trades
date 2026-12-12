@@ -188,15 +188,18 @@ class PortfolioDbContext:
         await self.session.flush()
         return await self.find_by_id(portfolio_id)
 
-    async def set_user_portfolio_left_at(self, user_id: int, portfolio_id: int) -> None:
+    async def set_user_portfolio_left_at(self, user_id: int, portfolio_id: int,
+                                         membership_id: int | None = None) -> None:
+        """Close the user's copies of a portfolio, or just one when `membership_id` is given."""
+        where = [
+            UserPortfolio.user_id == user_id,
+            UserPortfolio.portfolio_id == portfolio_id,
+            UserPortfolio.left_at.is_(None),
+        ]
+        if membership_id is not None:
+            where.append(UserPortfolio.id == membership_id)
         await self.session.execute(
-            update(UserPortfolio)
-            .where(
-                UserPortfolio.user_id == user_id,
-                UserPortfolio.portfolio_id == portfolio_id,
-                UserPortfolio.left_at.is_(None),
-            )
-            .values(left_at=datetime.now(timezone.utc))
+            update(UserPortfolio).where(*where).values(left_at=datetime.now(timezone.utc))
         )
         await self.session.flush()
 

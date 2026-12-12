@@ -1,11 +1,15 @@
 export type SubscriptionPlan = 'monthly' | 'annual' | 'lifetime';
 export type SubscriptionStatus = 'active' | 'expired' | 'cancelled' | 'grace_period';
 
+export type SubscriptionStore = 'apple' | 'google';
+
 export interface Subscription {
   id: number;
   plan: SubscriptionPlan;
   status: SubscriptionStatus;
-  apple_transaction_id: string;
+  /** Where it was bought; null for subscription-exempt accounts. */
+  store?: SubscriptionStore | null;
+  apple_transaction_id?: string | null;
   amount_paid: string;
   currency: string;
   expires_at: string | null;
@@ -50,6 +54,17 @@ export interface VerifyApplePayload {
   product_id?: string;
 }
 
+export interface VerifyGooglePayload {
+  purchase_token: string;
+  product_id: string;
+}
+
+/** Ties a store purchase to this account (Google obfuscatedAccountId, Apple appAccountToken). */
+export interface StoreAccountToken {
+  google_account_id: string;
+  apple_app_account_token: string;
+}
+
 export type BillingEventType =
   | 'payment_success'
   | 'payment_failed'
@@ -62,7 +77,9 @@ export interface BillingEvent {
   event_type: BillingEventType;
   amount: string;
   currency: string;
-  apple_transaction_id: string | null;
+  store?: SubscriptionStore | null;
+  apple_transaction_id?: string | null;
+  google_order_id?: string | null;
   occurred_at: string;
 }
 

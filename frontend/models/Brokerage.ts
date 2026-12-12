@@ -3,6 +3,8 @@ export interface BrokerageConnection {
   brokerage_slug: string;
   account_id: string | null;
   brokerage_name: string | null;
+  /** The user's own name for the account ("Roth IRA"); null = not set. */
+  nickname?: string | null;
   account_name: string | null;
   account_number_masked: string | null;
   /** false = connected read-only (orders refused); null = not known yet. */

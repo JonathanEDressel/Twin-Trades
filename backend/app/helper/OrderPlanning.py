@@ -213,39 +213,3 @@ def plan_add(weights: dict[str, Decimal], holdings: dict[str, Decimal], prices: 
     plan = allocate_buys(gaps, amount, prices, fractional)
     plan.plan_value = _cents(total)
     return plan
-
-
-def plan_withdraw(weights: dict[str, Decimal], holdings: dict[str, Decimal], prices: dict[str, Decimal],
-                  amount: Decimal, fractional: bool) -> Plan:
-    """Sells raising about `amount` from this copy's own shares, taken from the positions
-    furthest over target first (anything no longer in the portfolio counts as all over).
-    Never sells more units than the copy holds."""
-    plan = Plan()
-    value = copy_value(holdings, prices)
-    plan.plan_value = _cents(value)
-    if value <= 0 or amount <= 0:
-        return plan
-    remaining = value - min(amount, value)
-    excess = {}
-    for t, qty in holdings.items():
-        if qty <= 0:
-            continue
-        if not prices.get(t):
-            plan.dropped.append({"ticker": t, "reason": "No price available"})
-            continue
-        over = qty * prices[t] - remaining * weights.get(t, ZERO)
-        if over > 0:
-            excess[t] = over
-    total_excess = sum(excess.values(), ZERO)
-    if total_excess <= 0:
-        return plan
-    scale = min(Decimal("1"), amount / total_excess)
-    for t, over in sorted(excess.items(), key=lambda kv: -kv[1]):
-        price = prices[t]
-        units = min(_floor_units(over * scale / price, fractional), holdings[t])
-        if units <= 0 or units * price < MIN_ORDER_DOLLARS:
-            continue
-        plan.orders.append(PlannedOrder(
-            ticker=t, action="sell", est_price=price, est_amount=_cents(units * price), units=units,
-        ))
-    return plan

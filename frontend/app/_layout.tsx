@@ -8,8 +8,8 @@ import { getAccessToken, clearTokens } from '@/services/keychain';
 import { fetchMe } from '@/services/user';
 import { ApiError } from '@/services/api/errors';
 import { listenForNotificationTaps, requestPushPermission, registerDeviceToken } from '@/services/push';
+import { startStore } from '@/services/iap';
 import { colors } from '@/helpers/designTokens';
-import { StepUpModal } from '@/components/ui/StepUpModal';
 
 /** Screens that don't need a signed-in user. */
 const PUBLIC = ['/login', '/register', '/forgot-password', '/verify-otp', '/reset-password', '/change-password'];
@@ -26,6 +26,14 @@ export default function RootLayout() {
   useEffect(() => {
     resolveInitialRoot();
   }, []);
+
+  // Signed in (each launch and each sign-in): connect to the App Store / Google Play and
+  // record any purchase that was paid for but not yet recorded (the app closed before the
+  // server had it, or a pending payment completed). Never holds up a screen.
+  const userId = useAuthStore((s) => s.user?.id);
+  useEffect(() => {
+    if (userId) startStore().catch(() => undefined);
+  }, [userId]);
 
   // A tapped notification opens its screen; before sign-in it waits until after it.
   useEffect(
@@ -81,7 +89,6 @@ export default function RootLayout() {
         <Stack.Screen name="oauth/callback" />
         <Stack.Screen name="rebalance/[id]" />
       </Stack>
-      <StepUpModal />
       <StatusBar style="light" />
     </QueryClientProvider>
   );

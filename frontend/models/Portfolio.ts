@@ -43,8 +43,11 @@ export interface Portfolio {
 export interface MyCopy {
   membership_id: number;
   brokerage_connection_id: number | null;
+  /** For the broker's logo. */
+  brokerage_slug?: string | null;
+  /** The user's nickname for the account, else broker, account name and last 4. */
   account_label: string | null;
-  /** Net dollars put in (start + adds - withdrawals); null for older copies. */
+  /** Net dollars put in (start + adds; older copies may include past withdrawals); null for very old copies. */
   allocated_amount: string | null;
   cost_basis: string;
   positions: number;

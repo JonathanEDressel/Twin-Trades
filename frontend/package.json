@@ -6,7 +6,8 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
@@ -15,8 +16,7 @@
     "expo": "~54.0.37",
     "expo-crypto": "~15.0.9",
     "expo-haptics": "~15.0.8",
-    "expo-in-app-purchases": "^14.5.0",
-    "expo-linear-gradient": "~15.0.8",
+    "expo-iap": "6.7.2",
     "expo-linking": "~8.0.12",
     "expo-local-authentication": "~17.0.9",
     "expo-notifications": "~0.32.17",
@@ -31,7 +31,6 @@
     "react-native-screens": "~4.16.0",
     "react-native-svg": "15.12.1",
     "react-native-web": "^0.21.0",
-    "zod": "^4.3.6",
     "zustand": "^5.0.12"
   },
   "devDependencies": {

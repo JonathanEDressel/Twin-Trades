@@ -1,5 +1,6 @@
-"""Per-portfolio dollar amounts (plan 3.2): the minimum to start, adding and withdrawing
-money through the swipe-confirmed preview, and cash already set aside."""
+"""Per-portfolio dollar amounts (plan 3.2): the minimum to start, adding money through the
+swipe-confirmed preview, and cash already set aside. Withdrawing part of a copy is never
+offered; money comes out by deleting the portfolio from an account (and choosing to sell)."""
 import uuid
 from decimal import Decimal
 
@@ -28,30 +29,13 @@ def test_adding_money_only_buys_and_fills_the_gaps():
     assert [(o.ticker, o.action, o.est_amount) for o in plan.orders] == [("MSFT", "buy", P("200.00"))]
 
 
-def test_withdrawing_takes_from_the_most_overweight_and_never_oversells():
-    weights = {"AAPL": P("0.6"), "MSFT": P("0.4")}
-    holdings = {"AAPL": P("6"), "MSFT": P("8"), "OLD": P("1")}
-    prices = {"AAPL": P("100"), "MSFT": P("50"), "OLD": P("30")}
-    plan = OrderPlanning.plan_withdraw(weights, holdings, prices, P("200"), True)
-    sold = {o.ticker: o for o in plan.orders}
-    assert all(o.action == "sell" for o in plan.orders)
-    assert sold["OLD"].units == P("1")                      # no longer in the portfolio: goes first
-    assert all(o.units <= holdings[o.ticker] for o in plan.orders)
-    assert abs(sum(o.est_amount for o in plan.orders) - P("200")) <= P("0.05")
-
-
-def test_whole_share_withdrawals_round_down():
-    plan = OrderPlanning.plan_withdraw({"AAPL": P("1")}, {"AAPL": P("10")}, {"AAPL": P("100")}, P("250"), False)
-    assert [(o.ticker, o.units) for o in plan.orders] == [("AAPL", P("2"))]
-
-
 # ── Builders ────────────────────────────────────────────────────────────────
 
 async def _joined(client, session, user, amount="1000"):
     """A user who joined a 60/40 AAPL/MSFT portfolio with `amount` through the real flow."""
     portfolio = await _portfolio(session, {"AAPL": 60, "MSFT": 40})
     conn = await _connection(session, user)
-    headers = await auth_headers(session, user, step_up=True)
+    headers = await auth_headers(session, user)
     data = (await _preview(client, headers, kind="initial_buy", portfolio_id=portfolio.id,
                            brokerage_connection_id=conn.id, amount=amount)).json()
     out = await _confirm(client, headers, data["batch_token"])
@@ -187,41 +171,29 @@ class TestAdd:
         assert not cash["ok"] and "$200.00 available" in cash["text"]
 
 
-# ── Withdrawing ─────────────────────────────────────────────────────────────
+# ── No withdrawing; deleting from one account ───────────────────────────────
 
-class TestWithdraw:
+class TestNoWithdraw:
 
-    async def test_withdrawing_sells_part_of_this_copy_only(self, client, session):
+    async def test_withdrawing_is_refused(self, client, session):
         user = await _user(session)
-        portfolio, conn, headers, membership = await _joined(client, session, user)   # AAPL 6, MSFT 8
-        BROKER.positions = {"AAPL": P("50"), "MSFT": P("50")}                          # other copies too
-        data = (await _preview(client, headers, kind="withdraw", portfolio_id=portfolio.id, amount="200")).json()
-        assert data["batch_token"], data["checks"]
-        assert all(o["action"] == "sell" for o in data["orders"])
-        assert P(data["total_sell"]) == P("200.00")
+        portfolio, conn, headers, _ = await _joined(client, session, user)
+        for body in ({"amount": "200"}, {}, {"amount": "200", "brokerage_connection_id": conn.id}):
+            r = await _preview(client, headers, kind="withdraw", portfolio_id=portfolio.id, **body)
+            assert r.status_code == 400 and r.json()["code"] == "WITHDRAW_NOT_ALLOWED"
+        assert BROKER.calls == []
 
+    async def test_a_withdraw_review_from_before_is_never_placed(self, client, session):
+        user = await _user(session)
+        portfolio, _, headers, membership = await _joined(client, session, user)
+        data = (await _preview(client, headers, kind="add_funds", portfolio_id=portfolio.id, amount="100")).json()
+        batch = (await session.execute(select(TradeBatch).where(
+            TradeBatch.user_id == user.id, TradeBatch.status == TradeBatchStatus.previewed))).scalar_one()
+        batch.kind = TradeBatchKind.withdraw          # as if previewed before withdrawing was removed
+        await session.commit()
         out = await _confirm(client, headers, data["batch_token"])
-        assert out.status_code == 200
-        await session.refresh(membership)
-        assert membership.allocated_amount == P("800.00") and membership.left_at is None
-        positions = {p.ticker: p.units for p in (await session.execute(
-            select(MembershipPosition).where(MembershipPosition.membership_id == membership.id))).scalars()}
-        assert positions == {"AAPL": P("4.8"), "MSFT": P("6.4")}
-
-    async def test_withdrawing_nearly_everything_points_to_sell_all(self, client, session):
-        user = await _user(session)
-        portfolio, _, headers, _ = await _joined(client, session, user)
-        r = await _preview(client, headers, kind="withdraw", portfolio_id=portfolio.id, amount="990")
-        assert r.status_code == 400 and r.json()["code"] == "WITHDRAW_ALL"
-
-    async def test_withdrawing_from_an_empty_copy(self, client, session):
-        user = await _user(session)
-        portfolio = await _portfolio(session, {"AAPL": 100})
-        conn = await _connection(session, user)
-        await _membership(session, user, portfolio, conn)
-        headers = await auth_headers(session, user)
-        r = await _preview(client, headers, kind="withdraw", portfolio_id=portfolio.id, amount="50")
-        assert r.status_code == 400
+        assert out.status_code == 400 and out.json()["code"] == "WITHDRAW_NOT_ALLOWED"
+        assert BROKER.calls == []
 
     async def test_a_closed_copy_cannot_be_changed_by_an_old_review(self, client, session):
         user = await _user(session)
@@ -232,6 +204,64 @@ class TestWithdraw:
         out = await _confirm(client, headers, data["batch_token"])
         assert out.status_code == 409
         assert BROKER.calls == []
+
+
+async def _two_copies(client, session, user):
+    """The same 60/40 portfolio copied in two accounts (a Roth IRA and a taxable account)."""
+    portfolio = await _portfolio(session, {"AAPL": 60, "MSFT": 40})
+    roth = await _connection(session, user, account="roth")
+    taxable = await _connection(session, user, account="taxable")
+    headers = await auth_headers(session, user)
+    ids = (portfolio.id, roth.id, taxable.id)
+    for conn_id in ids[1:]:
+        data = (await _preview(client, headers, kind="initial_buy", portfolio_id=ids[0],
+                               brokerage_connection_id=conn_id, amount="1000")).json()
+        assert (await _confirm(client, headers, data["batch_token"])).status_code == 200
+    BROKER.calls.clear()
+    return ids, headers
+
+
+async def _open_by_account(session, user_id, portfolio_id):
+    session.expire_all()
+    rows = (await session.execute(select(UserPortfolio).where(
+        UserPortfolio.user_id == user_id, UserPortfolio.portfolio_id == portfolio_id,
+        UserPortfolio.left_at.is_(None)))).scalars().all()
+    return {r.brokerage_connection_id: r.id for r in rows}
+
+
+class TestDeleteOneCopy:
+
+    async def test_deleting_without_selling_closes_only_that_account(self, client, session):
+        user = await _user(session)
+        uid = user.id
+        (pid, roth, taxable), headers = await _two_copies(client, session, user)
+        copies = await _open_by_account(session, uid, pid)
+
+        r = await client.delete(f"/portfolios/{pid}/leave", params={"membership_id": copies[roth]}, headers=headers)
+        assert r.status_code == 200
+        assert set(await _open_by_account(session, uid, pid)) == {taxable}
+        assert BROKER.calls == []                                   # nothing sold
+
+        # Someone else's (or an already closed) copy is not found.
+        again = await client.delete(f"/portfolios/{pid}/leave", params={"membership_id": copies[roth]},
+                                    headers=headers)
+        assert again.status_code == 404
+
+    async def test_selling_one_account_sells_and_closes_only_that_copy(self, client, session):
+        user = await _user(session)
+        uid = user.id
+        (pid, roth, taxable), headers = await _two_copies(client, session, user)
+        BROKER.positions = {"AAPL": P("100"), "MSFT": P("100")}
+
+        both = (await _preview(client, headers, kind="full_sell", portfolio_id=pid)).json()
+        one = (await _preview(client, headers, kind="full_sell", portfolio_id=pid,
+                              brokerage_connection_id=roth)).json()
+        assert len(both["orders"]) == 2 * len(one["orders"]) > 0
+        assert all(o["action"] == "sell" for o in one["orders"])
+
+        out = await _confirm(client, headers, one["batch_token"])
+        assert out.status_code == 200, out.text
+        assert set(await _open_by_account(session, uid, pid)) == {taxable}
 
 
 # ── What the user sees ──────────────────────────────────────────────────────

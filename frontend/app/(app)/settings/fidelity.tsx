@@ -22,8 +22,10 @@ import { TextField } from '@/components/ui/TextField';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { EmptyState, Skeleton } from '@/components/ui/Skeleton';
 import { Reveal } from '@/components/ui/Reveal';
+import { BrokerLogo } from '@/components/ui/BrokerLogo';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { haptic } from '@/helpers/motion';
+import { biometricName, thisDevice } from '@/helpers/platformCopy';
 
 const BROKER = 'fidelity';
 const CODE = /^[0-9]{6,8}$/;
@@ -75,7 +77,6 @@ export default function FidelityLinkScreen() {
       });
       setTimeout(() => router.back(), 900);
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') return;
       if (e instanceof ApiError && e.serverCode === 'DIRECT_CODE_REQUIRED') {
         setNeedsCode(true);
         setToast({ message: 'Enter the code Fidelity just sent you, then link again.', variant: 'error' });
@@ -101,16 +102,17 @@ export default function FidelityLinkScreen() {
           ready ? (
             <View>
               <PrimaryButton
-                title="Confirm with Face ID and link"
+                title={`Confirm with ${biometricName} and link`}
                 onPress={submit}
                 loading={busy}
                 disabled={!canSubmit}
               />
-              <Text style={styles.footnote}>The key that unlocks your login stays on this iPhone.</Text>
+              <Text style={styles.footnote}>The key that unlocks your login stays on {thisDevice}.</Text>
             </View>
           ) : undefined
         }
       >
+        <BrokerLogo slug="fidelity" size={56} style={{ marginBottom: spacing.md }} />
         {isLoading && (
           <View style={{ gap: spacing.md }}>
             <Skeleton height={140} rounded={radius.lg} />

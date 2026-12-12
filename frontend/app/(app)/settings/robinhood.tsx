@@ -26,8 +26,10 @@ import { TextField } from '@/components/ui/TextField';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { EmptyState, Skeleton } from '@/components/ui/Skeleton';
 import { Reveal } from '@/components/ui/Reveal';
+import { BrokerLogo } from '@/components/ui/BrokerLogo';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { haptic } from '@/helpers/motion';
+import { biometricName, thisDevice } from '@/helpers/platformCopy';
 
 const BROKER = 'robinhood';
 const CODE = /^[0-9]{6,8}$/;
@@ -99,7 +101,6 @@ export default function RobinhoodLinkScreen() {
       });
       setTimeout(() => router.back(), 900);
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') return;
       if (e instanceof ApiError) {
         const pending = typeof e.data?.pending === 'string' ? e.data.pending : null;
         if (e.serverCode === 'DIRECT_CODE_REQUIRED' && pending) {
@@ -136,7 +137,7 @@ export default function RobinhoodLinkScreen() {
 
   const ready = consent?.enabled;
   const title =
-    step.kind === 'code' ? 'Verify with code' : step.kind === 'approve' ? "I've approved it, continue" : 'Confirm with Face ID and link';
+    step.kind === 'code' ? 'Verify with code' : step.kind === 'approve' ? "I've approved it, continue" : `Confirm with ${biometricName} and link`;
 
   return (
     <>
@@ -148,11 +149,12 @@ export default function RobinhoodLinkScreen() {
           ready ? (
             <View>
               <PrimaryButton title={title} onPress={submit} loading={busy} disabled={!canSubmit} />
-              <Text style={styles.footnote}>Your password is never stored. The sign-in stays locked to this iPhone.</Text>
+              <Text style={styles.footnote}>Your password is never stored. The sign-in stays locked to {thisDevice}.</Text>
             </View>
           ) : undefined
         }
       >
+        <BrokerLogo slug="robinhood" size={56} style={{ marginBottom: spacing.md }} />
         {isLoading && (
           <View style={{ gap: spacing.md }}>
             <Skeleton height={140} rounded={radius.lg} />

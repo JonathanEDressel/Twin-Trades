@@ -16,6 +16,7 @@ MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 ALLOWED_HOSTS = {"data.alpaca.markets", "query1.finance.yahoo.com"}
 
 Closes = Dict[str, Dict[str, float]]
+Prices = Dict[str, float]
 
 
 def _check(url: str) -> None:
@@ -33,6 +34,11 @@ class PriceProvider:
         """{symbol: {YYYY-MM-DD: adjusted close}} for the symbols the provider knows."""
         raise NotImplementedError
 
+    def latest_prices(self, symbols: list[str]) -> Prices:
+        """{symbol: the latest price} for order estimates. Symbols the provider doesn't know are left out;
+        a failed request raises SourceError (never a silent empty answer)."""
+        raise NotImplementedError
+
 
 class AlpacaDataProvider(PriceProvider):
     """Alpaca Market Data v2 daily bars, split- and dividend-adjusted (`adjustment=all`)."""
@@ -40,6 +46,8 @@ class AlpacaDataProvider(PriceProvider):
     licensed = True
     batch = 50
     URL = "https://data.alpaca.markets/v2/stocks/bars"
+    SNAPSHOTS_URL = "https://data.alpaca.markets/v2/stocks/snapshots"
+    SNAPSHOT_BATCH = 100
 
     def __init__(self, key_id: str, secret: str, feed: str = "iex", http: Optional[PoliteSession] = None):
         if not key_id or not secret:
@@ -79,6 +87,40 @@ class AlpacaDataProvider(PriceProvider):
         return out
 
 
+    def latest_prices(self, symbols: list[str]) -> Prices:
+        """Live prices from snapshots: the latest trade, else today's bar, else yesterday's close."""
+        _check(self.SNAPSHOTS_URL)
+        out: Prices = {}
+        wanted = set(symbols)
+        for i in range(0, len(symbols), self.SNAPSHOT_BATCH):
+            chunk = symbols[i:i + self.SNAPSHOT_BATCH]
+            response = self.http.get(self.SNAPSHOTS_URL, params={"symbols": ",".join(chunk), "feed": self.feed},
+                                     max_bytes=MAX_RESPONSE_BYTES)
+            if response.status_code != 200:
+                raise SourceError(f"Alpaca market data returned {response.status_code}")
+            try:
+                data = json.loads(response.content)
+            except ValueError:
+                raise SourceError("Alpaca market data wasn't valid JSON")
+            if not isinstance(data, dict):
+                raise SourceError("Alpaca market data returned an unexpected response")
+            for symbol, snap in data.items():
+                if symbol in wanted and isinstance(snap, dict):
+                    price = snapshot_price(snap)
+                    if price is not None:
+                        out[symbol] = price
+        return out
+
+
+def snapshot_price(snap: dict) -> Optional[float]:
+    """The freshest positive price in an Alpaca snapshot."""
+    for key, field in (("latestTrade", "p"), ("dailyBar", "c"), ("prevDailyBar", "c")):
+        value = (snap.get(key) or {}).get(field)
+        if isinstance(value, (int, float)) and value > 0:
+            return round(float(value), 4)
+    return None
+
+
 def yahoo_symbol(ticker: str) -> str:
     """Disclosure tickers use BRK.B; Yahoo uses BRK-B."""
     return ticker.replace(".", "-").replace("/", "-")
@@ -115,6 +157,9 @@ class YahooDevProvider(PriceProvider):
     def __init__(self, http: Optional[PoliteSession] = None):
         self.http = http or PoliteSession(gap=0.5)
 
+    def latest_prices(self, symbols: list[str]) -> Prices:
+        return _yahoo_latest(self, symbols)
+
     def daily_closes(self, symbols: list[str], start: date, end: date) -> Closes:
         out: Closes = {}
         span = "2y" if (end - start).days > 365 else "1y"
@@ -135,6 +180,31 @@ class YahooDevProvider(PriceProvider):
             if closes:
                 out[symbol] = closes
         return out
+
+
+def _yahoo_latest(provider: "YahooDevProvider", symbols: list[str]) -> Prices:
+    out: Prices = {}
+    for symbol in symbols:
+        url = provider.URL.format(symbol=yahoo_symbol(symbol))
+        _check(url)
+        response = provider.http.get(url, params={"range": "5d", "interval": "1d"}, max_bytes=MAX_RESPONSE_BYTES)
+        if response.status_code in (400, 404):
+            continue
+        if response.status_code != 200:
+            raise SourceError(f"Prices returned {response.status_code}")
+        try:
+            data = json.loads(response.content)
+        except ValueError:
+            raise SourceError("Prices weren't valid JSON")
+        result = ((data or {}).get("chart") or {}).get("result") or []
+        meta = ((result[0] or {}).get("meta") or {}) if result else {}
+        price = meta.get("regularMarketPrice")
+        if not (isinstance(price, (int, float)) and price > 0):
+            closes = parse_chart(data)
+            price = closes[max(closes)] if closes else None
+        if price:
+            out[symbol] = round(float(price), 4)
+    return out
 
 
 def get_provider(settings) -> Optional[PriceProvider]:

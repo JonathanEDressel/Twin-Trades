@@ -22,6 +22,7 @@ class BrokerageConnection(Base):
     account_id = Column(String(255), nullable=True)        # direct: an opaque hash, never the number
     # Display metadata
     brokerage_name = Column(String(100), nullable=True)    # e.g. "Robinhood", "Schwab"
+    nickname = Column(String(40), nullable=True)           # the user's own name for it ("Roth IRA")
     account_name = Column(String(255), nullable=True)
     account_number_masked = Column(String(64), nullable=True)  # last 4 only, display only
     # Whether orders can be placed through this connection. False = refused before
@@ -37,6 +38,13 @@ class BrokerageConnection(Base):
     revoked_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
+
+    def label(self) -> str:
+        """How the user sees this account: their nickname, else broker, account name and last 4."""
+        if self.nickname:
+            return self.nickname
+        return " ".join(p for p in (self.brokerage_name or self.brokerage_slug.title(), self.account_name,
+                                    self.account_number_masked) if p)
 
     __table_args__ = (
         UniqueConstraint("user_id", "brokerage_slug", "account_id", name="uq_brokerage_account"),

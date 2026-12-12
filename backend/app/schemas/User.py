@@ -17,10 +17,14 @@ class UserResponse(BaseModel):
     is_active: bool
     subscription_exempt: bool
     sim_trading_enabled: bool = False
+    live_trading_enabled: bool = True
     created_at: datetime
 
 
 class UserUpdatePayload(BaseModel):
+    # Feeds a setattr loop: anything but these fields (role, flags...) is refused.
+    model_config = ConfigDict(extra="forbid")
+
     display_name: str | None = Field(default=None, max_length=100)
     avatar_url: str | None = Field(default=None, max_length=500, pattern=r"^https://\S+$")
     rebalance_confirmation: RebalanceConfirmation | None = None
@@ -36,6 +40,7 @@ class AdminUserUpdatePayload(BaseModel):
     is_active: bool | None = None
     subscription_exempt: bool | None = None
     sim_trading_enabled: bool | None = None
+    live_trading_enabled: bool | None = None      # site admins only
     username: str | None = Field(default=None, min_length=3, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
     email: EmailStr | None = None
     display_name: str | None = Field(default=None, max_length=100)
@@ -52,7 +57,9 @@ class AdminUserResponse(BaseModel):
     is_active: bool
     subscription_exempt: bool
     sim_trading_enabled: bool
+    live_trading_enabled: bool = True
     created_at: datetime
+    deleted_at: datetime | None = None
     subscription_status: str | None
     subscription_plan: str | None
     portfolio_count: int

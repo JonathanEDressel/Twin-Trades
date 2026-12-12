@@ -5,12 +5,12 @@ from app.helper.Database import get_session
 from app.middleware.AuthMiddleware import (
     AuthContext, get_auth_context, get_full_auth_context, get_current_user, get_current_user_any_scope,
 )
-from app.middleware.RateLimiters import auth_limiter, otp_limiter, password_reset_limiter
+from app.middleware.RateLimiters import auth_limiter, otp_limiter, otp_user_limiter, password_reset_limiter
 from app.services.AuthService import AuthService
 from app.schemas.Auth import (
     LoginPayload, RegisterPayload, OtpPayload, RequestOtpPayload,
     ChangePasswordPayload, ForgotPasswordPayload, ResetPasswordPayload,
-    RefreshPayload, LogoutPayload, TokenResponse, StepUpPayload, StepUpResponse,
+    RefreshPayload, LogoutPayload, TokenResponse,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -60,18 +60,6 @@ async def logout_all(ctx: AuthContext = Depends(get_full_auth_context), session:
     return {"message": "Logged out everywhere"}
 
 
-@router.post("/step-up", response_model=StepUpResponse)
-@otp_limiter
-async def step_up(
-    request: Request,
-    body: StepUpPayload,
-    ctx: AuthContext = Depends(get_full_auth_context),
-    session: AsyncSession = Depends(get_session),
-):
-    ip, user_agent = _client_info(request)
-    return await AuthService(session).step_up(body, ctx.user, ctx.session_id, ip, user_agent)
-
-
 @router.post("/request-otp")
 @otp_limiter
 async def request_otp(request: Request, body: RequestOtpPayload, current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
@@ -88,6 +76,7 @@ async def verify_otp(request: Request, body: OtpPayload, current_user=Depends(ge
 
 @router.post("/change-password", response_model=TokenResponse)
 @otp_limiter
+@otp_user_limiter
 async def change_password(request: Request, body: ChangePasswordPayload, current_user=Depends(get_current_user_any_scope), session: AsyncSession = Depends(get_session)):
     return await AuthService(session).change_password(body, current_user)
 

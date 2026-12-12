@@ -1,0 +1,57 @@
+{% extends "_layout.html" %}
+{% block title %}Privacy policy{% endblock %}
+{% block body %}
+<h1>Privacy policy</h1>
+<p class="meta">{{ app_name }}, operated by {{ company }}</p>
+<p class="note">Draft for legal review. Have counsel review this text, then remove this notice, before release.</p>
+
+<h2>What {{ app_name }} does</h2>
+<p>{{ app_name }} lets you follow model portfolios and place the matching trades in brokerage accounts you link. Every batch of orders is shown to you and placed only after you approve it.</p>
+
+<h2>What we collect</h2>
+<table>
+  <tr><th>Data</th><th>Why</th></tr>
+  <tr><td>Account: email, username, display name, a password hash (never the password), optional phone number</td><td>Signing in, account emails, the verification codes you ask for</td></tr>
+  <tr><td>Linked brokerage accounts: the broker, the last 4 characters of the account number, an account nickname you choose, sign-in tokens or details</td><td>Reading positions and placing the orders you approve</td></tr>
+  <tr><td>Portfolios you follow, amounts you put in, orders and their results, your approvals</td><td>Running the service and keeping the records brokerage activity requires</td></tr>
+  <tr><td>Purchases: the store (Apple or Google), product, dates and store transaction or order ids</td><td>Giving you the access you paid for</td></tr>
+  <tr><td>Device: a push notification token, and on your phone a device key that never leaves it</td><td>Notifications; protecting stored brokerage sign-ins</td></tr>
+  <tr><td>Security records: sign-in attempts with IP address and device type, server logs</td><td>Protecting accounts and finding faults</td></tr>
+</table>
+<p>We don't use advertising or analytics SDKs, don't track you across other apps or sites, and don't sell or rent your data.</p>
+
+<h2>How brokerage sign-ins are protected</h2>
+<ul>
+  <li>Brokerage tokens and your phone number are encrypted (AES-256-GCM) with a key unique to your account, itself protected by a master key kept outside the database.</li>
+  <li>For Robinhood and Fidelity, what signs you in is also sealed with a key that stays on your phone behind Face ID, fingerprint or your passcode. Our servers can't open it without your device, so we use it only while you are approving orders in the app.</li>
+  <li>Your Robinhood password is never stored. For Fidelity, the login you give is stored this way because Fidelity asks for it at each sign-in.</li>
+  <li>Robinhood and Fidelity are connected through unofficial interfaces, not services those brokers provide to us. They are not affiliated with {{ app_name }}.</li>
+</ul>
+
+<h2>Who we share data with</h2>
+<p>Only what each needs:</p>
+<ul>
+  <li><strong>Your brokers</strong>: your sign-in and the orders you approve.</li>
+  <li><strong>Apple and Google</strong>: purchase verification and push notifications.</li>
+  <li><strong>Our email and SMS providers</strong>: messages you ask for, such as verification codes.</li>
+  <li><strong>Our market-data provider</strong>: ticker symbols only, never anything about you.</li>
+  <li><strong>Our hosting and key-management providers</strong>: they store encrypted data for us.</li>
+  <li><strong>Authorities</strong>: when the law requires it.</li>
+</ul>
+
+<h2>How long we keep it</h2>
+<p>We keep your data while your account is open. When you delete your account, sign-in is disabled at once and your brokerage sign-ins are no longer used. Records the law or our obligations require (orders, approvals, purchases, security logs) are kept for as long as required; you can ask us to erase the rest. See <a href="delete-account">Deleting your account</a>.</p>
+
+<h2>Your choices and rights</h2>
+<ul>
+  <li>Disconnect a brokerage account at any time in Account → Brokerage accounts.</li>
+  <li>Change notification settings in the app or on your phone.</li>
+  <li>Ask for a copy of your data, a correction, or erasure by emailing <a href="mailto:{{ contact }}">{{ contact }}</a>. Depending on where you live (for example the EU, UK or California) you may have further rights, which we will honour.</li>
+</ul>
+
+<h2>Children</h2>
+<p>{{ app_name }} is not for anyone under 18.</p>
+
+<h2>Changes and contact</h2>
+<p>We will post changes here and tell you in the app about significant ones. Questions: <a href="mailto:{{ contact }}">{{ contact }}</a>.</p>
+{% endblock %}

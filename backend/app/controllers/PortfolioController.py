@@ -2,7 +2,6 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.helper.Database import get_session
 from app.middleware.AuthMiddleware import get_current_user
-from app.middleware.RateLimiters import api_limiter
 from app.schemas.Portfolio import PortfolioResponse, JoinPortfolioPayload, MarketplaceResponse, PerformanceResponse
 from app.services.PortfolioService import PortfolioService
 
@@ -48,6 +47,12 @@ async def join_portfolio(body: JoinPortfolioPayload, current_user=Depends(get_cu
 
 
 @router.delete("/{portfolio_id}/leave")
-async def leave_portfolio(portfolio_id: int, current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
-    await PortfolioService(session).leave(current_user.id, portfolio_id)
+async def leave_portfolio(
+    portfolio_id: int,
+    membership_id: int | None = Query(None, description="Only this copy (one account); default: every copy"),
+    current_user=Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Delete the portfolio without selling: its shares stay in the brokerage account."""
+    await PortfolioService(session).leave(current_user.id, portfolio_id, membership_id)
     return {"message": "Left portfolio"}

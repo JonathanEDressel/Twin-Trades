@@ -5,7 +5,7 @@ from app.controllers.RebalanceDbContext import RebalanceDbContext
 from app.controllers.PortfolioDbContext import PortfolioDbContext
 from app.models.TradeModel import RebalanceEvent, RebalanceEventStatus
 from app.schemas.Rebalance import PendingRebalanceResponse, RebalanceHoldingDiff, ConfirmRebalanceResponse
-from app.helper.ErrorHandler import ConflictError, NotFoundError, ForbiddenError
+from app.helper.ErrorHandler import ConflictError, NotFoundError
 import logging
 
 logger = logging.getLogger(__name__)
@@ -123,7 +123,8 @@ class RebalanceService:
             raise NotFoundError("Rebalance not found or no longer pending")
         membership = await self.portfolio_db.find_user_portfolio(user_id, event.portfolio_id)
         if membership is None:
-            raise ForbiddenError("You are not a member of this portfolio")
+            # Same answer as a missing event, so ids can't be probed for pending updates.
+            raise NotFoundError("Rebalance not found or no longer pending")
         existing = await self.rebalance_db.find_user_decision(user_id, event_id)
         if existing is not None and existing.decision == "confirmed":
             raise ConflictError("You already approved this update")

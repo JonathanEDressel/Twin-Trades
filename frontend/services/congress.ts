@@ -38,7 +38,6 @@ export async function fetchDraft(id: number): Promise<DraftDetail> {
   return (await apiClient.get<DraftDetail>(`${base}/drafts/${id}`)).data;
 }
 
-/** Needs a step-up (the API client asks for the password). */
 export async function publishDraft(id: number): Promise<{ message: string }> {
   return (await apiClient.post(`${base}/drafts/${id}/publish`)).data;
 }

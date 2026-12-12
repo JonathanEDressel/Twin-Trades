@@ -23,7 +23,6 @@ _ARGON2 = PasswordHasher(time_cost=3, memory_cost=64 * 1024, parallelism=4, hash
 _PEPPER_PREFIX = "p1$"
 ACCESS_TOKEN_EXPIRE_MINUTES = 15
 REFRESH_TOKEN_EXPIRE_DAYS = 30
-STEP_UP_EXPIRE_MINUTES = 5
 OAUTH_STATE_EXPIRE_MINUTES = 10
 
 JWT_ALGORITHM = "HS256"
@@ -31,7 +30,6 @@ JWT_ISSUER = "twintrades-api"
 JWT_AUDIENCE = "twintrades-app"
 
 TOKEN_TYPE_ACCESS = "access"
-TOKEN_TYPE_STEP_UP = "step_up"
 SCOPE_CHANGE_PASSWORD_ONLY = "change_password_only"
 
 _dummy_hash: str | None = None
@@ -151,11 +149,6 @@ class Security:
         if user.must_change_password:
             claims["scope"] = SCOPE_CHANGE_PASSWORD_ONLY
         return Security.sign_jwt(claims, TOKEN_TYPE_ACCESS, timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
-
-    @staticmethod
-    def create_step_up_token(user, session_id: str) -> str:
-        claims = {"sub": str(user.id), "ver": user.token_version or 0, "sid": session_id}
-        return Security.sign_jwt(claims, TOKEN_TYPE_STEP_UP, timedelta(minutes=STEP_UP_EXPIRE_MINUTES))
 
     # ── Opaque tokens (refresh tokens, OAuth state) ──────────────────────────
 

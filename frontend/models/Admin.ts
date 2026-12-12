@@ -20,6 +20,7 @@ export interface AdminUserUpdate {
   is_active?: boolean;
   subscription_exempt?: boolean;
   sim_trading_enabled?: boolean;
+  live_trading_enabled?: boolean;   // site admins only
   username?: string;
   email?: string;
   display_name?: string;
@@ -36,7 +37,9 @@ export interface AdminUser {
   is_active: boolean;
   subscription_exempt: boolean;
   sim_trading_enabled: boolean;
+  live_trading_enabled?: boolean;
   created_at: string;
+  deleted_at?: string | null;
   subscription_status: string | null;
   subscription_plan: string | null;
   portfolio_count: number;

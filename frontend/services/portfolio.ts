@@ -43,8 +43,9 @@ export async function joinPortfolio(payload: JoinPortfolioPayload): Promise<void
   await apiClient.post(endpoints.joinPortfolio(), payload);
 }
 
-export async function leavePortfolio(portfolioId: number): Promise<void> {
-  await apiClient.delete(endpoints.leavePortfolio(portfolioId));
+/** Delete a portfolio without selling: one copy (one account) when `membershipId` is given. */
+export async function leavePortfolio(portfolioId: number, membershipId?: number): Promise<void> {
+  await apiClient.delete(endpoints.leavePortfolio(portfolioId, membershipId));
 }
 
 export async function fetchPendingRebalances(): Promise<PendingRebalance[]> {

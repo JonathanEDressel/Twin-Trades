@@ -7,7 +7,6 @@ export const endpoints = {
   refresh: () => '/auth/refresh',
   logout: () => '/auth/logout',
   logoutAll: () => '/auth/logout-all',
-  stepUp: () => '/auth/step-up',
   requestOtp: () => '/auth/request-otp',
   verifyOtp: () => '/auth/verify-otp',
   changePassword: () => '/auth/change-password',
@@ -24,15 +23,18 @@ export const endpoints = {
   portfolioDetail: (id: number) => `/portfolios/${id}`,
   portfolioPerformance: (id: number) => `/portfolios/${id}/performance`,
   joinPortfolio: () => '/portfolios/join',
-  leavePortfolio: (id: number) => `/portfolios/${id}/leave`,
+  leavePortfolio: (id: number, membershipId?: number) =>
+    `/portfolios/${id}/leave` + (membershipId != null ? `?membership_id=${membershipId}` : ''),
 
   // Rebalances
   pendingRebalances: () => '/rebalances/pending',
   rejectRebalance: (id: number) => `/rebalances/${id}/reject`,
 
   // Trades
-  tradeHistory: (page: number, pageSize: number) =>
-    `/trades/history?page=${page}&page_size=${pageSize}`,
+  tradeHistory: (page: number, pageSize: number, filter: { action?: string; status?: string } = {}) =>
+    `/trades/history?page=${page}&page_size=${pageSize}` +
+    (filter.action ? `&action=${encodeURIComponent(filter.action)}` : '') +
+    (filter.status ? `&status=${encodeURIComponent(filter.status)}` : ''),
   tradePreview: () => '/trades/preview',
   tradeConfirm: () => '/trades/confirm',
   tradeBatch: (id: number) => `/trades/batches/${id}`,
@@ -40,6 +42,8 @@ export const endpoints = {
   // Subscriptions
   subscriptionStatus: () => '/subscriptions/status',
   verifyApple: () => '/subscriptions/verify-apple',
+  verifyGoogle: () => '/subscriptions/verify-google',
+  storeAccountToken: () => '/subscriptions/account-token',
   cancelSubscription: () => '/subscriptions/cancel',
   subscriptionPlans: () => '/subscriptions/plans',
   entitlement: () => '/subscriptions/entitlement',
@@ -53,14 +57,17 @@ export const endpoints = {
   initiateOAuth: (slug: string) => `/brokerages/oauth/initiate`,
   oauthCallback: () => '/brokerages/oauth/callback',
   disconnectBrokerage: (id: number) => `/brokerages/connections/${id}`,
+  renameBrokerage: (id: number) => `/brokerages/connections/${id}`,
   // Direct, user-present brokerages (Robinhood, Fidelity)
   directConsent: (broker: string) => `/brokerages/direct/${broker}/consent`,
   directLink: (broker: string) => `/brokerages/direct/${broker}/link`,
 
   // Admin
-  adminUsers: (page: number, pageSize: number, search?: string, sortBy = 'created_at', sortOrder = 'desc') =>
-    `/admin/users?page=${page}&page_size=${pageSize}&sort_by=${sortBy}&sort_order=${sortOrder}${search ? `&search=${encodeURIComponent(search)}` : ''}`,
+  adminUsers: (page: number, pageSize: number, search?: string, sortBy = 'created_at', sortOrder = 'desc', deleted = false) =>
+    `/admin/users?page=${page}&page_size=${pageSize}&sort_by=${sortBy}&sort_order=${sortOrder}${search ? `&search=${encodeURIComponent(search)}` : ''}${deleted ? '&deleted=true' : ''}`,
   adminUser: (id: number) => `/admin/users/${id}`,
+  adminUserExport: (id: number) => `/admin/users/${id}/export`,
+  adminUserErase: (id: number) => `/admin/users/${id}/erase`,
   adminPortfolios: () => '/admin/portfolios',
   adminPortfolio: (id: number) => `/admin/portfolios/${id}`,
   adminPortfolioHoldings: (id: number) => `/admin/portfolios/${id}/holdings`,

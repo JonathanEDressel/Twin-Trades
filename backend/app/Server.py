@@ -1,7 +1,6 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -11,7 +10,7 @@ from app.helper.Config import settings
 from app.helper.Logger import configure_logging
 from sqlalchemy.exc import IntegrityError
 from app.helper.ErrorHandler import AppError, app_error_handler, integrity_error_handler, unexpected_error_handler
-from app.middleware.RateLimiters import limiter
+from app.middleware.RateLimiters import limiter, rate_limited_handler
 from app.middleware.RequestId import RequestIdMiddleware
 from app.Routes import register_routes
 
@@ -24,6 +23,7 @@ from app.jobs.MonthlyReports import send_monthly_reports
 from app.jobs.ReconcileOrders import reconcile_orders
 from app.jobs.CongressFetch import fetch_congress
 from app.jobs.Sec13fFetch import fetch_13f
+from app.jobs.SecurityAlerts import check_security_alerts
 
 from app.brokerages.Factory import BrokerageFactory
 from app.brokerages.webull.Adapter import WebullAdapter
@@ -68,6 +68,8 @@ async def lifespan(app: FastAPI):
                       max_instances=1, coalesce=True)
     scheduler.add_job(fetch_13f, "interval", hours=settings.SEC13F_FETCH_HOURS, id="sec13f_fetch",
                       max_instances=1, coalesce=True)
+    scheduler.add_job(check_security_alerts, "interval", minutes=5, id="security_alerts",
+                      max_instances=1, coalesce=True)
     scheduler.start()
 
     yield
@@ -94,7 +96,7 @@ def create_app() -> FastAPI:
     )
 
     app.state.limiter = limiter
-    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.add_exception_handler(RateLimitExceeded, rate_limited_handler)
     app.add_exception_handler(AppError, app_error_handler)
     app.add_exception_handler(IntegrityError, integrity_error_handler)
     app.add_exception_handler(Exception, unexpected_error_handler)

@@ -7,11 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.controllers.AuthDbContext import AuthDbContext
 from app.controllers.UserDbContext import UserDbContext
 from app.helper.ErrorHandler import UnauthorizedError, ConflictError, BadRequestError
-from app.helper.Security import Security, REFRESH_TOKEN_EXPIRE_DAYS, STEP_UP_EXPIRE_MINUTES
+from app.helper.Security import Security, REFRESH_TOKEN_EXPIRE_DAYS
 from app.integrations.Mailer import send_email
 from app.schemas.Auth import (
     LoginPayload, RegisterPayload, RefreshPayload, TokenResponse, ChangePasswordPayload,
-    StepUpPayload, StepUpResponse,
 )
 
 log = structlog.get_logger(__name__)
@@ -69,17 +68,18 @@ class AuthService:
 
         if user is None:
             Security.burn_password_check(payload.password)
-            await self.auth_db.insert_login_audit(None, ip, user_agent, False)
+            await self.auth_db.insert_login_audit(None, ip, user_agent, False, "unknown_user")
             await self.session.commit()
+            log.warning("auth_failed_login", user_id=None, ip=ip, reason="unknown_user")
             raise UnauthorizedError(_INVALID_LOGIN)
 
         locked = await self._account_locked(user.id)
         password_ok = Security.verify_password(payload.password, user.password_hash)
         if locked or not password_ok or not user.is_active:
-            await self.auth_db.insert_login_audit(user.id, ip, user_agent, False)
+            reason = "locked" if locked else "bad_password" if not password_ok else "inactive"
+            await self.auth_db.insert_login_audit(user.id, ip, user_agent, False, reason)
             await self.session.commit()
-            if locked:
-                log.warning("login_blocked_account_locked", user_id=user.id)
+            log.warning("auth_failed_login", user_id=user.id, ip=ip, reason=reason)
             raise UnauthorizedError(_INVALID_LOGIN)
 
         if Security.password_needs_rehash(user.password_hash):
@@ -151,6 +151,7 @@ class AuthService:
 
     async def change_password(self, payload: ChangePasswordPayload, user) -> TokenResponse:
         if not Security.verify_password(payload.current_password, user.password_hash):
+            log.warning("auth_change_password_failed", user_id=user.id)
             raise BadRequestError("Current password is incorrect")
         if Security.verify_password(payload.new_password, user.password_hash):
             raise BadRequestError("New password must be different from the current password")
@@ -165,23 +166,6 @@ class AuthService:
         tokens = await self._issue_tokens(user)
         await self.session.commit()
         return tokens
-
-    # ── Step-up re-authentication ───────────────────────────────────────────
-
-    async def step_up(self, payload: StepUpPayload, user, session_id: str, ip: str | None, user_agent: str | None) -> StepUpResponse:
-        if payload.password is not None:
-            if await self._account_locked(user.id) or not Security.verify_password(payload.password, user.password_hash):
-                await self.auth_db.insert_login_audit(user.id, ip, user_agent, False)
-                await self.session.commit()
-                raise UnauthorizedError("Re-authentication failed")
-        else:
-            await self._check_otp(user.id, payload.otp, "step_up", _INVALID_CODE)
-
-        await self.session.commit()
-        return StepUpResponse(
-            step_up_token=Security.create_step_up_token(user, session_id),
-            expires_in=STEP_UP_EXPIRE_MINUTES * 60,
-        )
 
     # ── OTP ──────────────────────────────────────────────────────────────────
 

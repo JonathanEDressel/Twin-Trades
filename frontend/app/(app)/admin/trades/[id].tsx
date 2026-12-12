@@ -11,6 +11,7 @@ import { EmptyState, SkeletonCard } from '@/components/ui/Skeleton';
 import { KeyValue, brokerName, humanize, statusTone } from '@/components/admin/AdminKit';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { formatCurrency, formatDate, formatRelativeDate } from '@/helpers/formatters';
+import { TickerLogo } from '@/components/ui/TickerLogo';
 
 function when(iso: string | null): string {
   if (!iso) return '—';
@@ -36,6 +37,7 @@ function OrderCard({ order }: { order: AdminBatchOrder }) {
         <View style={[styles.side, { backgroundColor: isSell ? colors.dangerSoft : colors.tealSoft }]}>
           <Text style={[styles.sideText, { color: isSell ? colors.danger : colors.success }]}>{isSell ? 'SELL' : 'BUY'}</Text>
         </View>
+        <TickerLogo symbol={order.ticker} size={28} />
         <Text style={styles.ticker}>{order.ticker}</Text>
         <View style={{ flex: 1 }} />
         <Badge label={humanize(order.status)} tone={statusTone(order.status)} />

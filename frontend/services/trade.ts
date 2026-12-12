@@ -6,15 +6,15 @@ import {
   TradePreview,
   TradeReceipt,
   TradingSettings,
-  TradingSettingsUpdate,
 } from '@/models/TradeBatch';
 
 export async function fetchTradeHistory(
   page = 1,
-  pageSize = 20
+  pageSize = 20,
+  filter: { action?: 'buy' | 'sell'; status?: string } = {},
 ): Promise<TradeHistoryResponse> {
   const { data } = await apiClient.get<TradeHistoryResponse>(
-    endpoints.tradeHistory(page, pageSize)
+    endpoints.tradeHistory(page, pageSize, filter)
   );
   return data;
 }
@@ -26,8 +26,7 @@ export async function previewTrades(request: PreviewRequest): Promise<TradePrevi
 }
 
 /**
- * The swipe. Places exactly the previewed orders. The server asks for a step-up
- * token; the API client prompts for the password and replays the request.
+ * The swipe. Places exactly the previewed orders.
  */
 export async function confirmTrades(
   batchToken: string,
@@ -51,10 +50,5 @@ export async function fetchTradeReceipt(batchId: number): Promise<TradeReceipt> 
 
 export async function fetchTradingSettings(): Promise<TradingSettings> {
   const { data } = await apiClient.get<TradingSettings>(endpoints.tradingSettings());
-  return data;
-}
-
-export async function updateTradingSettings(update: TradingSettingsUpdate): Promise<TradingSettings> {
-  const { data } = await apiClient.put<TradingSettings>(endpoints.tradingSettings(), update);
   return data;
 }

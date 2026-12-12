@@ -3,3 +3,17 @@
 # Python bytecode
 __pycache__/
 *.py[cod]
+
+# Secrets: environment files (except the template) and key material
+.env*
+!.env.example
+secrets/
+*.p8
+*.p12
+*.pem
+*.key
+*.cer
+
+# Database backups (scripts/backup_db.py)
+backups/
+*.sql.gz

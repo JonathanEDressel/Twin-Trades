@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { fetchPendingRebalances, ignoreRebalance, fetchMyPortfolios } from '@/services/portfolio';
+import { fetchPendingRebalances, ignoreRebalance, fetchMyPortfolios, fetchMarketplace } from '@/services/portfolio';
 import { fetchEntitlement } from '@/services/subscription';
 import { PendingRebalance } from '@/models/RebalanceEvent';
 import { TradeReceipt } from '@/models/TradeBatch';
@@ -11,10 +11,10 @@ import { Portfolio } from '@/models/Portfolio';
 import { RebalanceConfirmSheet } from '@/components/portfolio/RebalanceConfirmSheet';
 import { PortfolioAvatar } from '@/components/portfolio/PortfolioCard';
 import { Screen, SectionLabel } from '@/components/ui/Screen';
-import { Card, Badge, Callout } from '@/components/ui/Card';
+import { Card, Callout } from '@/components/ui/Card';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { Reveal } from '@/components/ui/Reveal';
-import { Skeleton, SkeletonCard, EmptyState } from '@/components/ui/Skeleton';
+import { SkeletonCard, EmptyState } from '@/components/ui/Skeleton';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
 import { useAuthStore } from '@/stores/authStore';
@@ -59,6 +59,30 @@ function PortfolioRow({ portfolio, onPress }: { portfolio: Portfolio; onPress: (
         </View>
         <Text style={[styles.portfolioReturn, typography.number, { color: ret.color }]}>{ret.label}</Text>
         <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
+      </View>
+    </Card>
+  );
+}
+
+const SOURCE_LABEL: Record<string, string> = { congress: 'Politician', sec13f: 'Hedge fund', curated: 'Curated' };
+
+/** A portfolio the user doesn't follow yet. No return figure: those need the hypothetical label. */
+function SuggestionRow({ portfolio, onPress }: { portfolio: Portfolio; onPress: () => void }) {
+  const count = portfolio.holdings.length;
+  const kind = SOURCE_LABEL[portfolio.source ?? 'curated'] ?? 'Curated';
+  return (
+    <Card compact onPress={onPress} style={styles.portfolioCard} accessibilityLabel={`${portfolio.name}, ${kind}. View`}>
+      <View style={styles.portfolioRow}>
+        <PortfolioAvatar portfolio={portfolio} size={AVATAR} />
+        <View style={styles.flex}>
+          <Text style={styles.portfolioName} numberOfLines={1}>
+            {portfolio.name}
+          </Text>
+          <Text style={styles.portfolioSub} numberOfLines={1}>
+            {kind} · {count} {count === 1 ? 'holding' : 'holdings'}
+          </Text>
+        </View>
+        <Text style={styles.view}>View</Text>
       </View>
     </Card>
   );
@@ -124,6 +148,13 @@ export default function DashboardScreen() {
 
   const { data: entitlement } = useQuery({ queryKey: ['entitlement'], queryFn: fetchEntitlement });
 
+  // Same list (and cache) as the Explore tab. Refused without a subscription: then no suggestions.
+  const { data: marketplace, refetch: refetchMarketplace } = useQuery({
+    queryKey: ['marketplace-all'],
+    queryFn: () => fetchMarketplace(1, 100),
+    retry: false,
+  });
+
   function handleRebalanceDone(receipt: TradeReceipt) {
     setActiveRebalance(null);
     qc.invalidateQueries({ queryKey: ['pending-rebalances'] });
@@ -155,7 +186,7 @@ export default function DashboardScreen() {
     setRefreshing(true);
     qc.invalidateQueries({ queryKey: ['entitlement'] });
     try {
-      await Promise.all([refetchRebalances(), refetchPortfolios()]);
+      await Promise.all([refetchRebalances(), refetchPortfolios(), refetchMarketplace()]);
     } finally {
       setRefreshing(false);
     }
@@ -172,12 +203,14 @@ export default function DashboardScreen() {
     ? (portfolios.find((p) => p.id === activeRebalance.portfolio_id) ?? null)
     : null;
 
-  const following = portfolios.length;
-  const planLine = entitlement?.active
-    ? entitlement.slots === null
-      ? `${entitlement.tier_name ?? 'Unlimited'} plan · no portfolio limit`
-      : `${entitlement.used} of ${entitlement.slots} plan ${entitlement.slots === 1 ? 'slot' : 'slots'} used`
-    : null;
+  // A few portfolios not followed yet, most-followed first.
+  const suggestions = useMemo(() => {
+    const mine = new Set(portfolios.map((p) => p.id));
+    return (marketplace?.portfolios ?? [])
+      .filter((p) => !mine.has(p.id))
+      .sort((a, b) => (b.user_count ?? 0) - (a.user_count ?? 0) || a.name.localeCompare(b.name))
+      .slice(0, 3);
+  }, [marketplace, portfolios]);
 
   return (
     <>
@@ -191,38 +224,6 @@ export default function DashboardScreen() {
             {getGreeting()}
             {firstName ? `, ${firstName}` : ''}
           </Text>
-        </Reveal>
-
-        {/* One summary: how much you follow, and whether anything is waiting on you. */}
-        <Reveal delay={60}>
-          <Card style={styles.hero}>
-            {isLoading ? (
-              <View style={{ gap: 10 }}>
-                <Skeleton width={90} height={12} />
-                <Skeleton width={70} height={36} />
-                <Skeleton width="60%" height={12} />
-              </View>
-            ) : (
-              <>
-                <Text style={styles.heroLabel}>Following</Text>
-                <View style={styles.heroRow}>
-                  <Text style={[styles.heroNumber, typography.number]}>{following}</Text>
-                  <Text style={styles.heroUnit}>{following === 1 ? 'portfolio' : 'portfolios'}</Text>
-                </View>
-                <View style={styles.heroMeta}>
-                  {planLine ? <Text style={styles.heroSub}>{planLine}</Text> : null}
-                  {rebalances.length > 0 ? (
-                    <Badge
-                      tone="accent"
-                      label={`${rebalances.length} to approve`}
-                    />
-                  ) : following > 0 ? (
-                    <Badge tone="success" label="All up to date" />
-                  ) : null}
-                </View>
-              </>
-            )}
-          </Card>
         </Reveal>
 
         {entitlement && entitlement.over_limit > 0 && (
@@ -301,16 +302,29 @@ export default function DashboardScreen() {
                 <PortfolioRow portfolio={p} onPress={() => router.push(`/portfolio/${p.id}`)} />
               </Reveal>
             ))}
-            <PressableScale
-              onPress={() => router.push('/(app)/(tabs)/marketplace')}
-              style={styles.explore}
-              accessibilityRole="button"
-              accessibilityLabel="Explore more portfolios"
-            >
-              <Ionicons name="compass-outline" size={18} color={colors.textMuted} />
-              <Text style={styles.exploreText}>Explore more portfolios</Text>
-            </PressableScale>
           </>
+        )}
+
+        {!isLoading && suggestions.length > 0 && (
+          <Reveal delay={200 + portfolios.length * 50}>
+            <SectionLabel
+              right={
+                <PressableScale
+                  onPress={() => router.push('/(app)/(tabs)/marketplace')}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="See all portfolios"
+                >
+                  <Text style={styles.seeAll}>See all</Text>
+                </PressableScale>
+              }
+            >
+              Portfolios to explore
+            </SectionLabel>
+            {suggestions.map((p) => (
+              <SuggestionRow key={p.id} portfolio={p} onPress={() => router.push(`/portfolio/${p.id}`)} />
+            ))}
+          </Reveal>
         )}
       </Screen>
 
@@ -340,20 +354,6 @@ const styles = StyleSheet.create({
   greetingWrap: { marginTop: spacing.md, marginBottom: spacing.lg },
   date: { ...typography.overline, color: colors.textMuted, marginBottom: 6 },
   greeting: { ...typography.title, color: colors.textPrimary },
-  hero: { paddingVertical: spacing.lg },
-  heroLabel: { ...typography.caption, color: colors.textMuted, fontWeight: '500' },
-  heroRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm, marginTop: 4 },
-  heroNumber: { ...typography.display, fontSize: 44, color: colors.textPrimary },
-  heroUnit: { ...typography.headline, color: colors.textSecondary, fontWeight: '500' },
-  heroMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    marginTop: spacing.md,
-  },
-  heroSub: { ...typography.caption, color: colors.textMuted },
   callout: { marginTop: spacing.md },
   calloutAction: { ...typography.caption, color: colors.warning, fontWeight: '700', marginTop: 4 },
   approvals: { gap: spacing.sm },
@@ -387,13 +387,6 @@ const styles = StyleSheet.create({
   portfolioName: { ...typography.callout, fontWeight: '600', color: colors.textPrimary },
   portfolioSub: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
   portfolioReturn: { ...typography.callout, fontWeight: '700' },
-  explore: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.md,
-    marginTop: spacing.xs,
-  },
-  exploreText: { ...typography.callout, color: colors.textMuted, fontWeight: '500' },
+  view: { ...typography.caption, fontWeight: '700', color: colors.accent },
+  seeAll: { ...typography.caption, fontWeight: '700', color: colors.accent },
 });

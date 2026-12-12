@@ -8,9 +8,7 @@ export type ApiErrorCode =
   | 'SERVER_ERROR'
   | 'DECODING_ERROR'
   | 'NETWORK_ERROR'
-  | 'TOKEN_MISSING'
-  | 'STEP_UP_REQUIRED'
-  | 'STEP_UP_CANCELLED';
+  | 'TOKEN_MISSING';
 
 /** FastAPI 422s carry a list of {msg}; show the first one in plain words. */
 function firstValidationMessage(detail: unknown): string | undefined {
@@ -54,10 +52,6 @@ export class ApiError extends Error {
         : typeof obj.detail === 'string'
           ? obj.detail
           : firstValidationMessage(obj.detail);
-
-    if (obj.code === 'STEP_UP_REQUIRED') {
-      return new ApiError('STEP_UP_REQUIRED', detail ?? "Please confirm it's you.", status, detail);
-    }
 
     switch (status) {
       case 401:

@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 from datetime import datetime
 from decimal import Decimal
-from app.models.SubscriptionModel import SubscriptionPlan, SubscriptionStatus
+from app.models.SubscriptionModel import SubscriptionPlan, SubscriptionStatus, SubscriptionStore
 from app.models.SubscriptionBillingEventModel import BillingEventType
 
 
@@ -11,7 +11,8 @@ class SubscriptionResponse(BaseModel):
     id: int
     plan: SubscriptionPlan
     status: SubscriptionStatus
-    apple_transaction_id: str
+    store: SubscriptionStore | None = None          # null for exempt accounts
+    apple_transaction_id: str | None = None
     amount_paid: Decimal
     currency: str
     expires_at: datetime | None
@@ -56,6 +57,16 @@ class VerifyApplePayload(BaseModel):
     product_id: str | None = Field(default=None, max_length=200)
 
 
+class VerifyGooglePayload(BaseModel):
+    purchase_token: str = Field(min_length=1, max_length=4096, pattern=r"^[0-9A-Za-z._:-]+$")
+    product_id: str = Field(min_length=1, max_length=200, pattern=r"^[0-9a-z._]+$")
+
+
+class AccountTokenResponse(BaseModel):
+    google_account_id: str         # pass as obfuscatedAccountIdAndroid
+    apple_app_account_token: str   # pass as appAccountToken (a UUID)
+
+
 class AppleWebhookPayload(BaseModel):
     signedPayload: str = Field(min_length=1, max_length=200_000)   # JWS signed by Apple
 
@@ -67,7 +78,9 @@ class BillingEventResponse(BaseModel):
     event_type: BillingEventType
     amount: Decimal
     currency: str
-    apple_transaction_id: str | None
+    store: SubscriptionStore | None = None
+    apple_transaction_id: str | None = None
+    google_order_id: str | None = None
     occurred_at: datetime
 
 

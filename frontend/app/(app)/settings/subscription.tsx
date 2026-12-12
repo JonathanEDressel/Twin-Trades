@@ -1,10 +1,18 @@
 import React, { useState } from 'react';
-import { Linking, Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import { Linking, Modal, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchSubscriptionStatus, cancelSubscription, fetchEntitlement } from '@/services/subscription';
-import { fetchProducts, purchaseProduct, restorePurchases } from '@/services/iap';
+import {
+  fetchProducts,
+  manageSubscriptionUrl,
+  purchaseErrorMessage,
+  purchaseProduct,
+  restorePurchases,
+  storeHere,
+} from '@/services/iap';
+import { Store, storeDevice, storeName } from '@/helpers/platformCopy';
 import { PlanPicker } from '@/components/subscription/PlanPicker';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
 import { Toast } from '@/components/ui/Toast';
@@ -30,20 +38,17 @@ function StatusBadge({ status }: { status: SubscriptionStatus }) {
 
 const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-// The App Store app on iOS; elsewhere, Apple's web page for the same thing.
-function openManageSubscriptions() {
-  Linking.openURL(
-    Platform.OS === 'ios'
-      ? 'itms-apps://apps.apple.com/account/subscriptions'
-      : 'https://apps.apple.com/account/subscriptions',
-  ).catch(() => undefined);
+// The store's own subscription settings (cancel, switch, update payment).
+function openManageSubscriptions(store: Store, productId?: string | null) {
+  Linking.openURL(manageSubscriptionUrl(store, productId)).catch(() => undefined);
 }
 
 export default function SubscriptionScreen() {
   const qc = useQueryClient();
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
-  const [appleModal, setAppleModal] = useState(false);
+  const [cancelledModal, setCancelledModal] = useState(false);
+  const here = storeHere();
 
   const { data: subscription } = useQuery({
     queryKey: ['subscription-status'],
@@ -53,27 +58,27 @@ export default function SubscriptionScreen() {
   const { data: storeProducts = [] } = useQuery({
     queryKey: ['iap-products'],
     queryFn: fetchProducts,
-    enabled: Platform.OS === 'ios',
+    enabled: here !== null,
   });
   const storePrices: Record<string, string> = Object.fromEntries(
     storeProducts.filter((p: any) => p.price).map((p: any) => [p.productId, p.price]),
   );
 
   async function handlePurchase(productId: string) {
-    if (Platform.OS !== 'ios') {
-      setToast({ message: 'Subscriptions are only available on iOS.', variant: 'error' });
+    if (!here) {
+      setToast({ message: 'Subscribe in the Twin Trades app on your phone.', variant: 'error' });
       return;
     }
     setLoading(true);
     try {
-      const result = await purchaseProduct(productId);
+      const result = await purchaseProduct(productId, subscription);
       if (result) {
         setToast({ message: 'Subscription updated.', variant: 'success' });
         qc.invalidateQueries({ queryKey: ['subscription-status'] });
         qc.invalidateQueries({ queryKey: ['entitlement'] });
       }
-    } catch {
-      setToast({ message: 'Purchase failed. Please try again.', variant: 'error' });
+    } catch (e) {
+      setToast({ message: purchaseErrorMessage(e), variant: 'error' });
     } finally {
       setLoading(false);
     }
@@ -88,7 +93,10 @@ export default function SubscriptionScreen() {
       setToast(
         found > 0
           ? { message: 'Purchases restored.', variant: 'success' }
-          : { message: 'No purchases were found for this Apple ID.', variant: 'error' },
+          : {
+              message: `No purchases were found for this ${here === 'google' ? 'Google account' : 'Apple ID'}.`,
+              variant: 'error',
+            },
       );
     } catch {
       setToast({ message: 'Could not restore purchases.', variant: 'error' });
@@ -118,7 +126,7 @@ export default function SubscriptionScreen() {
       await cancelSubscription();
       qc.invalidateQueries({ queryKey: ['subscription-status'] });
       qc.invalidateQueries({ queryKey: ['entitlement'] });
-      setAppleModal(true);
+      setCancelledModal(true);
     } catch {
       setToast({ message: 'Could not cancel subscription. Please try again.', variant: 'error' });
     } finally {
@@ -131,6 +139,11 @@ export default function SubscriptionScreen() {
   const isExpired = subscription?.status === 'expired';
   const isLifetime = subscription?.plan === 'lifetime';
   const showSubscribeCards = !subscription || isCancelled || isExpired;
+  // Where the current subscription was bought (null: exempt, or none yet).
+  const boughtIn: Store | null = subscription?.store ?? null;
+  // A plan is changed in the store it was bought in; buying in the other store too would bill twice.
+  const otherStore = boughtIn !== null && here !== null && boughtIn !== here && !showSubscribeCards;
+  const canBuy = here !== null && !isLifetime && !entitlement?.exempt && !otherStore;
 
   return (
     <>
@@ -210,7 +223,7 @@ export default function SubscriptionScreen() {
                 <PrimaryButton
                   title="Update payment method"
                   variant="secondary"
-                  onPress={() => openManageSubscriptions()}
+                  onPress={() => openManageSubscriptions(boughtIn ?? here ?? 'apple', subscription?.product_id)}
                   style={{ marginTop: spacing.sm, alignSelf: 'flex-start', minHeight: 40 }}
                 />
               }
@@ -234,8 +247,16 @@ export default function SubscriptionScreen() {
           </Reveal>
         )}
 
-        {/* Monthly, yearly or lifetime: subscribe, re-subscribe or switch (Apple handles the proration) */}
-        {Platform.OS === 'ios' && !isLifetime && !entitlement?.exempt && (
+        {otherStore && boughtIn && (
+          <Reveal delay={120} style={{ marginTop: spacing.md }}>
+            <Callout tone="accent" icon="information-circle-outline" title={`Bought in ${storeName(boughtIn)}`}>
+              To change or cancel this plan, use Twin Trades on {storeDevice(boughtIn)}.
+            </Callout>
+          </Reveal>
+        )}
+
+        {/* Monthly, yearly or lifetime: subscribe, re-subscribe or switch (the store handles the proration) */}
+        {canBuy && here && (
           <Reveal delay={140}>
             <SectionLabel>{showSubscribeCards ? (isCancelled ? 'Re-subscribe' : 'Choose a plan') : 'Change plan'}</SectionLabel>
             <PlanPicker
@@ -245,9 +266,12 @@ export default function SubscriptionScreen() {
               onSelect={(plan) => handlePurchase(plan.product_id)}
             />
             <Text style={styles.finePrint}>
-              Every option includes unlimited portfolios. Switching between monthly and yearly is handled by the App
-              Store. Lifetime is a one-time purchase: it doesn't cancel an App Store subscription, so cancel that in
-              your Apple ID settings.
+              Every option includes unlimited portfolios. Switching between monthly and yearly is handled by{' '}
+              {storeName(here)}: moving up starts at once with your unused time credited, moving down starts at your
+              next renewal.{' '}
+              {here === 'google'
+                ? 'Buying lifetime ends a Google Play subscription for you, so it is not charged again.'
+                : "Lifetime is a one-time purchase: it doesn't cancel a subscription, so cancel that in your Apple ID settings."}
             </Text>
           </Reveal>
         )}
@@ -260,15 +284,15 @@ export default function SubscriptionScreen() {
               title="Billing history"
               onPress={() => router.push('/(app)/settings/billing-history')}
             />
-            {Platform.OS === 'ios' && !isLifetime && !entitlement?.exempt ? (
+            {here !== null && !isLifetime && !entitlement?.exempt ? (
               <ListRow icon="refresh-outline" title="Restore purchases" onPress={handleRestore} />
             ) : null}
           </ListGroup>
         </Reveal>
       </Screen>
 
-      {/* After cancelling here: Apple billing must be stopped in Apple's settings too. */}
-      <Modal visible={appleModal} transparent animationType="fade">
+      {/* After cancelling: Google Play is cancelled by the server; Apple must be stopped in Apple's settings. */}
+      <Modal visible={cancelledModal} transparent animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <Ionicons name="checkmark-circle" size={40} color={colors.success} style={{ alignSelf: 'center', marginBottom: spacing.sm }} />
@@ -280,15 +304,28 @@ export default function SubscriptionScreen() {
               </Text>
               .
             </Text>
-            <Text style={[styles.modalBody, { marginTop: spacing.sm }]}>
-              To stop future billing, you must also cancel in your Apple subscription settings.
-            </Text>
+            {boughtIn === 'google' ? (
+              <Text style={[styles.modalBody, { marginTop: spacing.sm }]}>
+                Google Play won't charge you again.
+              </Text>
+            ) : (
+              <>
+                <Text style={[styles.modalBody, { marginTop: spacing.sm }]}>
+                  To stop future billing, you must also cancel in your Apple subscription settings.
+                </Text>
+                <PrimaryButton
+                  title="Open Apple subscriptions"
+                  onPress={() => openManageSubscriptions('apple')}
+                  style={{ marginTop: spacing.lg }}
+                />
+              </>
+            )}
             <PrimaryButton
-              title="Open Apple subscriptions"
-              onPress={() => openManageSubscriptions()}
-              style={{ marginTop: spacing.lg }}
+              title="Done"
+              variant="ghost"
+              onPress={() => setCancelledModal(false)}
+              style={{ marginTop: spacing.sm }}
             />
-            <PrimaryButton title="Done" variant="ghost" onPress={() => setAppleModal(false)} style={{ marginTop: spacing.sm }} />
           </View>
         </View>
       </Modal>

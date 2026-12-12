@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.helper.Database import get_session
 from app.middleware.RateLimiters import admin_limiter
-from app.middleware.RoleMiddleware import require_role, require_role_with_step_up
+from app.middleware.RoleMiddleware import require_role
 from app.models.CongressModel import DraftStatus
 from app.schemas.Congress import (
     CongressMemberResponse, CongressStatusResponse, CreateTrackerPayload, CreateTrackerResponse, DraftResponse,
@@ -74,7 +74,7 @@ async def get_draft(request: Request, draft_id: int, current_user=Depends(requir
 @router.post("/drafts/{draft_id}/publish")
 @admin_limiter
 async def publish_draft(request: Request, draft_id: int,
-                        current_user=Depends(require_role_with_step_up(*ADMINS)),
+                        current_user=Depends(require_role(*ADMINS)),
                         session: AsyncSession = Depends(get_session)):
     """Replace the tracker's holdings. Followers get a rebalance to review and approve;
     nothing is traded until each of them does."""

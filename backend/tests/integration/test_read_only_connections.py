@@ -14,7 +14,7 @@ async def test_a_read_only_account_cannot_preview_trades(client, session):
     portfolio, conn = await _portfolio(session, {"AAPL": 100}), await _connection(session, user)
     conn.can_trade = False
     await session.commit()
-    headers = await auth_headers(session, user, step_up=True)
+    headers = await auth_headers(session, user)
     data = (await _preview(client, headers, kind="initial_buy", portfolio_id=portfolio.id,
                            brokerage_connection_id=conn.id, amount="500")).json()
     assert data["batch_token"] is None
@@ -24,7 +24,7 @@ async def test_a_read_only_account_cannot_preview_trades(client, session):
 async def test_an_account_that_turns_read_only_is_refused_at_placement(client, session):
     user = await _user(session)
     portfolio, conn = await _portfolio(session, {"AAPL": 100}), await _connection(session, user)
-    headers = await auth_headers(session, user, step_up=True)
+    headers = await auth_headers(session, user)
     data = (await _preview(client, headers, kind="initial_buy", portfolio_id=portfolio.id,
                            brokerage_connection_id=conn.id, amount="500")).json()
     assert data["batch_token"]
@@ -42,7 +42,7 @@ async def test_unknown_capability_leaves_the_decision_to_the_broker(client, sess
     user = await _user(session)
     portfolio, conn = await _portfolio(session, {"AAPL": 100}), await _connection(session, user)
     assert conn.can_trade is None
-    headers = await auth_headers(session, user, step_up=True)
+    headers = await auth_headers(session, user)
     data = (await _preview(client, headers, kind="initial_buy", portfolio_id=portfolio.id,
                            brokerage_connection_id=conn.id, amount="500")).json()
     assert data["batch_token"] and not any(c["code"] == "READ_ONLY_ACCOUNT" for c in data["checks"])

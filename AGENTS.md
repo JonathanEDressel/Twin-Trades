@@ -24,7 +24,7 @@
 
 ## App Overview
 
-Twin Trades is an iOS mobile app (React Native / Expo) backed by a FastAPI (Python) server. Users subscribe, follow curated investment portfolios managed by admins, and the platform automatically rebalances and executes trades through connected brokerage accounts on their behalf. The core value proposition is: _follow a portfolio → connect your brokerage → trades happen automatically_.
+Twin Trades is an iOS and Android mobile app (React Native / Expo) backed by a FastAPI (Python) server. Users subscribe, follow curated investment portfolios managed by admins, and the platform automatically rebalances and executes trades through connected brokerage accounts on their behalf. The core value proposition is: _follow a portfolio → connect your brokerage → trades happen automatically_.
 
 ---
 
@@ -36,9 +36,9 @@ Twin Trades is an iOS mobile app (React Native / Expo) backed by a FastAPI (Pyth
 | State / Data | TanStack Query (`@tanstack/react-query`) |
 | Auth storage | `expo-secure-store` via a keychain service |
 | Backend | FastAPI (Python 3.12), async SQLAlchemy |
-| Database | PostgreSQL (Alembic migrations) |
+| Database | MySQL 8 (`asyncmy`; Alembic migrations; tests use in-memory SQLite) |
 | Scheduler | APScheduler |
-| Subscriptions | Apple In-App Purchase (StoreKit 2) |
+| Subscriptions | Apple In-App Purchase (StoreKit 2) and Google Play Billing (Billing Library 9, through `expo-iap`) |
 | Push notifications | Apple APNS |
 | Brokerages | Robinhood and Fidelity through direct, user-present connectors (`robin_stocks`, `fidelity-trader-api`); OAuth adapters kept for Alpaca, Schwab, Webull (adapter pattern) |
 | Token encryption | AES-256-GCM (brokerage tokens stored encrypted) |
@@ -74,11 +74,12 @@ Inherits all `user` permissions, plus:
 - Nobody can change their own password, role or active status through `/admin/users/{id}`
 - A password set by an admin forces `must_change_password`; changing a user's email, password, role or active status signs them out everywhere (`token_version` bump plus refresh-token revocation)
 - Change-log `detail` records which fields changed (and role/flag values), never emails or passwords
-- Editing or deleting users, deleting portfolios and removing users from portfolios require a step-up token (`X-Step-Up-Token`)
+- No action asks for the password again: only signing in does (there is no step-up; `/auth/step-up` was removed). The role check and the session are the gate.
 
 ### `ultimate_admin` — Site Admin
 Inherits all `admin` permissions, plus:
 - Can permanently delete user accounts (soft-delete with `deleted_at` timestamp)
+- Can list deleted accounts, export any user's data and erase a deleted account's personal data (privacy requests)
 - Can promote any user to any role including `ultimate_admin`
 - Can edit `ultimate_admin` accounts
 - The last remaining active `ultimate_admin` account **cannot** be deleted, demoted or deactivated (guard in `AdminService._count_other_site_admins`, which locks the rows)
@@ -104,7 +105,9 @@ One plan, "Twin Trades", with unlimited portfolios, paid one of three ways (`app
 | `com.twintrades.app.annual` | $89.99 / year | auto-renewing subscription (same group) |
 | `com.twintrades.app.lifetime` | $270 once | non-consumable purchase |
 
-`expires_at` is set for monthly and annual and `null` for lifetime. Prices in `Plans.py` are for records and revenue figures only; Apple charges what App Store Connect says, so keep the two in step. `GET /subscriptions/plans` lists all three (the app's `PlanPicker`).
+`expires_at` is set for monthly and annual and `null` for lifetime. Prices in `Plans.py` are for records and revenue figures only; the stores charge what App Store Connect and Play Console say, so keep them in step. `GET /subscriptions/plans` lists all three (the app's `PlanPicker`).
+
+Google Play uses **the same product ids**: two subscriptions (`…monthly` with base plan `monthly`, `…annual` with base plan `annual`) and the one-time product `…lifetime` (acknowledged, never consumed). So `Plans.py`, `EntitlementService` and `find_active_for_user` are store-agnostic; `subscriptions.store` (`apple` | `google`) says where a row came from. Store setup: `docs/GOOGLE_PLAY.md`.
 
 ### Statuses
 
@@ -122,10 +125,18 @@ One plan, "Twin Trades", with unlimited portfolios, paid one of three ways (`app
 4. App Store Server Notifications V2 arrive at `POST /webhooks/apple`. `StorekitService.verify_notification` checks the JWS against Apple's root certificates (fails closed), then the transaction and renewal info inside it. Each notification is applied once (`apple_notifications.notification_uuid`) and never over a newer one (`apple_last_signed_at`). Renewals, upgrades (immediate), downgrades (at the next renewal, shown as `renews_to_product_id`), auto-renew off (`cancelled`, access until `expires_at`), billing grace, expiry and refunds are handled.
 5. The `SubscriptionSync` job runs **daily at midnight UTC** and asks Apple about every subscription expiring within a day, in case a notification was missed.
 
+### Google Play flow
+1. The app (`services/iap.ts`, expo-iap) gets `GET /subscriptions/account-token` (a random per-user id in `users.store_account_token`, made on first use, never derived from a secret) and buys with it as `obfuscatedAccountId` (Apple: the same bytes as `appAccountToken`).
+2. `POST /subscriptions/verify-google { purchase_token, product_id }`: `SubscriptionService.verify_google_purchase` asks the Play Developer API (`integrations/GooglePlayClient.py`, `services/GooglePlayService.py`: `subscriptionsv2.get`, or `products.get` for lifetime). The product must match; a pending payment is `409 PAYMENT_PENDING`; a purchase whose account id belongs to another user is refused (a missing id is a first claim, on both stores). One purchase token is one row (`google_token_hash` unique); an upgrade/resubscribe (`linkedPurchaseToken`) moves the row to the new token. Each Google order is billed once (`google_order_id`); license-tester purchases are recorded at $0.
+3. After the commit the purchase is **acknowledged** (`acknowledge_pending`); Google refunds what isn't acknowledged within 3 days. A failed acknowledge is retried by `SubscriptionSync`.
+4. `POST /webhooks/google`: Pub/Sub push, OIDC token verified (`GOOGLE_PUBSUB_AUDIENCE` + `GOOGLE_PUBSUB_SERVICE_ACCOUNT`; fails closed). The message only names the purchase: Google is asked again **before** the `google_notifications` replay row is written, so a Google outage is a 503 with nothing stored and the redelivery is applied. Unknown tokens are recorded from their account id (app killed after paying, pending payment completed). States: active, canceled → `cancelled`, grace → `grace_period`, on hold / paused / expired → `expired`; revoked or voided adds a refund event.
+5. Monthly and annual are separate Google subscriptions, so switching passes the current purchase token with a replacement mode (`services/iap.ts`, `googleReplacement`): upgrades `with-time-proration` (at once), downgrades `deferred` (at renewal; Google reports the old product with `deferredItemReplacement`, which `verify-google` accepts and shows as `renews_to_product_id`). A lifetime purchase (either store) cancels the user's renewing Google subscriptions after the commit (`finish_pending`; a failure is retried by `SubscriptionSync`). Deleting an account (self or admin) first cancels its renewing Google subscriptions; if Google can't be asked, it's `503` and nothing is deleted. App Store subscriptions can't be cancelled by the server.
+6. The app records unfinished purchases on every launch and sign-in (`startStore` in `app/_layout.tsx`). `POST /subscriptions/cancel` (and admin cancel) of a Google subscription cancels it at Google; Apple has no server cancel, so the app sends the user to Apple's settings. A plan bought in one store is managed only there (the other platform shows where).
+
 ### Portfolio slots (dormant)
 Every product on sale is unlimited, so none of this limits anyone today; it stays for limited tiers later (tested with test-only products in `test_tiered_pricing.py`).
 - A slot is one portfolio followed, however many brokerage accounts copy it. `EntitlementService.assert_can_start` refuses a new portfolio with `403 SLOT_LIMIT` on `POST /portfolios/join`, on an `initial_buy` preview and again at confirm (so two previews can't race for one slot).
-- After a downgrade a user may follow more than their plan covers. Nothing is sold or left for them: `GET /subscriptions/entitlement` reports `over_limit`, the app asks them to choose (`POST /subscriptions/keep`), and until then starting a portfolio or adding money is refused (`SLOT_LIMIT`). Rebalances, withdrawals, full sells and leaving keep working.
+- After a downgrade a user may follow more than their plan covers. Nothing is sold or left for them: `GET /subscriptions/entitlement` reports `over_limit`, the app asks them to choose (`POST /subscriptions/keep`), and until then starting a portfolio or adding money is refused (`SLOT_LIMIT`). Rebalances, full sells and deleting keep working.
 - Exempt users and unlimited products have no limit.
 
 ### Subscription-gated features
@@ -155,17 +166,17 @@ Subscription-exempt users pass these checks unconditionally.
 
 | Screen | File | Purpose |
 |---|---|---|
-| Dashboard | `(tabs)/index.tsx` | Shows the user's followed portfolios as cards. Also surfaces pending rebalance events that require the user's confirm/reject action. Pull-to-refresh syncs both lists. |
-| Marketplace | `(tabs)/marketplace.tsx` | Paginated list of all active (public) portfolios not yet joined by the user. Requires an active subscription to view and join. Shows a "Join" button per portfolio. |
-| Activity | `(tabs)/trades.tsx` | Paginated, infinite-scroll trade history grouped by day. Shows ticker, action (BUY/SELL), quantity, price, status badge, and time. |
-| Account | `(tabs)/settings.tsx` | Profile management, subscription status and purchase flow (iOS IAP), brokerage connections (connect/disconnect via OAuth), biometric auth toggle, change password, delete account, and logout. |
+| Dashboard | `(tabs)/index.tsx` | Greeting, pending rebalances to confirm/reject, the user's followed portfolios, and "Portfolios to explore": up to three marketplace portfolios not followed yet (most-followed first, no return figures) with See all. No portfolio count. Pull-to-refresh syncs all three. |
+| Marketplace | `(tabs)/marketplace.tsx` | Paginated list of all active (public) portfolios not yet joined by the user. Anyone signed in can browse; following needs an active subscription (checked at the preview). Shows a "Join" button per portfolio. |
+| Activity | `(tabs)/trades.tsx` | Trade history grouped by day: each day is a collapsible header (orders, dollar total, failed count) plus collapse/expand all; All / Buys / Sells / Failed chips filter on the server. 150 trades per page with a "Load 150 more" button (no auto-loading). Fixed-height rows with `getItemLayout` and a small render window, so only about 45 rows exist however many are loaded (3,000 loaded → 45 rendered). A "Top" pill appears after scrolling far. |
+| Account | `(tabs)/settings.tsx` | Profile management, subscription status and purchase flow (iOS IAP), brokerage connections (connect, disconnect, and nickname each account from Brokerage accounts; each shows its broker's logo), biometric auth toggle, change password, delete account, and logout. |
 
 #### Portfolio Detail
 
 | Screen | File | Purpose |
 |---|---|---|
-| Portfolio Detail | `(app)/portfolio/[id].tsx` | Shows a specific portfolio's stats (return %, holdings count, created date), holdings list with target allocation percentages, and a "Leave Portfolio" button if the user is currently a member. |
-| Follow flow | `(app)/join/[id].tsx` | Subscription → account → amount → receipt. Steps slide in from the side they came from (fade only with Reduce Motion). Accounts that are read-only, already copy this portfolio, or simulated without the flag are shown but can't be picked. The amount accepts digits and cents only. Success shows the portfolio's picture, amount and orders sent, then opens the portfolio. |
+| Portfolio Detail | `(app)/portfolio/[id].tsx` | Shows a specific portfolio's stats (return %, holdings count, created date), holdings list with target allocation percentages. Each of the user's copies (one per account) is a card with a "+" (add money) and a delete button; delete opens a sheet with an unticked "Also sell my N positions" checkbox: ticked → full-sell review for that account, unticked → the copy is closed and its shares stay in the account. There is no withdraw. A follower with a linked, tradable account that has no copy yet gets "Follow in another account" (one copy per account, e.g. a Roth IRA and a taxable account). |
+| Follow flow | `(app)/join/[id].tsx` | Account → amount → plan (only without one) → review → receipt. The plan comes after the amount so nobody pays before their brokerage account is linked; buying or restoring there opens the order review straight away, and the portfolio page tells unsubscribed users a plan is needed before they start. Steps slide in from the side they came from (fade only with Reduce Motion). Accounts that are read-only or already copy this portfolio are shown but can't be picked; simulated accounts are hidden unless the user's `sim_trading_enabled` is on (as is the Simulated trading section of Settings → Trading). The amount is typed (no preset amounts), digits and cents only, with the minimum shown under it (red when too low). Success shows the portfolio's picture, amount and orders sent, then opens the portfolio. |
 
 #### Change Password
 
@@ -184,22 +195,22 @@ Subscription-exempt users pass these checks unconditionally.
 | Screen | File | Purpose |
 |---|---|---|
 | Admin Dashboard | `admin/index.tsx` | Revenue stats (MRR, total revenue, active subscriptions), then rows to every section with live hints (drafts to review, failed trades, health). |
-| Users | `admin/users.tsx` | Search and sort chips stay pinned above the list. Each row shows role badge, subscription status and plan. Editing opens a bottom sheet (username, email, display name, password, role, active, exempt, simulated trading; Save pinned). Site admins can also delete users. |
+| Users | `admin/users.tsx` | Search and sort chips stay pinned above the list. Site admins also get Export data on each user and an Accounts / Deleted switch: a deleted account's sheet offers Export data and Erase personal data (privacy requests, `services/PrivacyService.py`). Each row shows role badge, subscription status and plan. Editing opens a bottom sheet (username, email, display name, password, role, active, exempt, simulated trading; Save pinned); on your own account password, role and active are hidden (the API refuses them). Site admins can also delete users. |
 | Portfolios | `admin/portfolios.tsx` | Paginated portfolio list with All / Public / Private chips and a pinned "New portfolio" (bottom sheet). Make public/private (`is_active`) or delete from each card; `portfolios/[id].tsx` edits details and holdings. |
 | Trades | `admin/trades.tsx`, `admin/trades/[id].tsx` | Order batches across users (last-7-days summary, status / Problems chips), drill-down into a batch's orders with each block or failure reason code. Users shown by username and id only. |
 | Brokerages | `admin/brokerages.tsx` | Linked and disconnected accounts per brokerage and recent link activity; account numbers as the stored last 4 only. |
 | Rebalances | `admin/rebalances.tsx` | Each update with an approved / skipped / no-answer bar, who sent it, time left and target changes (Open / Closed / All). Tap to open the portfolio. |
-| Subscriptions | `admin/subscriptions.tsx` | Paying, renewing within 7 days and exempt counts, plan split, purchases by status, recent App Store notices. |
+| Subscriptions | `admin/subscriptions.tsx` | Paying, renewing within 7 days and exempt counts, plan split, purchases by status with their store, recent App Store and Google Play notices. |
 | System health | `admin/system.tsx` | Database check, scheduled jobs (next run, last run, last error), 24-hour and total counts, price and performance freshness. Refreshes every minute. |
 | Settings | `admin/settings.tsx` | `min_investment` (edit in a sheet) and the server's feature switches and price provider (read-only). |
 | Changelog | `admin/changelog.tsx` | Paginated audit log of all admin actions (create/update/delete events on users and portfolios). Each entry shows actor, entity type/ID, action, detail string, and timestamp. |
 | Error Logs | `admin/logs.tsx` | Paginated server-side error log entries with severity level, message, optional detail, and timestamp. |
-| Trackers | `admin/congress.tsx` | Congress and 13F fetch status and "Fetch now", create a tracker from a member, a group or a fund (CIK or preset), review drafts (diff, warnings, method) and publish (step-up) or discard. |
+| Trackers | `admin/congress.tsx` | Congress and 13F fetch status and "Fetch now", create a tracker from a member, a group or a fund (CIK or preset), review drafts (diff, warnings, method) and publish or discard. |
 
 ### Design system
 - Dark theme from the logo (`helpers/designTokens.ts`): near-black background, quiet surfaces, blue (`accent`) for actions, teal (`success`) for gains, red for losses. Use tokens, never hex values in screens.
 - Motion (`helpers/motion.ts`): shared durations and curves, `prefersReducedMotion()` / `useReducedMotion()` (every animation must have a still fallback), and `haptic.tap/select/success/error`.
-- Building blocks in `components/ui/`: `Screen` (title, back, `tab`, `keyboard`, pinned `footer`), `Card`, `Badge`, `Callout`, `ListGroup`/`ListRow`, `TextField`, `PrimaryButton` (`primary` | `secondary` | `ghost` | `danger`), `SegmentedControl`, `Skeleton`/`SkeletonCard`/`EmptyState`, `Reveal`, `PressableScale`, and the floating `TabBar` (Home, Explore, Activity, Account). Auth screens share `components/auth/AuthScaffold.tsx`.
+- Building blocks in `components/ui/`: `Screen` (title, back, `tab`, `keyboard`, pinned `footer`), `Card`, `Badge`, `Callout`, `ListGroup`/`ListRow`, `TextField`, `PrimaryButton` (`primary` | `secondary` | `ghost` | `danger`, plus solid `destructive` for the final confirm in a delete sheet), `SegmentedControl`, `BottomSheet`/`SheetHeader` (dimmed backdrop, close button, rises in), `BrokerLogo`, `Skeleton`/`SkeletonCard`/`EmptyState`, `Reveal`, `PressableScale`, and the floating `TabBar` (Home, Explore, Activity, Account). Auth screens share `components/auth/AuthScaffold.tsx`.
 - `components/brand/LogoMark.tsx` draws the mark as vector art; `AnimatedLogoMark` is the sign-in intro (full once per launch, tap to skip).
 - One primary action per screen; validation errors show under the field, server errors as a `Toast`.
 - Admin screens use `components/admin/AdminKit.tsx`: `FilterChips` and `SearchField` (44pt), `AdminSheet` (bottom sheet with pinned actions), `StatTile`/`StatGrid`, `KeyValue`, and `confirmAction`. Every screen asks with `confirmAction` / `chooseAction` from `helpers/confirm.ts`, never `Alert.alert` with buttons (does nothing on web) or `Alert.prompt` alone (iOS only).
@@ -224,7 +235,7 @@ Trade (M) ──────────────────── (1) Broke
 ### Key tables
 
 #### `users`
-Primary user record. Soft-deleted via `deleted_at`. `sim_trading_enabled` (default `false`, set only by an admin) is what lets a user link and trade the simulated broker. The `must_change_password` flag forces a restricted-scope JWT on login so the user can only call `/auth/change-password` until they comply. `rebalance_confirmation` controls how the user is notified of pending rebalances (`push` | `email` | `sms`).
+Primary user record. Soft-deleted via `deleted_at`. `live_trading_enabled` (default `true`, turned off only by a site admin). `sim_trading_enabled` (default `false`, set only by an admin) is what lets a user link and trade the simulated broker. The `must_change_password` flag forces a restricted-scope JWT on login so the user can only call `/auth/change-password` until they comply. `rebalance_confirmation` controls how the user is notified of pending rebalances (`push` | `email` | `sms`).
 
 #### `portfolios`
 Created and managed exclusively by admins. `is_active = true` means the portfolio is visible in the Marketplace. A private one is visible (detail, performance) only to users still following it (`PortfolioDbContext.find_visible`). `total_return_pct` and `return_1w`…`return_1y` are the hypothetical past-year figures written daily by the `PortfolioSync` job (left null when the result is unreliable); `return_3y` is not computed. `created_by_id` references the admin who created it (nullable on cascade delete).
@@ -235,16 +246,19 @@ Tracker portfolios have `source` = `congress` or `sec13f`, with `source_type` (`
 Each row is one ticker allocation for a portfolio. `target_pct` values across all holdings for a given portfolio **must sum to 100**. This constraint is enforced at the service layer.
 
 #### `user_portfolios`
-Join table representing a user following a portfolio. `joined_at` is set on join. `left_at` is set (non-null) when a user leaves — the record is kept for history, not hard-deleted. A user "actively follows" a portfolio when `left_at IS NULL`. `allocated_amount` is the net dollars the user directed into this copy (start + adds − withdrawals, recorded at confirmation); null for copies made before amounts existed.
+Join table representing a user following a portfolio. `joined_at` is set on join. `left_at` is set (non-null) when a user leaves — the record is kept for history, not hard-deleted. A user "actively follows" a portfolio when `left_at IS NULL`. `allocated_amount` is the net dollars the user directed into this copy (start + adds, recorded at confirmation; older copies may include past withdrawals); null for copies made before amounts existed.
 
 #### `portfolio_contributions`
-One row per confirmed batch that moved money into or out of a copy: `kind` (`start` | `add` | `withdraw`), `amount` (positive), `batch_id` (unique).
+One row per confirmed batch that moved money into or out of a copy: `kind` (`start` | `add`; `withdraw` is history only), `amount` (positive), `batch_id` (unique).
 
 #### `portfolio_snapshots`
 One row per portfolio per day at 23:59 UTC. Stores `total_value` (NAV). Powers the iOS performance chart on the portfolio detail screen.
 
 #### `subscriptions`
-One row per Apple purchase (`apple_original_transaction_id`); `apple_transaction_id` is the latest transaction seen. `product_id` and `portfolio_slots` (null = unlimited) come from the signed transaction; `renews_to_product_id` is a pending downgrade; `apple_last_signed_at` orders notifications. `expires_at` is `null` for lifetime plans.
+`store` = `apple` | `google`. One row per Apple purchase (`apple_original_transaction_id`, unique: one purchase belongs to one account, and a race to claim it ends in `409`); `apple_transaction_id` is the latest transaction seen. `product_id` and `portfolio_slots` (null = unlimited) come from the signed transaction; `renews_to_product_id` is a pending downgrade; `apple_last_signed_at` orders notifications. `expires_at` is `null` for lifetime plans. Google rows: `google_purchase_token`, `google_token_hash` (SHA-256, unique), `google_order_id` (latest order), `google_acknowledged`; `apple_transaction_id` is null on them. `last_event_ms` (was `apple_last_signed_at`) orders notifications from either store. Billing events carry `store` and `google_order_id`.
+
+#### `google_notifications`
+Every Google Play real-time developer notification that passed the Pub/Sub token check: `message_id` (unique, replay guard), type, token hash, event time and outcome.
 
 #### `apple_notifications`
 Every verified App Store Server Notification: `notification_uuid` (unique, replay guard), type, subtype, original transaction, signed date and the outcome.
@@ -268,10 +282,10 @@ Snapshot of the portfolio's holdings at the moment the rebalance was triggered. 
 One row per individual buy/sell order. Linked to the `rebalance_event` that caused it, the `trade_batch` it came from (`batch_id`) and the `brokerage_connection` used. `quantity` (6 decimals) is units, or dollars for a dollar-amount buy; `filled_units` is what filled. Each row has a unique `client_order_id` and is committed as `submitting` **before** the broker call. Statuses: `submitting → submitted → filled | cancelled | failed` (`pending` is legacy). Only the broker's reported status marks a trade `filled`; the `ReconcileOrders` job follows up on `submitted` trades.
 
 #### `trade_batches` / `trade_batch_orders`
-A previewed set of orders (`kind`: `initial_buy` | `rebalance` | `full_sell` | `add_funds` | `withdraw`; add/withdraw batches carry `membership_id` and `amount`). The preview stores the exact orders, a SHA-256 of the single-use batch token (valid 120 s) and a hash of the order payload. Status: `previewed → confirmed → executing → completed | partial | failed`, or `expired` / `cancelled`. Orders are placed exactly as previewed, never recomputed.
+A previewed set of orders (`kind`: `initial_buy` | `rebalance` | `full_sell` | `add_funds`, plus `withdraw` on old rows only; add batches carry `membership_id` and `amount`). The preview stores the exact orders, a SHA-256 of the single-use batch token (valid 120 s) and a hash of the order payload. Status: `previewed → confirmed → executing → completed | partial | failed`, or `expired` / `cancelled`. Orders are placed exactly as previewed, never recomputed.
 
 #### `user_confirmations`
-One per confirmed batch (unique `batch_id`): when, the payload hash, the step-up token's `jti`, the session, the disclaimer version shown, IP and user agent. `OrderGateway` refuses a batch without one whose payload hash matches.
+One per confirmed batch (unique `batch_id`): when, the payload hash, the access token's `jti` (column `step_up_jti`), the session, the disclaimer version shown, IP and user agent. `OrderGateway` refuses a batch without one whose payload hash matches.
 
 #### `brokerage_audit_logs`
 Every placement attempt and result, hash-chained (`prev_hash` → `entry_hash`) so edits or deletions show up in `AuditChain.verify_chain`. Append-only: write through `AuditChain.append`.
@@ -280,7 +294,7 @@ Every placement attempt and result, hash-chained (`prev_hash` → `entry_hash`) 
 The per-copy position book: the units and cost basis each `user_portfolios` membership bought. Rebalances and full sells size from this, never from the whole brokerage account, so two portfolios in one account never sell each other's shares.
 
 #### `brokerage_connections`
-OAuth tokens (if any) stored sealed with the owner's data key (see `DataKeyService`). `brokerage_slug` is one of: `robinhood`, `fidelity` (direct), `alpaca`, `schwab`, `webull`, `simulated`. A user can have multiple connections; (`user_id`, `brokerage_slug`, `account_id`) is unique. For direct brokers `account_id` is an opaque hash (`DirectLoginService.account_ref`), never the account number. Disconnecting sets `revoked_at` and clears `direct_login_enc`; linking the account again clears `revoked_at`. `can_trade`: `false` means read-only and every order is refused (`READ_ONLY_ACCOUNT` at preview, `read_only_account` in `OrderGateway`); `null` means not known and the broker decides. `direct_login_enc` holds what signs in to a direct broker (Fidelity's login, Robinhood's session tokens) sealed with the device key (see Direct connectors).
+OAuth tokens (if any) stored sealed with the owner's data key (see `DataKeyService`). `brokerage_slug` is one of: `robinhood`, `fidelity` (direct), `alpaca`, `schwab`, `webull`, `simulated`. A user can have multiple connections; (`user_id`, `brokerage_slug`, `account_id`) is unique. For direct brokers `account_id` is an opaque hash (`DirectLoginService.account_ref`), never the account number. Disconnecting sets `revoked_at` and clears `direct_login_enc`; linking the account again clears `revoked_at`. A user has at most one simulated connection: starting a second link while one is linked is `409 SIM_ACCOUNT_EXISTS`, a callback returns the linked one (or relinks a disconnected one), and a new one gets `account_id` `SIM-U{user_id}` so the unique key stops races. `nickname` (≤40 characters, set by the user with `PATCH /brokerages/connections/{id}`, blank clears it, unique among the user's linked accounts ignoring case: `409 NICKNAME_TAKEN`, so an order review never shows two accounts alike) is the user's own name for the account; `BrokerageConnection.label()` uses it before broker, account name and last 4, so order reviews and portfolio copies show it. Admin screens never show it. `can_trade`: `false` means read-only and every order is refused (`READ_ONLY_ACCOUNT` at preview, `read_only_account` in `OrderGateway`); `null` means not known and the broker decides. `direct_login_enc` holds what signs in to a direct broker (Fidelity's login, Robinhood's session tokens) sealed with the device key (see Direct connectors).
 
 #### `direct_consents`
 One row per accepted direct-connector notice: user, broker, `version` (`DIRECT_CONSENT_VERSION`), IP, user agent, time.
@@ -297,6 +311,9 @@ A proposed allocation for a tracker portfolio: holdings (JSON), hash, method, wa
 #### `sec13f_filers` / `sec13f_filings` / `sec13f_holdings` / `security_identifiers`
 13F data for tracked funds: one filer per CIK, filings unique on `accession` (with `period`, `is_amendment`, `amendment_type`, `status` = `parsed` | `notice` | `failed`), and every information-table row. `security_identifiers` caches CUSIP → ticker from OpenFIGI (`ticker` null when there is no US listing; re-checked after 30 days).
 
+#### `ticker_logos`
+One row per ticker: `status` (`ok` | `missing`), `content_type`, the image bytes (≤200 KB, PNG/JPEG/WebP checked by their first bytes, never SVG) and `fetched_at`. A `missing` ticker is asked about again after 30 days; a failed fetch isn't cached. Cutout PNGs are stored flattened onto a padded tile (white, or dark when the logo is white) by `app/prices/LogoTone.py` (pure Python over zlib, 8-bit non-interlaced only, ≤1024 px, anything else stored unchanged).
+
 #### `price_history` / `portfolio_performance`
 `price_history`: one row per symbol with its adjusted daily closes as JSON, replaced whole on every refresh (adjusted closes re-base after splits and dividends). `portfolio_performance`: each portfolio's hypothetical past-year result against SPY (`basis` `source_data` | `holdings_history`, return, benchmark return, `coverage`, `reliable`, weekly `series`).
 
@@ -307,7 +324,7 @@ Short-lived 6-digit codes. `purpose` is either `"login_2fa"` or `"password_reset
 SHA-256 hashed. 30-day TTL. Rotation on every use (old token revoked, new one issued). All tokens for a user are revoked on logout or password change.
 
 #### `login_audits`
-Immutable log of all login attempts (success and failure) with IP and user agent.
+Immutable log of all login attempts (success and failure) with IP, user agent and, for failures, `reason` (`unknown_user` | `bad_password` | `inactive` | `locked`). Ten counted failures in 15 minutes lock the account; attempts refused *because* it is locked (`reason = locked`) don't count, so the lock ends with its window. Indexed on (`ip_address`, `created_at`) for `SecurityAlerts`.
 
 ---
 
@@ -319,11 +336,11 @@ Immutable log of all login attempts (success and failure) with IP and user agent
 3. A `UserPortfolio` row is inserted (`left_at = null`).
 4. Joining with money goes through the trade flow instead: `POST /trades/preview` (`kind: initial_buy`, amount, brokerage connection) then swipe-to-confirm. The membership is created when the batch is confirmed. `POST /portfolios/join` with an amount returns `400 PREVIEW_REQUIRED`.
 5. User's Dashboard now shows the portfolio card.
-6. To leave, user taps "Leave" on the detail screen — `DELETE /portfolios/{id}/leave`. `left_at` is set.
-7. The minimum to start is the `min_investment` app setting (default $100, `GET/PUT /admin/settings`). Adding money (`add_funds`) buys toward targets without selling; withdrawing (`withdraw`) sells part of the copy starting with the most overweight positions and leaves the cash in the account. Both need at least $10, go through preview + swipe, and only ever touch the copy's own `membership_positions`. A withdrawal of 95% or more is refused with `WITHDRAW_ALL` (use a full sell). With several copies of one portfolio, `brokerage_connection_id` picks which.
+6. To delete a portfolio from one account, the user taps its copy's delete button. Without selling: `DELETE /portfolios/{id}/leave?membership_id=` sets `left_at` on that copy only (no `membership_id`: every copy) and cancels that copy's deferred buys; the shares stay in the account. With selling: a `full_sell` preview with `brokerage_connection_id` (only that account's copy; without it, every copy), swiped, and the copy closes once every sale fills.
+7. The minimum to start is the `min_investment` app setting (default $100, `GET/PUT /admin/settings`). Adding money (`add_funds`) buys toward targets without selling; it needs at least $10, goes through preview + swipe, and only ever touches the copy's own `membership_positions`. Money never comes out of part of a copy: `withdraw` previews are refused with `400 WITHDRAW_NOT_ALLOWED`, and so is confirming a withdraw batch previewed earlier; the only way out is deleting the copy and choosing to sell. A user may copy one portfolio in several brokerage accounts but only once per account: a second `initial_buy` preview for an account with an open copy is `409`, and at confirm `_create_membership` locks the account's `brokerage_connections` row (`FOR UPDATE`) before checking, so two reviews confirmed at once make one copy. With several copies of one portfolio, `brokerage_connection_id` picks which.
 8. Leaving (or being removed, or deleting the account) cancels the user's previewed batches and deferred orders for that portfolio (`OrderGateway.cancel_open_orders`); `OrderGateway` also refuses buys for a copy that has left and every order for an inactive or deleted user. Deleting the account also ends all of its copies. To sell the copy's shares, use a `full_sell` preview and confirm; `left_at` is set once every sale has **filled** (not merely been accepted), so a sale the broker cancels leaves the copy open with its shares.
 9. Shares already on their way out (sells submitted but not filled, or confirmed but not sent) are excluded from what a copy can sell (`OrderGateway.open_sell_units`), in previews and at placement.
-10. A start (`initial_buy`) where nothing went through closes the new copy and zeroes its `allocated_amount`; a failed add or withdrawal is reversed (`OrderGateway._undo_amounts`). A cancelled order's partial fill is still recorded in the copy's positions.
+10. A start (`initial_buy`) where nothing went through closes the new copy and zeroes its `allocated_amount`; a failed add is reversed (`OrderGateway._undo_amounts`). A cancelled order's partial fill is still recorded in the copy's positions.
 11. When a copy has more than $50,000 put in across all followers' open copies, `GET /portfolios/{id}` returns `community_invested` (rounded to the nearest $1,000, else null) and the detail screen shows it.
 
 ### Rebalancing
@@ -354,16 +371,16 @@ Rebalancing brings a user's actual brokerage holdings back into alignment with t
 No order is ever placed without the user approving that exact batch.
 
 1. **Preview** — `POST /trades/preview` plans the orders (`helper/OrderPlanning.py`, all `Decimal`), runs the checks (live-trading switch, shares held by this copy (less any already being sold), buying power less cash already set aside for confirmed buys still waiting in that account) and returns the orders, the checks, the disclaimer text and a single-use `batch_token` (120 s; `null` when a blocking check failed).
-2. **Confirm** — `POST /trades/confirm { batch_token, acknowledged: true }` with `X-Step-Up-Token`. The batch is claimed atomically (`previewed` and unexpired only), its payload hash re-checked, a `user_confirmations` row written, then handed to `OrderGateway`.
+2. **Confirm** — `POST /trades/confirm { batch_token, acknowledged: true }` (approving the previewed batch is the control). The batch is claimed atomically (`previewed` and unexpired only), its payload hash re-checked, a `user_confirmations` row written, then handed to `OrderGateway`.
 3. **Place** — `services/OrderGateway.py` is the **only** code allowed to call `adapter.place_order` (a test enforces this). It re-checks everything at placement time, places sells before buys (buys that need sale proceeds are `deferred` and retried by the job, or, in a user-present account, the next time the user approves a batch there), refuses short sales, writes each trade as `submitting` before the broker call, and audits every attempt in `brokerage_audit_logs`.
 4. **Receipt** — `GET /trades/batches/{id}`.
 
-Per-user trading settings: `sim_trading_enabled` (off by default; only an admin changes it, through `PATCH /admin/users/{id}`; without it the simulated broker is hidden and its orders are refused with `SIM_TRADING_OFF` / `sim_trading_off`), and `live_trading_enabled` (off by default, real-money brokers only). There are no per-order or daily dollar limits (removed in migration `f1a3c5e7b9d2`); approving each batch is the control. `GET/PUT /users/me/trading`; the PUT needs step-up. Adapters return `{ broker_order_id, status, filled_price }` and receive decrypted credentials from `build_creds`.
+Per-user trading settings: `sim_trading_enabled` (off by default; only an admin changes it, through `PATCH /admin/users/{id}`; without it the simulated broker is hidden and its orders are refused with `SIM_TRADING_OFF` / `sim_trading_off`), and `live_trading_enabled` (real-money brokers only; **on** for every user (default and migration `e9b1d3f5a7c9`), and only a site admin can turn it off, with the Live trading switch on admin Users (`PATCH /admin/users/{id}`; an `admin` gets `403`). The app's Settings → Trading only shows it; `PUT /users/me/trading` refuses a change with `403`). There are no per-order or daily dollar limits (removed in migration `f1a3c5e7b9d2`); approving each batch is the control. `GET/PUT /users/me/trading`. Adapters return `{ broker_order_id, status, filled_price }` and receive decrypted credentials from `build_creds`.
 
 ### Congress Trackers (`app/congress`)
 1. `CongressFetch.fetch_congress` (every `CONGRESS_FETCH_HOURS`, only when `CONGRESS_FETCH_ENABLED`; Senate only when `CONGRESS_SENATE_ENABLED`) pulls new House (and Senate) filings, parses them, then `TrackerService.refresh_all` re-estimates every congress portfolio.
 2. When the rounded allocation's hash changes, a draft is created and admins get a push.
-3. An admin reviews it in `admin/congress.tsx` and publishes (step-up). Publishing goes through `AdminService.update_holdings`, which triggers the normal rebalance, so every follower must swipe-approve. Nothing trades automatically.
+3. An admin reviews it in `admin/congress.tsx` and publishes. Publishing goes through `AdminService.update_holdings`, which triggers the normal rebalance, so every follower must swipe-approve. Nothing trades automatically.
 - All parsing of downloaded PDFs and XML runs in a separate process (`app/congress/Isolated.py`) with a timeout (plus memory and CPU limits on POSIX). XML uses `defusedxml`. Size and page caps from `Common.py` stay on. Never call the `_pdf_text` / `_parse_index` implementations directly.
 - Weights are estimates (`Allocation.estimate`); `pcts_from_weights` turns them into targets that sum to exactly 100.00.
 - Every tracker screen shows `TrackerInfo.disclaimer` and `data_limits` (the 45-day lag and dollar ranges). Never present a tracker as advice.
@@ -381,16 +398,23 @@ Per-user trading settings: `sim_trading_enabled` (off by default; only an admin 
 - Results under 80% price coverage are `reliable = false` and kept off the marketplace cards.
 - Every screen that shows a figure must show the response's `label` ("Hypothetical, … past performance does not guarantee future results").
 - Prices come from `PriceProvider` (`app/prices/Providers.py`): Alpaca Market Data (licensed) when keys are set; Yahoo's unofficial endpoint only outside production (`PRICE_PROVIDER=yahoo` refuses to start in production). Only ticker symbols are sent.
+- Order previews for Robinhood and Fidelity price from **live** quotes (`PriceProvider.latest_prices`: Alpaca snapshots, latest trade first, then today's bar, then yesterday's close) through `app/prices/Quotes.py`: one cache per process, prices kept 60 s, unknown symbols remembered as unknown for 60 s, and one lock so concurrent previews share a single fetch (Alpaca's free plan allows about 200 requests a minute). A failed fetch is never cached or served stale: the preview fails with `503 PRICES_UNAVAILABLE` and the app offers Try again, instead of leaving orders out. With no provider configured that is every direct-broker preview, so production logs a startup warning when a direct broker is on without Alpaca data keys. Confirm Alpaca's data agreement allows showing these prices to app users before launch.
+
+### Ticker logos (`app/prices/Logos.py`, `services/TickerLogoService.py`)
+- Every brokerage shown in the app has its logo (`components/ui/BrokerLogo.tsx`): the images are bundled in `frontend/assets/brokerages/` (no network request), simulated gets a flask tile, unknown brokers a building icon. Previews (`PreviewOrder.brokerage_slug`) and copies (`MyCopy.brokerage_slug`) carry the slug for it. Account names on screen come from `helpers/brokerage.ts` (`connectionTitle`: nickname first).
+- Every ticker shown in the app has its logo beside it (`components/ui/TickerLogo.tsx`, always next to the ticker text; letter monogram when there's no logo). The app loads logos only from our API, `GET /tickers/{symbol}/logo`, never from the provider.
+- The server fetches each logo once (https, host allowlist, 6 s timeout, 200 KB cap, only the symbol is sent) and serves it with `nosniff`, a `default-src 'none'` CSP and a week's cache.
+- `LOGO_PROVIDER`: `auto` uses Financial Modeling Prep's keyless images in `development` only; `fmp` is refused in production (unlicensed). Production serves no logos (monograms) until a licensed source is added.
 
 ### Direct connectors: Robinhood and Fidelity (`app/direct`, `app/brokerages/robinhood`, `app/brokerages/fidelity`)
 Neither broker offers an official trading API for this app, so orders go through unofficial clients (ported from the desktop app, `JonathanEDressel/TwinTrades`) with the user's own sign-in, usable **only while the user is present**. SnapTrade is gone (migration `c9e1f3a5b7d2` switched its rows off and dropped its columns).
-- Linking (`POST /brokerages/direct/{robinhood|fidelity}/link`, step-up, `X-Device-Key`): the app makes a 32-byte device key kept in the iOS Keychain behind Face ID / passcode, this device only (`services/deviceKey.ts`; the web build in development keeps one in `sessionStorage`). The server seals with `DataKeyService.seal_with_device` (HKDF over the user's data key and the device key) with a `context` of `"{broker}:{account_id}"` in the key derivation and associated data, so a sealed login opens only for its own account. Plaintext is padded to 512-byte blocks. The server never stores the device key or a broker cookie, and the device key never reaches the logs. Consent with the current `DIRECT_CONSENT_VERSION` is required and recorded in `direct_consents`.
+- Linking (`POST /brokerages/direct/{robinhood|fidelity}/link`, `X-Device-Key`): the app makes a 32-byte device key kept in the iOS Keychain behind Face ID / passcode, this device only (`services/deviceKey.ts`; the web build in development keeps one in `sessionStorage`). The server seals with `DataKeyService.seal_with_device` (HKDF over the user's data key and the device key) with a `context` of `"{broker}:{account_id}"` in the key derivation and associated data, so a sealed login opens only for its own account. Plaintext is padded to 512-byte blocks. The server never stores the device key or a broker cookie, and the device key never reaches the logs. Consent with the current `DIRECT_CONSENT_VERSION` is required and recorded in `direct_consents`.
 - **Fidelity** stores the login (username, password, optional authenticator secret) because each approval signs in again. Whole shares only.
 - **Robinhood** never stores the password. Sign-in runs step by step (`brokerages/robinhood/Auth.py`): password, then `409 DIRECT_CODE_REQUIRED` (`step`: `sms` | `email` | `app`) or `409 DIRECT_APPROVAL_REQUIRED` (approve in the Robinhood app), each with `pending` (the step state, sealed with the user's data key as `DIRECT_PENDING`, bound to the username, 10 minutes). The app sends `pending` back with the code. What's sealed is the session (access and refresh tokens); at each approval the child refreshes them if needed and `DirectLoginService.open_for` seals the new ones again (`session_state`). A refused refresh is `409 DIRECT_RELINK_REQUIRED`. Fractional: buys are dollar amounts (`order_buy_fractional_by_price`), sells fractional shares; market orders, good for the day. Buying power uses the desktop app's cash-only rule (`cash_buying_power`, never margin).
 - Trading: the preview returns `needs_device_key`; at confirm the app sends the device key (and `direct_code` when the broker asks for one, `409 DIRECT_CODE_REQUIRED`). `TradeBatchService.confirm` opens the sessions **before** the batch is claimed and `OrderGateway` closes them when done. Without a session, an order is refused (`user_present_required`). Fills are reconciled while the session is open; afterwards the trade stays `submitted` until the user is next present.
 - Each session (`DirectSession`) runs in a spawned child process that gets only the decrypted login, can resolve only the broker's hosts (`robinhood.com`, `fidelity.com`) and answers a fixed set of calls (`accounts`, `positions`, `buying_power`, `place`, `order_status`, `session_state`). Linking steps run there too. Never call a connector in the API process. Unexpected faults in the child are `unavailable`, never "wrong password".
 - `USER_PRESENT = True` on both adapters (shared base `app/direct/Adapter.py`). Each is off unless `ROBINHOOD_DIRECT_ENABLED` / `FIDELITY_DIRECT_ENABLED` (kill switches). `robin-stocks` and `fidelity-trader-api` are pinned by hash in `poetry.lock`; review any upgrade before taking it.
-- Error codes: `DEVICE_KEY_REQUIRED`, `DEVICE_KEY_INVALID`, `DIRECT_CODE_REQUIRED`, `DIRECT_APPROVAL_REQUIRED`, `DIRECT_RELINK_REQUIRED`, `DIRECT_PENDING_INVALID`, `DIRECT_SIGN_IN_FAILED`, `DIRECT_DISABLED`, `DIRECT_NOT_LINKED`, `DIRECT_UNAVAILABLE`, `DIRECT_BROKER_ERROR`.
+- Error codes: `DEVICE_KEY_REQUIRED`, `DEVICE_KEY_INVALID`, `DIRECT_CODE_REQUIRED`, `DIRECT_APPROVAL_REQUIRED`, `DIRECT_RELINK_REQUIRED`, `DIRECT_PENDING_INVALID`, `DIRECT_SIGN_IN_FAILED`, `DIRECT_DISABLED`, `DIRECT_NOT_LINKED`, `DIRECT_UNAVAILABLE`, `DIRECT_BROKER_ERROR`, `PRICES_UNAVAILABLE` (preview: no live prices).
 
 ### Rebalance Notifications
 Controlled by the user's `rebalance_confirmation` preference:
@@ -411,10 +435,11 @@ All jobs are scheduled via APScheduler and run server-side.
 | `PortfolioSync.sync_portfolio_returns` | Daily at 22:15 UTC | Refreshes price histories, then simulates each portfolio's past year against SPY (`PerformanceService`) and stores the result. Single-flight; off unless `PERFORMANCE_SYNC_ENABLED`. |
 | `SnapshotValues.snapshot_portfolio_values` | Daily at 23:59 UTC | Computes end-of-day NAV for each active portfolio and inserts a `PortfolioSnapshot` record (used for performance charts). |
 | `RefreshBrokerageTokens.refresh_expiring_tokens` | Every 6 hours | Refreshes OAuth tokens of linked (not revoked) connections expiring within 1 hour (`BrokerageService.refresh_expiring_tokens`); a failed refresh is logged and skipped. Single-flight. |
-| `SubscriptionSync.sync_subscriptions` | Daily at midnight UTC | Asks the App Store Server API (signature-checked) about subscriptions expiring within a day and reconciles status, tier and expiry. Single-flight; skipped until App Store API keys are set. |
+| `SubscriptionSync.sync_subscriptions` | Daily at midnight UTC | Asks the App Store Server API (signature-checked) and the Play Developer API about subscriptions expiring within a day and reconciles status, tier and expiry; acknowledges Google purchases still waiting. Single-flight; each store runs only once its keys are set. |
 | `MonthlyReports.send_monthly_reports` | 1st of each month at 08:00 UTC | Compiles the previous month's portfolio performance and trades for each active subscriber and sends a report email. |
 | `CongressFetch.fetch_congress` | Every `CONGRESS_FETCH_HOURS` (default 6) | Fetches new disclosures, refreshes tracker drafts and member photos. Single-flight (`JobLock`); off unless `CONGRESS_FETCH_ENABLED`. |
 | `Sec13fFetch.fetch_13f` | Every `SEC13F_FETCH_HOURS` (default 24) | Fetches tracked funds' latest 13F filings, maps CUSIPs, refreshes fund drafts. Single-flight; off unless `SEC13F_FETCH_ENABLED` and `SEC_USER_AGENT`. |
+| `SecurityAlerts.check_security_alerts` | Every 5 minutes | `SecurityAlertService`: `SECURITY_ALERT_IP_FAILURES` (20) failed logins from one IP or `SECURITY_ALERT_ACCOUNT_FAILURES` (10) against one account within 5 minutes logs `security_alert` and emails every active admin (counts, user id, masked IP; never an email). Same rule and key at most once an hour (`app_settings`). Single-flight; off when `SECURITY_ALERTS_ENABLED` is false; email only when `SMTP_HOST` is set. |
 
 ---
 
@@ -448,22 +473,40 @@ When `must_change_password = true` the access token is issued with `scope: "chan
 - A redaction step drops values of keys that look sensitive (token, secret, password, otp, authorization, account, cookie, phone, email...) and masks bearer tokens, JWTs, sealed ciphertext and emails inside messages.
 - Every request gets an `X-Request-ID` (`middleware/RequestId.py`), bound to every log line. A database unique/foreign-key conflict returns `409 CONFLICT` with a generic message (never the database's text). A 500 returns only a generic message plus the request ID; `error_logs` stores the exception type and stack frames, never the exception message.
 - SQL echo is off unless `DB_ECHO=1`.
+- `user_id` is bound to the log context once a request is authenticated (`get_auth_context`).
+- Security events, the things alerts and investigations search for (never with an email or password):
+  - `auth_failed_login` (`user_id` or null, `ip`, `reason`)
+  - `auth_change_password_failed`
+  - `direct_sign_in_failed` (a broker refused a login through us)
+  - `authz_denied` (every 403, from `app_error_handler`: `path`, `method`, `code`)
+  - `rate_limited` (every 429, from `rate_limited_handler`: `ip`, `user_id`, `path`, `limit`)
+  - `security_alert` (from the `SecurityAlerts` job)
+
+### Backups and recovery
+`python -m scripts.backup_db` (nightly: `mysqldump --single-transaction`, gzip + sha256, optional S3/R2 copy, keeps `BACKUP_KEEP`) and `python -m scripts.restore_db <dump> --target <other db>` (refuses the live `DB_NAME` without `--i-know`; prints revision and row counts). The master key / KMS key and `PASSWORD_PEPPER` must be backed up separately from the dumps, or the dumps are useless. Runbook, rehearsal log and rollback notes (which migration downgrades lose data): `docs/RECOVERY.md`.
+
+### Supply chain
+Both lockfiles are committed and CI installs exactly them (`poetry sync`, `npm ci`). `.github/workflows/ci.yml` runs the tests, `pip-audit` (fails on any known vulnerability), `tsc` and `npm audit` (fails on critical; the remaining highs ship with Expo SDK 54's tooling). Dependabot (`.github/dependabot.yml`) opens weekly updates, except for `robin-stocks` and `fidelity-trader-api`, whose upgrades are reviewed by hand.
 
 ### Startup checks
 - `Config.validate_settings` refuses to start on a short/weak `JWT_SECRET`, an unknown `ENV`, or in production a weak `DB_PASSWORD`, `DB_ECHO` on, or a non-https `API_BASE_URL`. Missing KMS, in-memory rate limits or no trusted proxies are logged as warnings in production.
 - API docs (`/docs`, `/openapi.json`) exist only when `ENV=development`.
 - `python -m scripts.seed_test_users` (development only, `--remove` to undo) adds `test_*` users at `@example.com` (password `TestUser!2026`) with subscriptions, placeholder linked accounts, portfolio copies and order batches for the admin screens; run `scripts.seed_demo_portfolios` first.
+- `python -m scripts.seed_review_account --email ...` (safe in production; `--reset-password`, `--remove`) makes the app-store reviewer account: plain user, simulated trading on, live trading off, subscription-exempt, no forced password change; prints a random password once.
 - `seed_admin.py --email ...` creates the first site admin with a random one-time password (must be changed at first sign-in).
 
-### Apple purchases
+### Store purchases
+- Google: the service account key (`GOOGLE_SERVICE_ACCOUNT_FILE`) stays in `secrets/`; `GooglePlayClient` calls only `androidpublisher.googleapis.com` over https and never logs purchase tokens.
 - `StorekitService.verify_transaction` verifies Apple's signature on the transaction (root certs in `APPLE_ROOT_CERTS_DIR`; fails closed without them) and rejects revoked or mismatched transactions.
 - The plan comes from the signed `productId`; the `product_id` the app sends is ignored. An original transaction can belong to one account only.
 
 ### Mobile app
-- Tokens live in the iOS Keychain as `WHEN_UNLOCKED_THIS_DEVICE_ONLY` (`services/keychain.ts`). The web build is for development and admin use; outside development it keeps tokens in `sessionStorage`.
+- Purchases go through `services/iap.ts` (expo-iap 6, pinned to the Play store in `app.json`): products, buying, restore and the launch-time pickup of unfinished purchases. `expo-in-app-purchases` is gone (it shipped Play Billing 4, which Play refuses).
+- Android: the direct-broker device key is in SecureStore behind an Android Keystore key that needs a **strong biometric** (`services/deviceKey.ts` checks before linking; enrolling a new fingerprint or face invalidates it, so the account is linked again). The broker's one-time code is asked for inside the trade sheet (`CodePrompt`), not `Alert.prompt`. Wording that names Face ID / iPhone / App Store comes from `helpers/platformCopy.ts`. Android push isn't registered yet (no FCM sender); a `default` notification channel and `assets/notification-icon.png` exist. Release builds need `EXPO_PUBLIC_API_URL` (https) from the EAS environment (`eas.json`), or every request is refused.
+- Tokens live in the iOS Keychain as `WHEN_UNLOCKED_THIS_DEVICE_ONLY` (`services/keychain.ts`; Android Keystore-backed SecureStore). The web build is for development and admin use; outside development it keeps tokens in `sessionStorage`.
 - Brokerage linking goes through `services/brokerageConnect.ts` only: an in-app auth session (`openAuthSessionAsync`), and a redirect is used only if it answers a connection started on this device in the last 10 minutes with the same `state`. The brokerage comes from what was started, never from the URL. Deep links are plain routes (`app/oauth/callback.tsx`, `app/rebalance/[id].tsx`); there is no global URL handler. A route opened while signed out opens after sign-in (`authStore.returnTo`). A tapped push opens only `twintrades://rebalance/{id}` links (`services/push.ts`; `push.web.ts` is a no-op so the web build never loads expo-notifications). The app registers the device's APNs token (`getDevicePushTokenAsync`), since the server talks to APNs directly; `integrations/ApnsClient.send_push` is still a stub, so no push is actually sent yet.
 - The query cache (`services/queryClient.ts`) is cleared on sign-out and when a different user signs in. Zone-less timestamps from the API are read as UTC (`markTimestampsUtc` in the API client).
-- Every order batch goes through `components/trade/TradeReviewSheet.tsx`: preview, unticked acknowledgement, Face ID / passcode, swipe, password step-up, receipt.
+- Every order batch goes through `components/trade/TradeReviewSheet.tsx`: preview, unticked acknowledgement, Face ID / passcode, swipe ("Slide to confirm"), receipt. After the swipe the orders are shown one at a time in placement order: a large card (logo in a spinning ring, ticker, side, amount) that resolves to its real status, then drops into the list below, with one progress segment per order. While `/trades/confirm` runs, the app polls `GET /trades/batches/{batch_id}` (the preview returns `batch_id`) so each order resolves when the broker has answered; the confirm's receipt is final. Nothing shows as sent or filled before the server says so. The next order never comes on stage before the current one has its answer. Real accounts move on as soon as the brokerage answers (0.6 s minimum, 0.5 s to read the result); simulated orders (`PreviewOrder.simulated`) fill instantly, so they're paced at about 1.9 s each (whole run capped near 30 s). "Show all" skips the pauses but still waits for answers; Reduce Motion shows the list only.
 - Portfolio images must be https (validated by the API schema and again in the app by `helpers/safeUrl.ts`).
 
 ### Login Auditing
@@ -492,7 +535,7 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | GET | `/users/me` | Bearer | Fetch own profile |
 | PATCH | `/users/me` | Bearer | Update own profile |
 | GET | `/users/me/trading` | Bearer | Live-trading and simulated-trading switches |
-| PUT | `/users/me/trading` | Bearer + step-up | Turn live trading on or off |
+| PUT | `/users/me/trading` | Bearer | No longer changes anything: sending a different live-trading value is `403` (site admins set it) |
 | DELETE | `/users/me` | Bearer | Delete own account |
 
 ### Portfolios — `/portfolios`
@@ -503,7 +546,7 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | GET | `/portfolios/{id}` | Bearer | No | Portfolio detail, plus `min_investment`, the user's own copies (`my_copies`: amount put in, cost of shares held) and `community_invested` (over $50k only, nearest $1,000) |
 | GET | `/portfolios/{id}/performance` | Bearer | No | Hypothetical past-year performance vs SPY with its label (404 until computed) |
 | POST | `/portfolios/join` | Bearer | Yes | Join a portfolio |
-| DELETE | `/portfolios/{id}/leave` | Bearer | No | Leave a portfolio |
+| DELETE | `/portfolios/{id}/leave?membership_id=` | Bearer | No | Delete a portfolio without selling: one copy, or every copy without `membership_id` |
 
 ### Rebalances — `/rebalances`
 | Method | Path | Auth | Purpose |
@@ -517,6 +560,9 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 |---|---|---|---|
 | GET | `/subscriptions/status` | Bearer | Get current subscription (or synthetic lifetime for exempt users) |
 | POST | `/subscriptions/verify-apple` | Bearer | Verify Apple IAP transaction and upsert subscription |
+| POST | `/subscriptions/verify-google` | Bearer | Verify a Google Play purchase token, record it, then acknowledge it |
+| GET | `/subscriptions/account-token` | Bearer | The per-user id passed to the stores at purchase |
+| POST | `/subscriptions/cancel` | Bearer | Turn off renewal (cancelled at Google for Google rows) |
 | GET | `/subscriptions/plans` | Bearer | Tiers on sale with their portfolio slots |
 | GET | `/subscriptions/entitlement` | Bearer | Tier, slots, portfolios used, `over_limit`, pending downgrade |
 | POST | `/subscriptions/keep` | Bearer | After a downgrade: keep these portfolios, stop following the rest (nothing sold) |
@@ -527,24 +573,28 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | GET | `/brokerages/connections` | Bearer | List user's brokerage connections |
 | POST | `/brokerages/oauth/initiate` | Bearer | Start OAuth flow for a brokerage |
 | POST | `/brokerages/oauth/callback` | Bearer | Complete OAuth flow |
+| PATCH | `/brokerages/connections/{id}` | Bearer | Set or clear the account's nickname (`{ nickname }`, ≤40, trimmed) |
 | DELETE | `/brokerages/connections/{id}` | Bearer | Disconnect a brokerage |
 | GET | `/brokerages/direct/{broker}/consent` | Bearer | The notice to accept before linking a direct login (`enabled` mirrors the flag) |
-| POST | `/brokerages/direct/{broker}/link` | Bearer + step-up + `X-Device-Key` | Sign in once, list accounts, store the login sealed with the device key |
+| POST | `/brokerages/direct/{broker}/link` | Bearer + `X-Device-Key` | Sign in once, list accounts, store the login sealed with the device key |
 
 ### Trades — `/trades`
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/trades/history` | Bearer | Paginated trade history for user |
-| POST | `/trades/preview` | Bearer | Plan a batch (`initial_buy`, `rebalance`, `full_sell`, `add_funds`, `withdraw`) and get a single-use token |
-| POST | `/trades/confirm` | Bearer + step-up | Confirm a previewed batch and place it |
+| GET | `/trades/history` | Bearer | Paginated trade history for user (`page_size` ≤ 150; `action`, `status`, `ticker`, date filters) |
+| POST | `/trades/preview` | Bearer | Plan a batch (`initial_buy`, `rebalance`, `full_sell` (optionally one account), `add_funds`) and get a single-use token; `withdraw` is refused |
+| POST | `/trades/confirm` | Bearer | Confirm a previewed batch and place it |
 | GET | `/trades/batches/{id}` | Bearer | Receipt for a batch |
 
 ### Admin — `/admin` (role: `admin` or `ultimate_admin`)
 | Method | Path | Min Role | Purpose |
 |---|---|---|---|
 | GET | `/admin/users` | admin | Paginated user list with subscription + portfolio stats (invested = `allocated_amount` of open copies, as in the portfolio lists) |
-| PATCH | `/admin/users/{id}` | admin | Update user (role, is_active, subscription_exempt) |
-| DELETE | `/admin/users/{id}` | ultimate_admin | Soft-delete a user |
+| PATCH | `/admin/users/{id}` | admin | Update user (role, is_active, subscription_exempt, sim_trading_enabled; `live_trading_enabled` site admins only) |
+| DELETE | `/admin/users/{id}` | ultimate_admin | Soft-delete a user (cancels renewing Google subscriptions first) |
+| GET | `/admin/users?deleted=true` | ultimate_admin | Deleted accounts only (privacy requests) |
+| GET | `/admin/users/{id}/export` | ultimate_admin | Everything stored about the user as JSON, secrets left out (phone unsealed); logged in the changelog |
+| POST | `/admin/users/{id}/erase` | ultimate_admin | For a deleted account: replace email/username, clear name, phone, push token, password, data key, brokerage secrets and nicknames, sign-in IPs and user agents, tokens; keep orders, approvals, purchases, the audit chain. Logged |
 | GET | `/admin/portfolios` | admin | Paginated portfolio list |
 | POST | `/admin/portfolios` | admin | Create a portfolio |
 | PATCH | `/admin/portfolios/{id}` | admin | Update portfolio name/description |
@@ -574,7 +624,7 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | POST | `/admin/congress/trackers` | Create a private tracker portfolio and its first draft |
 | GET | `/admin/congress/drafts?status=` | Drafts by status |
 | GET | `/admin/congress/drafts/{id}` | Draft detail with diff, warnings and method |
-| POST | `/admin/congress/drafts/{id}/publish` | Publish (step-up); triggers followers' rebalance |
+| POST | `/admin/congress/drafts/{id}/publish` | Publish; triggers followers' rebalance |
 | POST | `/admin/congress/drafts/{id}/discard` | Discard |
 
 ### Admin 13F — `/admin/sec13f` (role: `admin` or `ultimate_admin`)
@@ -591,25 +641,40 @@ Fund drafts are reviewed through `/admin/congress/drafts`.
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/congress/photos/{bioguide_id}` | — (public-domain images, rate limited) | Member portrait (JPEG) |
+| GET | `/tickers/{symbol}/logo` | — (`logo_limiter`) | Company logo (PNG/JPEG/WebP), 404 when there is none |
 
 ### Webhooks — `/webhooks`
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | POST | `/webhooks/apple` | Apple JWS signature (rate limited) | App Store Server Notifications V2; 400 when the signature doesn't verify |
+| POST | `/webhooks/google` | Pub/Sub OIDC token (`webhook_limiter`) | Google Play real-time developer notifications; 401 without a valid token, 503 when Google can't be asked |
+
+### Legal — `/legal` (public HTML, no scripts, strict CSP)
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/legal/privacy` | Privacy policy (draft for legal review; `COMPANY_LEGAL_NAME`, `PRIVACY_CONTACT_EMAIL`) |
+| GET | `/legal/delete-account` | How to delete an account, in the app or by email, and what is kept |
 
 ---
 
 ## Rate Limiting
 
+slowapi (`middleware/RateLimiters.py`). Counters live in `RATE_LIMIT_STORAGE_URI`: `memory://` is per worker (development); production uses `redis://` so every worker shares them. The client IP comes from `X-Forwarded-For` only when the request comes from one of `TRUSTED_PROXY_IPS` (exact IPs, never `*`). Every route without its own limit gets 100/min per IP. The `*_user_limiter` twins count by user (`user_key` checks the token's signature, falling back to the IP), stacked on the per-IP limit, so one account can't spread calls across IPs. Each 429 logs `rate_limited`.
+
 | Limiter | Limit | Applied to |
 |---|---|---|
 | `auth_limiter` | 10 req / 15 min per IP | `/auth/login`, `/auth/register`, `/auth/refresh` |
-| `otp_limiter` | 5 req / 10 min per IP | `/auth/verify-otp`, `/auth/request-otp` |
+| `otp_limiter` | 5 req / 10 min per IP | `/auth/verify-otp`, `/auth/request-otp`, `/auth/change-password` (+ per user), `DELETE /users/me` (+ per user) |
 | `password_reset_limiter` | 5 req / hour per IP | `/auth/forgot-password`, `/auth/reset-password` |
-| `api_limiter` | 100 req / min per IP | All other protected user endpoints |
-| `admin_limiter` | 200 req / min per IP | All `/admin/*` endpoints |
-| `brokerage_auth_limiter` | 10 req / hour per IP | `/brokerages/oauth/initiate`, `/brokerages/direct/{broker}/link` |
-| `trade_limiter` | 20 req / hour | `/trades/confirm` |
+| `api_limiter` | 100 req / min per IP | Congress photos, `/webhooks/apple` |
+| `admin_limiter` | 200 req / min per IP | `/admin/congress`, `/admin/sec13f`, `/admin/settings` and AdminOps routes (other `/admin/*` routes get the 100/min default) |
+| `brokerage_auth_limiter` | 10 req / hour per IP and per user | `/brokerages/oauth/initiate`, `/brokerages/oauth/callback`, `/brokerages/direct/{broker}/link` |
+| `preview_limiter` | 60 req / hour per IP and per user | `/trades/preview` (each one fetches live quotes) |
+| `trade_limiter` | 20 req / hour per IP and per user | `/trades/confirm` |
+| `apple_verify_limiter` | 20 req / hour per IP and per user | `/subscriptions/verify-apple` (calls Apple) |
+| `google_verify_limiter` | 20 req / hour per IP and per user | `/subscriptions/verify-google` (calls Google) |
+| `webhook_limiter` | 600 req / min per IP | `/webhooks/google` |
+| `logo_limiter` | 600 req / min per IP | `/tickers/{symbol}/logo` |
 
 ---
 

@@ -22,7 +22,7 @@ export type OwnerCheck = 'passed' | 'failed' | 'unavailable';
 /**
  * Face ID / Touch ID, falling back to the device passcode. Used before a
  * swipe-to-commit. 'unavailable' means the device has no lock at all (or this
- * is the web build); the server's password step-up still applies either way.
+ * is the web build).
  */
 export async function confirmDeviceOwner(reason: string): Promise<OwnerCheck> {
   if (Platform.OS === 'web') return 'unavailable';

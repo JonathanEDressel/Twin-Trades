@@ -304,11 +304,8 @@ class TestApi:
         assert {row["change"] for row in detail["diff"]} == {"added"}
         assert detail["followers"] == 0 and detail["method"]["label"].startswith("Quinn Test")
 
-        # Publishing changes what users can follow: it needs a fresh password check.
-        r = await client.post(f"/admin/congress/drafts/{draft_id}/publish", headers=headers)
-        assert r.status_code == 403 and r.json().get("code") == "STEP_UP_REQUIRED"
         r = await client.post(f"/admin/congress/drafts/{draft_id}/publish",
-                              headers=await auth_headers(session, admin, step_up=True))
+                              headers=await auth_headers(session, admin))
         assert r.status_code == 200, r.text
 
     async def test_tracker_payload_is_validated(self, client, session):

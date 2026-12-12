@@ -46,19 +46,18 @@ class UserService:
         )
 
     async def update_trading_settings(self, user, payload):
-        """The live-trading switch (step-up). Simulated trading is an admin's call."""
-        from app.services.ChangeLogService import ChangeLogService
-        if payload.live_trading_enabled is None:
-            return self.trading_settings(user)
-        updated = await self.user_db.update_by_id(user.id, live_trading_enabled=payload.live_trading_enabled)
-        await ChangeLogService(self.session).record(
-            actor_id=user.id, entity_type="user", entity_id=user.id, action="trading_settings",
-            detail=f"live_trading={updated.live_trading_enabled}",
-        )
-        await self.session.commit()
-        return self.trading_settings(updated)
+        """Live and simulated trading are both set by a site admin now (live is on for
+        everyone by default). Sending the current value is a no-op; changing it is 403."""
+        from app.helper.ErrorHandler import ForbiddenError
+        if payload.live_trading_enabled is not None and payload.live_trading_enabled != bool(user.live_trading_enabled):
+            raise ForbiddenError("Live trading is managed by Twin Trades. Contact support to change it.")
+        return self.trading_settings(user)
 
     async def delete_self(self, user_id: int) -> None:
+        # Google Play subscriptions are stopped at Google first (an App Store one can
+        # only be cancelled by the user); if Google can't be asked, nothing is deleted.
+        from app.services.SubscriptionService import SubscriptionService
+        await SubscriptionService(self.session).cancel_google_for_closing_account(user_id)
         await self.user_db.update_by_id(
             user_id,
             deleted_at=datetime.now(timezone.utc),

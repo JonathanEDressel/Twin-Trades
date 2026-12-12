@@ -56,7 +56,7 @@ class TestPendingSells:
         m = await _membership(session, user, portfolio, conn, {"AAPL": 10})
         BROKER.positions = {"AAPL": P("10")}
         BROKER.fill_status = "submitted"     # accepted, not filled yet
-        headers = await auth_headers(session, user, step_up=True)
+        headers = await auth_headers(session, user)
 
         data = (await _preview(client, headers, kind="full_sell", portfolio_id=portfolio.id)).json()
         out = await _confirm(client, headers, data["batch_token"])
@@ -80,7 +80,7 @@ class TestPendingSells:
         m = await _membership(session, user, portfolio, conn, {"AAPL": 10})
         BROKER.positions = {"AAPL": P("10")}
         BROKER.fill_status = "submitted"
-        headers = await auth_headers(session, user, step_up=True)
+        headers = await auth_headers(session, user)
         data = (await _preview(client, headers, kind="full_sell", portfolio_id=portfolio.id)).json()
         assert (await _confirm(client, headers, data["batch_token"])).status_code == 200
 
@@ -97,7 +97,7 @@ class TestFailedStart:
         user = await _user(session)
         portfolio = await _portfolio(session, {"AAPL": 60, "MSFT": 40})
         conn = await _connection(session, user)
-        headers = await auth_headers(session, user, step_up=True)
+        headers = await auth_headers(session, user)
         body = dict(kind="initial_buy", portfolio_id=portfolio.id, brokerage_connection_id=conn.id, amount="1000")
         data = (await _preview(client, headers, **body)).json()
         BROKER.buying_power = P("0")        # the cash went elsewhere before approval
@@ -147,7 +147,7 @@ class TestRecovery:
         portfolio = await _portfolio(session, {"AAPL": 100})
         conn = await _connection(session, user)
         m = await _membership(session, user, portfolio, conn, {"AAPL": 1})
-        headers = await auth_headers(session, user, step_up=True)
+        headers = await auth_headers(session, user)
         resp = await client.delete("/users/me", headers=headers)
         assert resp.status_code in (200, 204), resp.text
         assert (await _membership_row(session, m.id)).left_at is not None

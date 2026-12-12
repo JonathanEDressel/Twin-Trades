@@ -27,9 +27,6 @@ async def make_token(session, user) -> str:
     return Security.create_access_token(user, await start_session(session, user))
 
 
-async def auth_headers(session, user, step_up: bool = False) -> dict:
+async def auth_headers(session, user) -> dict:
     sid = await start_session(session, user)
-    headers = {"Authorization": f"Bearer {Security.create_access_token(user, sid)}"}
-    if step_up:
-        headers["X-Step-Up-Token"] = Security.create_step_up_token(user, sid)
-    return headers
+    return {"Authorization": f"Bearer {Security.create_access_token(user, sid)}"}

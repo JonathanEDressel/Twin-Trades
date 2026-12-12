@@ -2,6 +2,7 @@
 // Money and share amounts arrive as decimal strings; never do math on them as floats
 // beyond display formatting.
 
+/** `withdraw` is history only: the server refuses new withdrawals. */
 export type TradeBatchKind = 'initial_buy' | 'rebalance' | 'full_sell' | 'add_funds' | 'withdraw';
 
 export interface PreviewRequest {
@@ -21,6 +22,10 @@ export interface PreviewOrder {
   est_price: string | null;
   est_amount: string;
   account_label: string;
+  /** The simulated (test) broker: its fill animation is paced slower. */
+  simulated?: boolean;
+  /** For the broker's logo. */
+  brokerage_slug?: string | null;
 }
 
 export interface PreviewCheck {
@@ -37,6 +42,8 @@ export interface TradePreview {
   portfolio_name: string | null;
   /** Null when a blocking check failed: there is nothing to confirm. */
   batch_token: string | null;
+  /** Set with a token: the app polls this batch's receipt while it's placed, to show progress. */
+  batch_id?: number | null;
   expires_in: number;
   orders: PreviewOrder[];
   checks: PreviewCheck[];
@@ -85,6 +92,3 @@ export interface TradingSettings {
   sim_trading_enabled: boolean;
 }
 
-export interface TradingSettingsUpdate {
-  live_trading_enabled?: boolean;
-}

@@ -31,6 +31,8 @@ function tone(status: string): 'success' | 'warning' | 'neutral' | 'danger' {
   return 'neutral';
 }
 
+const storeLabel = (store?: 'apple' | 'google') => (store === 'google' ? 'Google Play' : 'App Store');
+
 function SubRow({ row }: { row: AdminSubscriptionRow }) {
   const plan = PLAN_LABEL[row.plan] ?? humanize(row.plan);
   const ends = row.expires_at
@@ -40,14 +42,14 @@ function SubRow({ row }: { row: AdminSubscriptionRow }) {
     <View
       style={styles.row}
       accessible
-      accessibilityLabel={`@${row.user.username ?? row.user.id}, ${plan}, ${humanize(row.status)}, ${ends}`}
+      accessibilityLabel={`@${row.user.username ?? row.user.id}, ${plan}, ${storeLabel(row.store)}, ${humanize(row.status)}, ${ends}`}
     >
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={styles.rowTitle} numberOfLines={1}>
           @{row.user.username ?? `user${row.user.id}`}
         </Text>
         <Text style={styles.rowMeta} numberOfLines={1}>
-          {plan} · {formatCurrency(row.amount_paid)} · {ends}
+          {plan} · {storeLabel(row.store)} · {formatCurrency(row.amount_paid)} · {ends}
           {row.renews_to_product_id ? ' · downgrade pending' : ''}
         </Text>
       </View>
@@ -58,8 +60,9 @@ function SubRow({ row }: { row: AdminSubscriptionRow }) {
 
 function Notice({ n }: { n: AdminAppleNotice }) {
   // Outcomes come from SubscriptionService._apply_notification.
-  const problem = n.outcome === 'wrong_bundle' || n.outcome === 'unknown_subscription';
-  const skipped = ['ignored', 'stale', 'test', 'received'].includes(n.outcome);
+  // Outcomes for Google come from SubscriptionService.handle_google_notification.
+  const problem = ['wrong_bundle', 'wrong_package', 'unknown_subscription', 'unknown_product'].includes(n.outcome);
+  const skipped = ['ignored', 'stale', 'test', 'received', 'duplicate', 'pending'].includes(n.outcome);
   return (
     <View style={styles.row}>
       <Ionicons
@@ -73,7 +76,7 @@ function Notice({ n }: { n: AdminAppleNotice }) {
           {n.subtype ? ` · ${humanize(n.subtype.toLowerCase())}` : ''}
         </Text>
         <Text style={styles.rowMeta} numberOfLines={1}>
-          {n.user ? `@${n.user.username ?? n.user.id} · ` : ''}
+          {storeLabel(n.store)} · {n.user ? `@${n.user.username ?? n.user.id} · ` : ''}
           {humanize(n.outcome)} · {formatRelativeDate(n.received_at)}
         </Text>
       </View>
@@ -97,7 +100,7 @@ export default function AdminSubscriptionsScreen() {
   return (
     <Screen
       title="Subscriptions"
-      subtitle="App Store purchases. Transaction ids stay on the server."
+      subtitle="App Store and Google Play purchases. Transaction ids stay on the server."
       refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={colors.textMuted} />}
     >
       {isLoading ? (
@@ -143,7 +146,7 @@ export default function AdminSubscriptionsScreen() {
             <PrimaryButton title="Load more" variant="ghost" loading={isFetchingNextPage} onPress={() => fetchNextPage()} />
           )}
 
-          <SectionLabel>App Store notices</SectionLabel>
+          <SectionLabel>Store notices</SectionLabel>
           {first.notices.length === 0 ? (
             <Text style={styles.empty}>No notices received yet.</Text>
           ) : (

@@ -62,7 +62,7 @@ Twin-Trades/
    JWT_REFRESH_SECRET=your_jwt_refresh_secret
 
    # Brokerage token encryption
-   BROKERAGE_ENCRYPTION_KEY=your_32_byte_fernet_key
+   BROKERAGE_ENCRYPTION_KEY=<64 hex characters (32 bytes, AES-256-GCM): python -c "import secrets; print(secrets.token_hex(32))">
 
    # Apple / StoreKit
    APPLE_BUNDLE_ID=com.twintrades.app

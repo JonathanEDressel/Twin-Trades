@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc, update
-from app.models.SubscriptionModel import Subscription, SubscriptionStatus, SubscriptionPlan
+from app.models.SubscriptionModel import Subscription, SubscriptionStatus, SubscriptionPlan, SubscriptionStore
 from app.models.SubscriptionBillingEventModel import SubscriptionBillingEvent, BillingEventType
 from app.helper.ErrorHandler import BadRequestError, NotFoundError
 
@@ -57,6 +57,13 @@ class SubscriptionDbContext:
         )
         return result.scalar_one_or_none()
 
+    async def find_by_google_token_hash(self, token_hash: str) -> Subscription | None:
+        """The row for one Google Play purchase token (its SHA-256)."""
+        result = await self.session.execute(
+            select(Subscription).where(Subscription.google_token_hash == token_hash)
+        )
+        return result.scalar_one_or_none()
+
     async def upsert_by_transaction_id(self, user_id: int, transaction_id: str, **kwargs) -> Subscription:
         """Idempotent — insert or update the subscription row for this Apple transaction ID."""
         result = await self.session.execute(
@@ -102,6 +109,20 @@ class SubscriptionDbContext:
         )
         return result.scalar_one()
 
+    async def has_billing_event_for(
+        self, transaction_id: str, store: SubscriptionStore = SubscriptionStore.apple,
+        types: tuple[BillingEventType, ...] | None = None,
+    ) -> bool:
+        """Whether a store transaction (Apple transaction id, Google order id) was
+        already billed, optionally only counting some event types."""
+        column = (SubscriptionBillingEvent.google_order_id if store == SubscriptionStore.google
+                  else SubscriptionBillingEvent.apple_transaction_id)
+        query = select(SubscriptionBillingEvent.id).where(column == transaction_id)
+        if types:
+            query = query.where(SubscriptionBillingEvent.event_type.in_(types))
+        result = await self.session.execute(query.limit(1))
+        return result.scalar_one_or_none() is not None
+
     async def insert_billing_event(
         self,
         user_id: int,
@@ -110,8 +131,12 @@ class SubscriptionDbContext:
         amount: Decimal,
         currency: str = "USD",
         apple_transaction_id: str | None = None,
+        store: SubscriptionStore = SubscriptionStore.apple,
+        google_order_id: str | None = None,
     ) -> SubscriptionBillingEvent:
         event = SubscriptionBillingEvent(
+            store=store,
+            google_order_id=google_order_id,
             user_id=user_id,
             subscription_id=subscription_id,
             event_type=event_type,
@@ -122,6 +147,19 @@ class SubscriptionDbContext:
         self.session.add(event)
         await self.session.flush()
         return event
+
+    async def find_cancellable(self, user_id: int) -> Subscription | None:
+        """The user's newest active or grace_period subscription."""
+        result = await self.session.execute(
+            select(Subscription)
+            .where(
+                Subscription.user_id == user_id,
+                Subscription.status.in_([SubscriptionStatus.active, SubscriptionStatus.grace_period]),
+            )
+            .order_by(desc(Subscription.created_at))
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
 
     async def cancel_subscription(self, user_id: int) -> Subscription:
         """Marks the user's active/grace_period subscription as cancelled."""

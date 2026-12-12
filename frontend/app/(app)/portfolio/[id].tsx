@@ -13,7 +13,7 @@ import {
 } from '@/services/portfolio';
 import { RebalanceConfirmSheet } from '@/components/portfolio/RebalanceConfirmSheet';
 import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
-import { CopyChange, MyCopies } from '@/components/portfolio/MyCopies';
+import { CopyChange, CopyDelete, MyCopies } from '@/components/portfolio/MyCopies';
 import { PerformanceChart } from '@/components/portfolio/PerformanceChart';
 import { PortfolioAvatar } from '@/components/portfolio/PortfolioCard';
 import { CommunityInvested } from '@/components/portfolio/CommunityInvested';
@@ -27,10 +27,13 @@ import { Skeleton, SkeletonCard } from '@/components/ui/Skeleton';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { easing, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
-import { formatCurrency, formatPercent, formatDate, formatQuarter } from '@/helpers/formatters';
+import { formatPercent, formatDate, formatQuarter } from '@/helpers/formatters';
 import { MemberAvatar } from '@/components/congress/MemberAvatar';
-import { Portfolio, TrackerInfo } from '@/models/Portfolio';
-import { chooseAction } from '@/helpers/confirm';
+import { MyCopy, Portfolio, TrackerInfo } from '@/models/Portfolio';
+import { TickerLogo } from '@/components/ui/TickerLogo';
+import { fetchBrokerageConnections } from '@/services/brokerage';
+import { useAuthStore } from '@/stores/authStore';
+import { fetchEntitlement } from '@/services/subscription';
 
 const SOURCE_LABEL: Record<string, string> = { congress: 'Politician', sec13f: 'Hedge fund', curated: 'Curated' };
 
@@ -60,17 +63,41 @@ export default function PortfolioDetailScreen() {
 
   const isFollowing = myPortfolios.some((p) => p.id === portfolioId);
 
+  // One copy per brokerage account (say a Roth IRA and a taxable account): offer another
+  // copy while some linked account that can trade doesn't have one yet.
+  const { user } = useAuthStore();
+  // Following needs a plan; it's bought near the end of the follow flow, so say so up front.
+  const { data: entitlement } = useQuery({ queryKey: ['entitlement'], queryFn: fetchEntitlement });
+  const needsPlan = entitlement != null && !entitlement.active && !user?.subscription_exempt;
+  const { data: connections = [] } = useQuery({
+    queryKey: ['brokerage-connections'],
+    queryFn: fetchBrokerageConnections,
+    enabled: isFollowing,
+  });
+  const freeAccounts = connections.filter(
+    (c) =>
+      c.is_active &&
+      c.can_trade !== false &&
+      (c.brokerage_slug !== 'simulated' || user?.sim_trading_enabled) &&
+      !portfolio?.my_copies?.some((copy) => copy.brokerage_connection_id === c.id),
+  );
+
+  // Delete one copy (one account) without selling; the shares stay in that account.
   const leaveMutation = useMutation({
-    mutationFn: () => leavePortfolio(portfolioId),
-    onSuccess: () => {
+    mutationFn: (copy: MyCopy) => leavePortfolio(portfolioId, copy.membership_id),
+    onSuccess: (_data, copy) => {
       qc.invalidateQueries({ queryKey: ['my-portfolios'] });
       qc.invalidateQueries({ queryKey: ['marketplace-all'] });
       qc.invalidateQueries({ queryKey: ['entitlement'] });
       qc.invalidateQueries({ queryKey: ['portfolio', portfolioId] });
-      setToast({ message: 'Left portfolio.', variant: 'success' });
-      setTimeout(() => router.back(), 1200);
+      const others = (portfolio?.my_copies?.length ?? 1) - 1;
+      setToast({
+        message: others > 0 && copy.account_label ? `Deleted from ${copy.account_label}.` : 'Portfolio deleted.',
+        variant: 'success',
+      });
+      if (others <= 0) setTimeout(() => router.back(), 1200);
     },
-    onError: () => setToast({ message: 'Failed to leave portfolio.', variant: 'error' }),
+    onError: () => setToast({ message: "Couldn't delete the portfolio. Try again.", variant: 'error' }),
   });
 
   const { data: pendingRebalances = [] } = useQuery({
@@ -120,22 +147,23 @@ export default function PortfolioDetailScreen() {
   function handleSellDone(receipt: TradeReceipt) {
     setSellRequest(null);
     refreshAfterTrades();
-    // A completed full sell ends the membership on the server.
+    // A completed full sell ends that copy on the server once every sale has filled.
     setToast({ message: receipt.message, variant: 'success' });
-    if (receipt.status === 'completed') setTimeout(() => router.back(), 1200);
+    const others = (portfolio?.my_copies?.length ?? 1) - 1;
+    if (receipt.status === 'completed' && others <= 0) setTimeout(() => router.back(), 1200);
   }
 
-  async function askHowToLeave() {
-    const choice = await chooseAction({
-      title: 'Leave this portfolio?',
-      message: 'You can sell the shares this portfolio bought for you, or leave and keep them in your brokerage account.',
-      choices: [
-        { value: 'sell', text: 'Review sale' },
-        { value: 'keep', text: 'Leave, keep shares', destructive: true },
-      ],
-    });
-    if (choice === 'sell') setSellRequest({ kind: 'full_sell', portfolio_id: portfolioId });
-    else if (choice === 'keep') leaveMutation.mutate();
+  /** From the delete sheet: sell the copy's positions (reviewed and swiped), or just delete it. */
+  function handleDelete({ copy, sell }: CopyDelete) {
+    if (sell && copy.brokerage_connection_id != null) {
+      setSellRequest({
+        kind: 'full_sell',
+        portfolio_id: portfolioId,
+        brokerage_connection_id: copy.brokerage_connection_id,
+      });
+    } else {
+      leaveMutation.mutate(copy);
+    }
   }
 
   const ignoreFromDetailMutation = useMutation({
@@ -150,8 +178,11 @@ export default function PortfolioDetailScreen() {
 
   const pendingRebalance = pendingRebalances.find((r) => r.portfolio_id === portfolioId) ?? null;
 
+  // Largest target first, ties by ticker.
   const displayHoldings = useMemo(() => {
-    if (!pendingRebalance || !portfolio) return portfolio?.holdings ?? [];
+    const byWeight = (a: { ticker: string; target_pct: string }, b: { ticker: string; target_pct: string }) =>
+      (parseFloat(b.target_pct) || 0) - (parseFloat(a.target_pct) || 0) || a.ticker.localeCompare(b.ticker);
+    if (!pendingRebalance || !portfolio) return [...(portfolio?.holdings ?? [])].sort(byWeight);
     const changedTickers = new Set(pendingRebalance.holdings.map((h) => h.ticker));
     return [
       // Tickers that existed before the rebalance
@@ -160,7 +191,7 @@ export default function PortfolioDetailScreen() {
         .map((h) => ({ id: 0, ticker: h.ticker, target_pct: h.previous_target_pct as string })),
       // Unchanged tickers (not in the rebalance event) — live value equals old value
       ...portfolio.holdings.filter((h) => !changedTickers.has(h.ticker)),
-    ].sort((a, b) => a.ticker.localeCompare(b.ticker));
+    ].sort(byWeight);
   }, [pendingRebalance, portfolio]);
 
   if (isLoading || !portfolio) {
@@ -186,13 +217,20 @@ export default function PortfolioDetailScreen() {
       <Screen
         footer={
           !isFollowing ? (
+            <>
+              {needsPlan && (
+                <Text style={styles.planNote}>Following needs a Twin Trades plan. You'll choose one before any orders.</Text>
+              )}
+              <PrimaryButton title="Follow Portfolio" onPress={() => router.push(`/join/${portfolioId}`)} />
+            </>
+          ) : freeAccounts.length > 0 ? (
             <PrimaryButton
-              title={
-                portfolio.min_investment
-                  ? `Follow · from ${formatCurrency(portfolio.min_investment).replace('.00', '')}`
-                  : 'Follow this portfolio'
-              }
+              title="Follow in another account"
+              variant="secondary"
               onPress={() => router.push(`/join/${portfolioId}`)}
+              accessibilityHint={`You can copy this portfolio once in each account. ${freeAccounts.length} ${
+                freeAccounts.length === 1 ? 'account doesn’t' : 'accounts don’t'
+              } have it yet.`}
             />
           ) : undefined
         }
@@ -265,7 +303,12 @@ export default function PortfolioDetailScreen() {
 
         {portfolio.my_copies?.length ? (
           <Reveal delay={160}>
-            <MyCopies copies={portfolio.my_copies} onChange={setChange} />
+            <MyCopies
+              copies={portfolio.my_copies}
+              portfolioName={portfolio.name}
+              onChange={setChange}
+              onDelete={handleDelete}
+            />
           </Reveal>
         ) : null}
 
@@ -281,15 +324,6 @@ export default function PortfolioDetailScreen() {
           </Reveal>
         ) : null}
 
-        {isFollowing ? (
-          <PrimaryButton
-            title="Leave portfolio"
-            variant="danger"
-            loading={leaveMutation.isPending}
-            onPress={askHowToLeave}
-            style={styles.leaveBtn}
-          />
-        ) : null}
       </Screen>
 
       <TradeReviewSheet
@@ -297,31 +331,13 @@ export default function PortfolioDetailScreen() {
         title={`Sell ${portfolio.name}`}
         onClose={() => setSellRequest(null)}
         onComplete={handleSellDone}
-        footer={
-          <PressableScale
-            onPress={() => {
-              setSellRequest(null);
-              leaveMutation.mutate();
-            }}
-            style={styles.keepShares}
-            hitSlop={8}
-            accessibilityRole="button"
-          >
-            <Text style={styles.keepSharesText}>Leave without selling</Text>
-          </PressableScale>
-        }
       />
 
       <TradeReviewSheet
         request={changeRequest}
-        title={change?.kind === 'withdraw' ? `Withdraw from ${portfolio.name}` : `Add to ${portfolio.name}`}
+        title={`Add to ${portfolio.name}`}
         onClose={() => setChange(null)}
         onComplete={handleChangeDone}
-        footer={
-          change?.kind === 'withdraw' ? (
-            <Text style={styles.changeNote}>The cash from these sales stays in your brokerage account.</Text>
-          ) : undefined
-        }
       />
 
       {pendingRebalance && showRebalanceSheet && (
@@ -398,6 +414,7 @@ function Holdings({ holdings }: { holdings: Portfolio['holdings'] }) {
         const pct = parseFloat(h.target_pct) || 0;
         return (
           <View key={h.ticker} style={[styles.holdingRow, i > 0 && styles.holdingBorder]} accessibilityLabel={`${h.ticker}, ${pct.toFixed(1)} percent`}>
+            <TickerLogo symbol={h.ticker} size={30} />
             <Text style={styles.ticker}>{h.ticker}</Text>
             <View style={styles.track}>
               <Animated.View
@@ -427,7 +444,15 @@ function TrackerNotes({ tracker }: { tracker: TrackerInfo }) {
         ? `Hedge fund${tracker.period ? ` · ${formatQuarter(tracker.period)} holdings` : ''}`
         : 'Group of members';
   const facts: string[] = [];
-  if (tracker.kind === 'fund') {
+  // Nothing published from filings yet (updated_at is the published allocation's review
+  // time): the holdings were entered by an admin, so no method details apply.
+  if (!tracker.updated_at) {
+    facts.push(
+      tracker.kind === 'fund'
+        ? "Not built from 13F filings yet. These holdings were entered by an admin and will be replaced when the first filing-based allocation is reviewed and published."
+        : 'Not built from disclosed trades yet. These holdings were entered by an admin and will be replaced when the first disclosure-based allocation is reviewed and published.',
+    );
+  } else if (tracker.kind === 'fund') {
     if (tracker.period) facts.push(`Built from the fund's 13F filing for the quarter ending ${formatDate(tracker.period)}.`);
     facts.push('Weighted by the value of each stock position. Options, bonds and preferred shares are left out.');
   }
@@ -496,6 +521,7 @@ function TrackerNotes({ tracker }: { tracker: TrackerInfo }) {
 }
 
 const styles = StyleSheet.create({
+  planNote: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginBottom: spacing.sm },
   calloutLink: { ...typography.caption, color: colors.warning, fontWeight: '700', marginTop: 4 },
   banner: {
     width: '100%',

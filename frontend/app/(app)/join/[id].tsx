@@ -1,5 +1,8 @@
 /**
- * Start following a portfolio: plan (if needed) → brokerage account → amount → review.
+ * Start following a portfolio: brokerage account → amount → plan (if needed) → review.
+ *
+ * The plan comes last so nobody pays before their brokerage account is linked and the
+ * amount is set; the server first checks the subscription at the preview.
  *
  * One question per step, with a thin progress bar on top. Nothing is bought here: the
  * amount step opens TradeReviewSheet (preview, acknowledgement, Face ID, swipe), and the
@@ -15,7 +18,14 @@ import { fetchEntitlement, fetchSubscriptionStatus } from '@/services/subscripti
 import { fetchBrokerageConnections, fetchAvailableBrokerages } from '@/services/brokerage';
 import { connectBrokerage, ConnectError } from '@/services/brokerageConnect';
 import { ApiError } from '@/services/api/errors';
-import { fetchProducts, purchaseProduct, restorePurchases } from '@/services/iap';
+import {
+  fetchProducts,
+  purchaseErrorMessage,
+  purchaseProduct,
+  restorePurchases,
+  storeHere,
+  StoreProduct,
+} from '@/services/iap';
 import { setPendingJoin } from '@/services/joinContext';
 import { useAuthStore } from '@/stores/authStore';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
@@ -33,6 +43,10 @@ import { PortfolioHolding } from '@/models/Portfolio';
 import { PortfolioAvatar } from '@/components/portfolio/PortfolioCard';
 import { PreviewRequest, TradeReceipt } from '@/models/TradeBatch';
 import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
+import { TickerLogo } from '@/components/ui/TickerLogo';
+import { BrokerLogo } from '@/components/ui/BrokerLogo';
+import { connectionDetail, connectionTitle } from '@/helpers/brokerage';
+import { thisDevice } from '@/helpers/platformCopy';
 
 type Step = 'subscription' | 'plan-full' | 'brokerage' | 'invest' | 'success';
 
@@ -46,7 +60,6 @@ const BROKERAGE_LABELS: Record<string, string> = {
 };
 
 const DEFAULT_MIN_INVESTMENT = 100;
-const QUICK_AMOUNTS = [500, 1000, 5000];
 
 /** Digits and one decimal point, at most 2 decimals and $999,999,999. */
 function cleanAmount(text: string): string {
@@ -58,8 +71,7 @@ function cleanAmount(text: string): string {
 }
 
 function accountLabel(conn: BrokerageConnection): string {
-  const name = conn.brokerage_name ?? BROKERAGE_LABELS[conn.brokerage_slug] ?? conn.brokerage_slug;
-  return conn.account_number_masked ? `${name} ${conn.account_number_masked}` : name;
+  return connectionTitle(conn);
 }
 
 export default function JoinFlowScreen() {
@@ -68,10 +80,10 @@ export default function JoinFlowScreen() {
   const qc = useQueryClient();
   const { user } = useAuthStore();
 
-  const [step, setStepState] = useState<Step>('subscription');
+  const [step, setStepState] = useState<Step>('brokerage');
   // Which way the next step slides in: forward from the right, back from the left.
   const direction = useRef<1 | -1>(1);
-  const ORDER: Step[] = ['subscription', 'plan-full', 'brokerage', 'invest', 'success'];
+  const ORDER: Step[] = ['plan-full', 'brokerage', 'invest', 'subscription', 'success'];
   function setStep(next: Step) {
     direction.current = ORDER.indexOf(next) < ORDER.indexOf(step) ? -1 : 1;
     if (next !== step) haptic.select();
@@ -84,8 +96,10 @@ export default function JoinFlowScreen() {
   const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
   const [connectingSlug, setConnectingSlug] = useState<string | null>(null);
   const [purchasing, setPurchasing] = useState(false);
-
-  const hasAutoStepped = useRef(false);
+  // Bought or restored in this flow (the status query may not have caught up yet).
+  const [justSubscribed, setJustSubscribed] = useState(false);
+  // Whether the user needed a plan when the flow opened: fixes the step count.
+  const [needsPlan, setNeedsPlan] = useState<boolean | null>(null);
 
   const { data: portfolio, isLoading: loadingPortfolio } = useQuery({
     queryKey: ['portfolio', portfolioId],
@@ -103,45 +117,48 @@ export default function JoinFlowScreen() {
     queryFn: fetchEntitlement,
   });
 
-  const { data: brokerages = [], refetch: refetchBrokerages } = useQuery({
+  const { data: allConnections = [], refetch: refetchBrokerages } = useQuery({
     queryKey: ['brokerage-connections'],
     queryFn: fetchBrokerageConnections,
   });
+  // A simulated account isn't shown at all unless an admin turned simulated trading on.
+  const brokerages = user?.sim_trading_enabled
+    ? allConnections
+    : allConnections.filter((c: BrokerageConnection) => c.brokerage_slug !== 'simulated');
 
   const { data: availableSlugs = [] } = useQuery({
     queryKey: ['brokerage-available'],
     queryFn: fetchAvailableBrokerages,
   });
 
+  const store = storeHere();
   const { data: iapProducts = [] } = useQuery({
     queryKey: ['iap-products'],
     queryFn: fetchProducts,
-    enabled: Platform.OS === 'ios',
+    enabled: store !== null,
   });
 
-  // Auto-advance past subscription step if already subscribed or exempt.
+  const isSubscribed =
+    justSubscribed ||
+    !!user?.subscription_exempt ||
+    subscription?.status === 'active' ||
+    subscription?.status === 'grace_period' ||
+    (subscription?.status === 'cancelled' && !!entitlement?.active);
+
+  // Once everything has loaded: does this user need a plan, and is a plan with limited
+  // portfolios already full? (Another copy of a portfolio already followed uses no slot.)
   useEffect(() => {
-    if (loadingSub || loadingEntitlement || loadingPortfolio || hasAutoStepped.current) return;
-    const isSubscribed =
-      user?.subscription_exempt ||
-      subscription?.status === 'active' ||
-      subscription?.status === 'grace_period' ||
-      (subscription?.status === 'cancelled' && entitlement?.active);
-    if (isSubscribed) {
-      hasAutoStepped.current = true;
-      // Another copy of a portfolio already followed uses no new slot.
-      const alreadyFollowing = (portfolio?.my_copies?.length ?? 0) > 0;
-      const full =
-        entitlement != null && entitlement.slots != null && entitlement.used >= entitlement.slots;
-      setStep(full && !alreadyFollowing ? 'plan-full' : 'brokerage');
-    }
+    if (loadingSub || loadingEntitlement || loadingPortfolio || needsPlan !== null) return;
+    setNeedsPlan(!isSubscribed);
+    const alreadyFollowing = (portfolio?.my_copies?.length ?? 0) > 0;
+    const full = entitlement != null && entitlement.slots != null && entitlement.used >= entitlement.slots;
+    if (isSubscribed && full && !alreadyFollowing) setStep('plan-full');
   }, [subscription, loadingSub, entitlement, loadingEntitlement, portfolio, loadingPortfolio, user]);
 
   /** Why an account can't start this portfolio (the server would refuse it), or null. */
   function unusable(conn: BrokerageConnection): string | null {
     if (conn.can_trade === false) return 'Read-only: this account can’t place orders';
     if (portfolio?.my_copies?.some((c) => c.brokerage_connection_id === conn.id)) return 'Already following in this account';
-    if (conn.brokerage_slug === 'simulated' && !user?.sim_trading_enabled) return 'Simulated trading is off for you';
     return null;
   }
   const usable = brokerages.filter((c: BrokerageConnection) => unusable(c) === null);
@@ -153,6 +170,12 @@ export default function JoinFlowScreen() {
     if (selectedConnection && unusable(selectedConnection) === null) return;
     setSelectedConnectionId(usable[0]?.id ?? null);
   }, [brokerages, step, portfolio]);
+
+  /** After the amount: the plan step if one is still needed, else the order review. */
+  function continueFromAmount() {
+    if (isSubscribed) openReview();
+    else setStep('subscription');
+  }
 
   function openReview() {
     if (selectedConnectionId == null) return;
@@ -181,13 +204,14 @@ export default function JoinFlowScreen() {
   async function handlePurchase(productId: string) {
     setPurchasing(true);
     try {
-      const result = await purchaseProduct(productId);
+      const result = await purchaseProduct(productId, subscription);
       if (result) {
         qc.invalidateQueries({ queryKey: ['subscription-status'] });
-        setStep('brokerage');
+        qc.invalidateQueries({ queryKey: ['entitlement'] });
+        subscribedNowReview();
       }
-    } catch {
-      setToast({ message: 'Purchase failed. Please try again.', variant: 'error' });
+    } catch (e) {
+      setToast({ message: purchaseErrorMessage(e), variant: 'error' });
     } finally {
       setPurchasing(false);
     }
@@ -201,15 +225,25 @@ export default function JoinFlowScreen() {
       const entitlement = await qc.fetchQuery({ queryKey: ['entitlement'], queryFn: fetchEntitlement, staleTime: 0 });
       if (entitlement.active) {
         setToast({ message: 'Purchases restored.', variant: 'success' });
-        setStep('brokerage');
+        subscribedNowReview();
       } else {
-        setToast({ message: 'No active plan was found for this Apple ID.', variant: 'error' });
+        setToast({
+          message: `No active plan was found for this ${store === 'google' ? 'Google account' : 'Apple ID'}.`,
+          variant: 'error',
+        });
       }
     } catch (e) {
       setToast({ message: e instanceof ApiError ? e.userMessage : 'Could not restore purchases.', variant: 'error' });
     } finally {
       setPurchasing(false);
     }
+  }
+
+  /** The plan is in place: back to the amount step with the order review open. */
+  function subscribedNowReview() {
+    setJustSubscribed(true);
+    setStep('invest');
+    openReview();
   }
 
   // ── Brokerage step ─────────────────────────────────────────────────────────
@@ -233,11 +267,9 @@ export default function JoinFlowScreen() {
       if (newest) setSelectedConnectionId(newest.id);
     } catch (e) {
       setPendingJoin(null);
-      if (!(e instanceof ApiError && e.code === 'STEP_UP_CANCELLED')) {
-        const message =
-          e instanceof ConnectError || e instanceof ApiError ? e.message : 'Could not connect the brokerage.';
-        setToast({ message, variant: 'error' });
-      }
+      const message =
+        e instanceof ConnectError || e instanceof ApiError ? e.message : 'Could not connect the brokerage.';
+      setToast({ message, variant: 'error' });
     } finally {
       setConnectingSlug(null);
     }
@@ -259,8 +291,8 @@ export default function JoinFlowScreen() {
 
   // ── Stepper ────────────────────────────────────────────────────────────────
 
-  // Subscribed users skip the plan step, so their flow has two steps.
-  const flow: Step[] = hasAutoStepped.current ? ['brokerage', 'invest'] : ['subscription', 'brokerage', 'invest'];
+  // Users who already have a plan skip that step, so their flow has two steps.
+  const flow: Step[] = needsPlan ? ['brokerage', 'invest', 'subscription'] : ['brokerage', 'invest'];
   const stepIndex = flow.indexOf(step);
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -269,7 +301,7 @@ export default function JoinFlowScreen() {
     <Toast message={toast.message} variant={toast.variant} visible onHide={() => setToast(null)} />
   );
 
-  const deciding = step === 'subscription' && (loadingSub || loadingEntitlement) && !hasAutoStepped.current;
+  const deciding = needsPlan === null;
 
   if (loadingPortfolio || !portfolio || deciding) {
     return (
@@ -285,16 +317,22 @@ export default function JoinFlowScreen() {
     return (
       <View style={styles.fill}>
         <Screen back={false}>
-          <StepHeader index={stepIndex} total={flow.length} portfolioName={portfolio.name} />
+          <StepHeader
+            index={stepIndex}
+            total={flow.length}
+            portfolioName={portfolio.name}
+            onBack={() => setStep('invest')}
+          />
           <StepIn key="subscription" direction={direction.current}>
             <Text style={styles.stepTitle}>Choose a plan</Text>
             <Text style={styles.stepSubtitle}>
-              An active subscription is needed to follow a portfolio's holdings.
+              Last step before your orders. Every plan includes unlimited portfolios; after this you'll review the
+              exact trades for {formatCurrency(parsedAmount)}.
             </Text>
 
-            {Platform.OS !== 'ios' ? (
+            {store === null ? (
               <Callout tone="neutral" icon="phone-portrait-outline">
-                Subscriptions are available on iOS only, through the App Store.
+                Subscribe in the Twin Trades app on your phone, then come back here.
               </Callout>
             ) : iapProducts.length === 0 ? (
               <Card style={styles.centerCard}>
@@ -303,7 +341,7 @@ export default function JoinFlowScreen() {
               </Card>
             ) : (
               <View style={{ gap: spacing.sm + 2 }}>
-                {iapProducts.map((product: any, i: number) => (
+                {iapProducts.map((product: StoreProduct, i: number) => (
                   <Reveal key={product.productId} delay={i * 60}>
                     <PressableScale
                       style={styles.planCard}
@@ -311,11 +349,11 @@ export default function JoinFlowScreen() {
                       disabled={purchasing}
                       haptics
                       accessibilityRole="button"
-                      accessibilityLabel={`${product.title}, ${product.localizedPrice ?? product.price}`}
+                      accessibilityLabel={`${product.title}, ${product.price}`}
                     >
                       <View style={{ flex: 1 }}>
                         <Text style={styles.planName}>{product.title}</Text>
-                        <Text style={styles.planPrice}>{product.localizedPrice ?? product.price}</Text>
+                        <Text style={styles.planPrice}>{product.price}</Text>
                       </View>
                       <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
                     </PressableScale>
@@ -324,7 +362,7 @@ export default function JoinFlowScreen() {
               </View>
             )}
 
-            {Platform.OS === 'ios' && (
+            {store !== null && (
               <PrimaryButton
                 title="Restore purchases"
                 variant="ghost"
@@ -416,17 +454,14 @@ export default function JoinFlowScreen() {
                         accessibilityState={{ checked: isSelected, disabled: why !== null }}
                         accessibilityHint={why ?? undefined}
                       >
-                        <View style={styles.connIcon}>
-                          <Ionicons name="business-outline" size={18} color={colors.textSecondary} />
-                        </View>
+                        <BrokerLogo slug={conn.brokerage_slug} size={36} />
                         <View style={{ flex: 1 }}>
-                          <Text style={styles.connSlug}>
-                            {conn.brokerage_name ?? BROKERAGE_LABELS[conn.brokerage_slug] ?? conn.brokerage_slug}
+                          <Text style={styles.connSlug} numberOfLines={1}>
+                            {connectionTitle(conn)}
                           </Text>
-                          {(conn.account_name || conn.account_number_masked) && (
-                            <Text style={styles.connAccount}>
-                              {conn.account_name ?? 'Account'}
-                              {conn.account_number_masked ? ` ${conn.account_number_masked}` : ''}
+                          {connectionDetail(conn) && (
+                            <Text style={styles.connAccount} numberOfLines={1}>
+                              {connectionDetail(conn)}
                             </Text>
                           )}
                           {why !== null && <Text style={styles.connWhy}>{why}</Text>}
@@ -445,9 +480,15 @@ export default function JoinFlowScreen() {
               </View>
             )}
 
+            {connectable.length === 0 && brokerages.length === 0 && (
+              <Callout tone="neutral" icon="link-outline">
+                No brokerage can be linked right now. Please try again later.
+              </Callout>
+            )}
+
             {connectable.length > 0 && (
               <>
-                <SectionLabel>Link a new account</SectionLabel>
+                <SectionLabel>{brokerages.length === 0 ? 'Connect an account' : 'Link a new account'}</SectionLabel>
                 <ListGroup>
                   {connectable.map((slug) => {
                     const linked = brokerages.some((c: BrokerageConnection) => c.brokerage_slug === slug);
@@ -459,8 +500,14 @@ export default function JoinFlowScreen() {
                       <ListRow
                         key={slug}
                         title={busy ? 'Connecting…' : connectLabel}
-                        icon="link-outline"
-                        iconColor={colors.accent}
+                        subtitle={
+                          slug === 'robinhood' || slug === 'fidelity'
+                            ? `Sign in once; it stays locked to ${thisDevice}`
+                            : slug === 'simulated'
+                              ? 'Test account, no real money'
+                              : undefined
+                        }
+                        leading={<BrokerLogo slug={slug} size={32} />}
                         onPress={connectingSlug ? undefined : () => handleConnectBrokerage(slug)}
                         trailing={busy ? <ActivityIndicator color={colors.textMuted} size="small" /> : undefined}
                         chevron={!busy}
@@ -480,7 +527,6 @@ export default function JoinFlowScreen() {
   // ── STEP: invest ───────────────────────────────────────────────────────────
 
   if (step === 'invest') {
-    const chips = Array.from(new Set([MIN_INVESTMENT, ...QUICK_AMOUNTS])).filter((v) => v >= MIN_INVESTMENT);
     const tooLow = investAmount !== '' && parsedAmount < MIN_INVESTMENT;
 
     return (
@@ -491,9 +537,15 @@ export default function JoinFlowScreen() {
           footer={
             <>
               <Text style={styles.reviewHint}>
-                Next you'll see the exact orders, live prices and safety checks. Nothing is sent until you approve.
+                {isSubscribed
+                  ? "Next you'll see the exact orders, live prices and safety checks. Nothing is sent until you approve."
+                  : "Next you'll choose a plan, then see the exact orders. Nothing is sent until you approve."}
               </Text>
-              <PrimaryButton title="Review trades" disabled={!amountValid} onPress={openReview} />
+              <PrimaryButton
+                title={isSubscribed ? 'Review trades' : 'Continue'}
+                disabled={!amountValid}
+                onPress={continueFromAmount}
+              />
             </>
           }
         >
@@ -506,18 +558,22 @@ export default function JoinFlowScreen() {
           <StepIn key="invest" direction={direction.current}>
             <Text style={styles.stepTitle}>How much to invest?</Text>
             <Text style={styles.stepSubtitle}>
-              Minimum {formatCurrency(MIN_INVESTMENT)}. The money is split across the holdings by their target
-              weights.
+              Enter an amount. It's split across the holdings by their target weights.
             </Text>
 
             <View style={styles.amountWrap}>
               <View style={styles.amountRow}>
                 <Text style={[styles.currency, !investAmount && { color: colors.textFaint }]}>$</Text>
                 <TextInput
-                  style={styles.amountInput}
+                  // On web an <input> is ~20 characters wide by default, which pushed the number
+                  // off screen; size it to what's typed (about 0.62em per digit at this size).
+                  style={[
+                    styles.amountInput,
+                    Platform.OS === 'web' && { width: Math.max(2, (investAmount || '0').length + 1) * 31, minWidth: 0 },
+                  ]}
                   keyboardType="decimal-pad"
                   keyboardAppearance="dark"
-                  placeholder={String(MIN_INVESTMENT)}
+                  placeholder="0"
                   placeholderTextColor={colors.textFaint}
                   selectionColor={colors.accent}
                   value={investAmount}
@@ -528,32 +584,12 @@ export default function JoinFlowScreen() {
                 />
               </View>
 
-              <View style={styles.chips}>
-                {chips.map((v) => {
-                  const active = parsedAmount === v;
-                  return (
-                    <PressableScale
-                      key={v}
-                      onPress={() => {
-                        haptic.select();
-                        setInvestAmount(String(v));
-                      }}
-                      style={[styles.chip, active && styles.chipOn]}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      accessibilityLabel={`${formatCurrency(v)}${v === MIN_INVESTMENT ? ', the minimum' : ''}`}
-                    >
-                      <Text style={[styles.chipText, active && styles.chipTextOn]}>
-                        {v === MIN_INVESTMENT ? `Min $${v.toLocaleString('en-US')}` : `$${v.toLocaleString('en-US')}`}
-                      </Text>
-                    </PressableScale>
-                  );
-                })}
-              </View>
-
-              {tooLow && (
-                <Text style={styles.validationError}>The minimum is {formatCurrency(MIN_INVESTMENT)}.</Text>
-              )}
+              <Text
+                style={[styles.minHint, tooLow && styles.minHintError]}
+                accessibilityLiveRegion="polite"
+              >
+                Minimum {formatCurrency(MIN_INVESTMENT).replace('.00', '')}
+              </Text>
             </View>
 
             {selectedConnection && (
@@ -563,7 +599,7 @@ export default function JoinFlowScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`Buying in ${accountLabel(selectedConnection)}. Change account`}
               >
-                <Ionicons name="business-outline" size={16} color={colors.textMuted} />
+                <BrokerLogo slug={selectedConnection.brokerage_slug} size={22} />
                 <Text style={styles.fromText} numberOfLines={1}>
                   From <Text style={styles.fromStrong}>{accountLabel(selectedConnection)}</Text>
                 </Text>
@@ -580,7 +616,10 @@ export default function JoinFlowScreen() {
                       key={h.id}
                       style={[styles.splitRow, i === portfolio.holdings.length - 1 && styles.splitRowLast]}
                     >
-                      <Text style={styles.tickerText}>{h.ticker}</Text>
+                      <View style={styles.tickerCell}>
+                        <TickerLogo symbol={h.ticker} size={26} />
+                        <Text style={styles.tickerText}>{h.ticker}</Text>
+                      </View>
                       <Text style={styles.pctText}>{parseFloat(h.target_pct).toFixed(1)}%</Text>
                       <Text style={[styles.amtText, parsedAmount <= 0 && { color: colors.textFaint }]}>
                         {formatCurrency(getAllocation(h))}
@@ -931,19 +970,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     textAlign: 'left',
   },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md },
-  chip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: 9,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  chipOn: { backgroundColor: colors.textPrimary, borderColor: colors.textPrimary },
-  chipText: { ...typography.caption, ...typography.number, fontWeight: '600', color: colors.textSecondary },
-  chipTextOn: { color: colors.onLight },
-  validationError: { ...typography.caption, color: colors.danger, marginTop: spacing.sm, textAlign: 'center' },
+  minHint: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm, textAlign: 'center' },
+  minHintError: { color: colors.danger, fontWeight: '600' },
 
   splitList: {
     backgroundColor: colors.surface,
@@ -960,7 +988,8 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.borderStrong,
   },
   splitRowLast: { borderBottomWidth: 0 },
-  tickerText: { ...typography.callout, fontWeight: '700', color: colors.textPrimary, flex: 2, letterSpacing: 0.3 },
+  tickerCell: { flex: 2, flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 2 },
+  tickerText: { ...typography.callout, fontWeight: '700', color: colors.textPrimary, letterSpacing: 0.3 },
   pctText: { ...typography.callout, ...typography.number, color: colors.textMuted, flex: 1.5, textAlign: 'center' },
   amtText: { ...typography.callout, ...typography.number, color: colors.textPrimary, flex: 2, textAlign: 'right' },
 

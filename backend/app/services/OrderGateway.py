@@ -85,7 +85,7 @@ class _Account:
 
 
 async def cancel_open_orders(session: AsyncSession, user_id: int, portfolio_id: int | None = None,
-                             reason: str = "left_portfolio") -> None:
+                             reason: str = "left_portfolio", membership_id: int | None = None) -> None:
     """Stop what is still waiting for this user (in one portfolio, or everywhere): previewed
     batches are cancelled and buys deferred for sale proceeds won't be retried. Used when
     a user leaves or is removed from a portfolio, and when an account is deleted. Doesn't
@@ -99,14 +99,18 @@ async def cancel_open_orders(session: AsyncSession, user_id: int, portfolio_id: 
             update(TradeBatch).where(TradeBatch.id.in_(previewed))
             .values(status=TradeBatchStatus.cancelled).execution_options(synchronize_session=False)
         )
+    # Deferred buys: every one in the portfolio, or only one copy's when a copy is closing
+    # (the user's other accounts keep theirs).
+    deferred = [TradeBatchOrder.batch_id.in_(batches), TradeBatchOrder.status == BatchOrderStatus.deferred]
+    if membership_id is not None:
+        deferred.append(TradeBatchOrder.membership_id == membership_id)
     waiting = (await session.execute(
-        select(TradeBatchOrder.batch_id).distinct()
-        .where(TradeBatchOrder.batch_id.in_(batches), TradeBatchOrder.status == BatchOrderStatus.deferred)
+        select(TradeBatchOrder.batch_id).distinct().where(*deferred)
     )).scalars().all()
     if waiting:
         await session.execute(
             update(TradeBatchOrder)
-            .where(TradeBatchOrder.batch_id.in_(waiting), TradeBatchOrder.status == BatchOrderStatus.deferred)
+            .where(TradeBatchOrder.batch_id.in_(waiting), *deferred[1:])
             .values(status=BatchOrderStatus.cancelled, block_reason=reason)
             .execution_options(synchronize_session=False)
         )

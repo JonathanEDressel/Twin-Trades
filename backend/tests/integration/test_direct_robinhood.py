@@ -51,7 +51,7 @@ async def _link(client, session, user, key, username="ann", **extra):
     body = {"username": username, "password": "right-password", "consent": True,
             "consent_version": settings.DIRECT_CONSENT_VERSION, **extra}
     return await client.post("/brokerages/direct/robinhood/link", json=body,
-                             headers={**await auth_headers(session, user, step_up=True), "X-Device-Key": key})
+                             headers={**await auth_headers(session, user), "X-Device-Key": key})
 
 
 async def _stored(session, conn, key) -> dict:
@@ -130,7 +130,7 @@ async def _linked(client, session):
 
 async def _confirm_buy(client, session, user, conn, key, amount="1000"):
     portfolio = await _portfolio(session, {"AAPL": 60, "MSFT": 40})
-    headers = await auth_headers(session, user, step_up=True)
+    headers = await auth_headers(session, user)
     data = (await _preview(client, headers, kind="initial_buy", portfolio_id=portfolio.id,
                            brokerage_connection_id=conn.id, amount=amount)).json()
     assert data["needs_device_key"] is True and data["batch_token"], data

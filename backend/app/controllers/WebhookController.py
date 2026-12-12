@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Body, Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.helper.Database import get_session
-from app.middleware.RateLimiters import api_limiter
+from app.middleware.RateLimiters import api_limiter, webhook_limiter
+from app.services.GooglePlayService import verify_pubsub_push
 from app.schemas.Subscription import AppleWebhookPayload
 from app.services.SubscriptionService import SubscriptionService
 
@@ -17,4 +18,25 @@ async def apple_notifications(request: Request, body: AppleWebhookPayload, sessi
     retries), and a replayed notification is acknowledged without being applied again."""
     outcome = await SubscriptionService(session).handle_apple_notification(body.signedPayload)
     await session.commit()
+    return {"status": "ok", "outcome": outcome}
+
+
+@router.post("/google")
+@webhook_limiter
+async def google_notifications(
+    request: Request,
+    body: dict = Body(...),
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
+):
+    """Google Play real-time developer notifications, pushed by Pub/Sub. The push's
+    OIDC token is verified first (401 otherwise; fails closed when not configured).
+    The purchase is then fetched from Google again; nothing in the message is trusted.
+    Any 2xx acknowledges the message; a 503 (Google unreachable) makes Pub/Sub retry."""
+    await verify_pubsub_push(authorization)
+    service = SubscriptionService(session)
+    outcome = await service.handle_google_notification(body)
+    await session.commit()
+    if await service.finish_pending():
+        await session.commit()
     return {"status": "ok", "outcome": outcome}

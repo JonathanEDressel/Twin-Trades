@@ -29,6 +29,12 @@ class PortfolioHoldingResponse(BaseModel):
     target_pct: Decimal
 
 
+def largest_first(holdings) -> list[PortfolioHoldingResponse]:
+    """Holdings as shown to people: biggest target first, ties by ticker."""
+    rows = [PortfolioHoldingResponse.model_validate(h) for h in holdings]
+    return sorted(rows, key=lambda h: (-h.target_pct, h.ticker))
+
+
 class PortfolioHoldingHistoryResponse(BaseModel):
     model_config = {"from_attributes": True}
 
@@ -44,7 +50,8 @@ class MyCopyResponse(BaseModel):
     """The signed-in user's copy of a portfolio in one brokerage account."""
     membership_id: int
     brokerage_connection_id: int | None
-    account_label: str | None
+    brokerage_slug: str | None = None     # for the broker's logo
+    account_label: str | None             # the user's nickname, else broker, account and last 4
     allocated_amount: Decimal | None      # net dollars directed in (start + adds - withdrawals)
     cost_basis: Decimal                   # what the shares this copy holds cost
     positions: int

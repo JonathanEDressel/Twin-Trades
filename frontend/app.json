@@ -20,7 +20,8 @@
       },
       "entitlements": {
         "aps-environment": "development"
-      }
+      },
+      "buildNumber": "1"
     },
     "android": {
       "package": "com.twintrades.app",
@@ -29,7 +30,13 @@
         "backgroundColor": "#07090D"
       },
       "edgeToEdgeEnabled": true,
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "versionCode": 1,
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -42,11 +49,19 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/icon.png",
-          "color": "#0D0D0F"
+          "icon": "./assets/notification-icon.png",
+          "color": "#4C93F7"
         }
       ],
-      "expo-local-authentication"
+      "expo-local-authentication",
+      [
+        "expo-iap",
+        {
+          "android": {
+            "store": "play"
+          }
+        }
+      ]
     ],
     "extra": {
       "router": {

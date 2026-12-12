@@ -7,7 +7,7 @@ package-mode = false
 
 [tool.poetry.dependencies]
 python = "^3.11"
-fastapi = "^0.111.0"
+fastapi = "^0.166.0"
 uvicorn = { extras = ["standard"], version = "^0.30.0" }
 gunicorn = "^22.0.0"
 
@@ -21,25 +21,24 @@ pydantic = { extras = ["email"], version = "^2.7.0" }
 pydantic-settings = "^2.3.0"
 
 # Auth / security
-passlib = { extras = ["bcrypt"], version = "^1.7.4" }
+# Legacy bcrypt hashes are still verified (and rehashed to Argon2id at sign-in)
+bcrypt = "^5.0.0"
 pyotp = "^2.9.0"
-cryptography = "^42.0.0"
+cryptography = "^50.0.0"
 
-# Rate limiting
+# Rate limiting (redis: shared counters for RATE_LIMIT_STORAGE_URI=redis://...)
 slowapi = "^0.1.9"
+redis = "^5.0.0"
 
 # Scheduling
 apscheduler = "^3.10.4"
 
-# Push notifications
-aioapns = "^3.0"
-
 # Email
-aiosmtplib = "^3.0.0"
+aiosmtplib = "^5.1.2"
 jinja2 = "^3.1.0"
 
 # Apple / StoreKit
-app-store-server-library = ">=1.0.0"
+app-store-server-library = "^3.1.2"
 
 # Logging
 structlog = "^24.1.0"
@@ -47,13 +46,10 @@ structlog = "^24.1.0"
 # AWS S3 (optional)
 aioboto3 = "^13.0.0"
 
-# Twilio (SMS)
-twilio = "^9.0.0"
-
 # HTTP client for brokerage APIs
-httpx = "^0.27.0"
+httpx = "^0.28.0"
 
-# SnapTrade universal brokerage API SDK (Feature #8)
+# JWTs, and HTTP for logos and the Robinhood sign-in
 pyjwt = "^2.10"
 requests = "^2.34.2"
 pypdf = "^7.1.0"
@@ -61,12 +57,12 @@ defusedxml = "^0.7.1"
 robin-stocks = "3.4.0"
 fidelity-trader-api = {version = "0.3.0", extras = ["totp"]}
 argon2-cffi = "25.1.0"
+google-auth = "^2.40"
 
 [tool.poetry.group.dev.dependencies]
-pytest = "^8.0.0"
-pytest-asyncio = "^0.23.0"
-httpx = "^0.27.0"
-factory-boy = "^3.3.0"
+pytest = "^9.0.3"
+pytest-asyncio = "^1.0.0"
+httpx = "^0.28.0"
 aiosqlite = "^0.20.0"
 
 [build-system]

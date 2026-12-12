@@ -131,5 +131,7 @@ class TestConfigChecks:
         from app.Server import create_app
         monkeypatch.setattr(settings, "ENV", "test")
         app = create_app()
-        paths = {r.path for r in app.routes}
+        # Included routers have no .path of their own (FastAPI 0.12x+).
+        paths = {getattr(r, "path", None) for r in app.routes}
         assert "/docs" not in paths and "/openapi.json" not in paths
+        assert app.docs_url is None and app.openapi_url is None

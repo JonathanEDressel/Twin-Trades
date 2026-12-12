@@ -30,6 +30,7 @@ import { EmptyState, SkeletonCard } from '@/components/ui/Skeleton';
 import { AdminSheet, FilterChips, TAP, confirmAction, errorMessage } from '@/components/admin/AdminKit';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { formatCurrency, formatPercent } from '@/helpers/formatters';
+import { TickerLogo } from '@/components/ui/TickerLogo';
 
 const PAGE_SIZE = 20;
 
@@ -158,10 +159,22 @@ export default function AdminPortfoliosScreen() {
           </View>
 
           {topHoldings ? (
-            <Text style={styles.holdingsSummary} numberOfLines={1}>
-              {topHoldings}
-              {moreCount > 0 ? ` +${moreCount} more` : ''}
-            </Text>
+            <View style={styles.holdingsLine}>
+              <View style={styles.logoStack}>
+                {p.holdings.slice(0, 4).map((h, i) => (
+                  <TickerLogo
+                    key={h.ticker}
+                    symbol={h.ticker}
+                    size={20}
+                    style={[styles.stackedLogo, i > 0 && { marginLeft: -6 }]}
+                  />
+                ))}
+              </View>
+              <Text style={[styles.holdingsSummary, styles.flexShrink]} numberOfLines={1}>
+                {topHoldings}
+                {moreCount > 0 ? ` +${moreCount} more` : ''}
+              </Text>
+            </View>
           ) : (
             <Text style={styles.noHoldings}>No holdings set</Text>
           )}
@@ -325,7 +338,11 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   portfolioName: { ...typography.headline, color: colors.textPrimary, flexShrink: 1 },
   description: { ...typography.caption, color: colors.textMuted, marginTop: 4, lineHeight: 18 },
-  holdingsSummary: { ...typography.caption, color: colors.textSecondary, marginTop: spacing.sm + 4 },
+  holdingsSummary: { ...typography.caption, color: colors.textSecondary },
+  holdingsLine: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm + 4 },
+  logoStack: { flexDirection: 'row' },
+  stackedLogo: { borderWidth: 1.5, borderColor: colors.surface },
+  flexShrink: { flexShrink: 1 },
   noHoldings: { ...typography.caption, color: colors.textMuted, fontStyle: 'italic', marginTop: spacing.sm + 4 },
   statsRow: {
     flexDirection: 'row',

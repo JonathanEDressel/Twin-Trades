@@ -1,7 +1,7 @@
 import re
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, EmailStr, Field, model_validator
+from pydantic import AfterValidator, BaseModel, EmailStr, Field
 
 MAX_PASSWORD_LENGTH = 128  # bcrypt only reads 72 bytes; cap input so hashing cost is bounded
 
@@ -40,7 +40,7 @@ class RegisterPayload(BaseModel):
     display_name: str | None = Field(default=None, max_length=100)
 
 
-OtpPurpose = Literal["login_2fa", "step_up"]
+OtpPurpose = Literal["login_2fa"]
 
 
 class OtpPayload(BaseModel):
@@ -75,24 +75,7 @@ class LogoutPayload(BaseModel):
     refresh_token: str | None = Field(default=None, max_length=200)
 
 
-class StepUpPayload(BaseModel):
-    """Re-prove identity with either the account password or a step_up OTP."""
-    password: str | None = Field(default=None, max_length=MAX_PASSWORD_LENGTH)
-    otp: str | None = Field(default=None, pattern=r"^\d{6}$")
-
-    @model_validator(mode="after")
-    def exactly_one(self):
-        if (self.password is None) == (self.otp is None):
-            raise ValueError("Provide either password or otp")
-        return self
-
-
 class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
-
-
-class StepUpResponse(BaseModel):
-    step_up_token: str
-    expires_in: int

@@ -7,6 +7,7 @@ import { TradeReviewSheet } from '@/components/trade/TradeReviewSheet';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { formatTimeLeft } from '@/helpers/formatters';
+import { TickerLogo } from '@/components/ui/TickerLogo';
 
 type DiffType = 'added' | 'removed' | 'changed';
 
@@ -143,6 +144,7 @@ function DiffRow({ diff }: { diff: HoldingDiff }) {
       <View style={[styles.diffIcon, { backgroundColor: tone === colors.success ? colors.tealSoft : colors.dangerSoft }]}>
         <Ionicons name={icon} size={13} color={tone} />
       </View>
+      <TickerLogo symbol={diff.ticker} size={22} style={diff.type === 'removed' ? { opacity: 0.5 } : undefined} />
       <Text style={[styles.diffTicker, diff.type === 'removed' && styles.struck]}>{diff.ticker}</Text>
       <Text style={[styles.diffPct, typography.number, { color: tone }]}>{label}</Text>
     </View>

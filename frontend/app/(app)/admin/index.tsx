@@ -77,7 +77,7 @@ export default function AdminDashboard() {
           />
           <ListRow
             title="Subscriptions"
-            subtitle={r ? `${r.active_subscriptions} paying · plans and App Store notices` : 'Plans and App Store notices'}
+            subtitle={r ? `${r.active_subscriptions} paying · plans and store notices` : 'Plans and store notices'}
             icon="card-outline"
             onPress={go('/(app)/admin/subscriptions')}
           />

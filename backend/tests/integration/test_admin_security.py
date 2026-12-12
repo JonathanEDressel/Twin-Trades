@@ -1,6 +1,8 @@
 """Security rules for admin user management (Phase 1.2)."""
 import uuid
 
+import pytest
+
 from sqlalchemy import select, update
 
 from app.helper.Security import Security
@@ -28,7 +30,7 @@ async def _user(session, role=UserRole.user, **kw) -> User:
 
 
 async def _patch(client, session, actor, target, body):
-    headers = await auth_headers(session, actor, step_up=True)
+    headers = await auth_headers(session, actor)
     return await client.patch(f"/admin/users/{target.id}", json=body, headers=headers)
 
 
@@ -94,13 +96,27 @@ class TestAdminLimits:
         resp = await _patch(client, session, actor, target, {"password": ADMIN_SET_PASSWORD})
         assert resp.status_code == 200
 
-    async def test_requires_step_up(self, client, session):
+    @pytest.mark.parametrize("body", [
+        {"role": "admin"},
+        {"is_active": False},
+        {"email": f"target-{uuid.uuid4().hex[:8]}@example.com"},
+        {"password": "An0ther-Strong-Pass!"},
+        {"display_name": "x", "sim_trading_enabled": True, "subscription_exempt": True},
+    ])
+    async def test_no_password_check_needed(self, client, session, body):
+        # Only signing in asks for a password; the admin role is the gate here.
         actor = await _user(session, UserRole.ultimate_admin)
         target = await _user(session)
         headers = await auth_headers(session, actor)
-        resp = await client.patch(f"/admin/users/{target.id}", json={"display_name": "x"}, headers=headers)
+        resp = await client.patch(f"/admin/users/{target.id}", json=body, headers=headers)
+        assert resp.status_code == 200, resp.text
+
+    async def test_edits_still_need_admin(self, client, session):
+        actor = await _user(session)
+        target = await _user(session)
+        headers = await auth_headers(session, actor)
+        resp = await client.patch(f"/admin/users/{target.id}", json={"sim_trading_enabled": True}, headers=headers)
         assert resp.status_code == 403
-        assert resp.json()["code"] == "STEP_UP_REQUIRED"
 
     async def test_unknown_fields_refused(self, client, session):
         actor = await _user(session, UserRole.ultimate_admin)

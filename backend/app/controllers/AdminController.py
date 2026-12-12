@@ -1,8 +1,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.helper.Database import get_session
-from app.middleware.RoleMiddleware import require_role, require_role_with_step_up
-from app.middleware.RateLimiters import admin_limiter
+from app.middleware.RoleMiddleware import require_role
 from app.schemas.User import UserResponse, AdminUserUpdatePayload, PaginatedUsersResponse, AdminUserResponse
 from app.schemas.Portfolio import (
     AdminPortfolioResponse, CreatePortfolioPayload, UpdatePortfolioPayload,
@@ -10,6 +9,7 @@ from app.schemas.Portfolio import (
 )
 from app.schemas.ChangeLog import PaginatedChangeLogResponse, PaginatedLogsResponse
 from app.services.AdminService import AdminService
+from app.helper.ErrorHandler import ForbiddenError
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -21,17 +21,20 @@ async def list_users(
     search: str | None = Query(None, max_length=100),
     sort_by: str = Query("created_at"),
     sort_order: str = Query("desc"),
+    deleted: bool = Query(False),
     current_user=Depends(require_role("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
-    return await AdminService(session).list_users(page, page_size, search, sort_by, sort_order)
+    if deleted and current_user.role.value != "ultimate_admin":
+        raise ForbiddenError("Only a site admin can list deleted accounts")
+    return await AdminService(session).list_users(page, page_size, search, sort_by, sort_order, deleted=deleted)
 
 
 @router.patch("/users/{user_id}", response_model=UserResponse)
 async def update_user(
     user_id: int,
     body: AdminUserUpdatePayload,
-    current_user=Depends(require_role_with_step_up("admin", "ultimate_admin")),
+    current_user=Depends(require_role("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
     return await AdminService(session).update_user(current_user.id, current_user.role.value, user_id, body)
@@ -40,11 +43,34 @@ async def update_user(
 @router.delete("/users/{user_id}")
 async def delete_user(
     user_id: int,
-    current_user=Depends(require_role_with_step_up("ultimate_admin")),
+    current_user=Depends(require_role("ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
     await AdminService(session).delete_user(current_user.id, user_id)
     return {"message": "User deleted"}
+
+
+@router.get("/users/{user_id}/export")
+async def export_user(
+    user_id: int,
+    current_user=Depends(require_role("ultimate_admin")),
+    session: AsyncSession = Depends(get_session)
+):
+    """A copy of everything stored about the user (a privacy request), secrets left out."""
+    from app.services.PrivacyService import PrivacyService
+    return await PrivacyService(session).export_user(current_user.id, user_id)
+
+
+@router.post("/users/{user_id}/erase")
+async def erase_user(
+    user_id: int,
+    current_user=Depends(require_role("ultimate_admin")),
+    session: AsyncSession = Depends(get_session)
+):
+    """Erase a deleted account's personal data; keeps orders, approvals and purchases."""
+    from app.services.PrivacyService import PrivacyService
+    await PrivacyService(session).erase_user(current_user.id, user_id)
+    return {"message": "Personal data erased"}
 
 
 @router.get("/portfolios", response_model=PaginatedAdminPortfoliosResponse)
@@ -88,7 +114,7 @@ async def update_portfolio(
 @router.delete("/portfolios/{portfolio_id}")
 async def delete_portfolio(
     portfolio_id: int,
-    current_user=Depends(require_role_with_step_up("admin", "ultimate_admin")),
+    current_user=Depends(require_role("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
     await AdminService(session).delete_portfolio(current_user.id, portfolio_id)
@@ -114,7 +140,7 @@ async def toggle_portfolio_active(
 async def remove_user_from_portfolio(
     portfolio_id: int,
     user_id: int,
-    current_user=Depends(require_role_with_step_up("admin", "ultimate_admin")),
+    current_user=Depends(require_role("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
     await AdminService(session).remove_user_from_portfolio(current_user.id, portfolio_id, user_id)

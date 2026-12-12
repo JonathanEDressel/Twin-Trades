@@ -122,7 +122,7 @@ async def test_starting_with_money_is_refused_past_the_plan(client, session):
     user, _ = await _subscribed(session, STARTER, live_trading_enabled=True)
     await _membership(session, user, await _portfolio(session, {"AAPL": 100}), None)
     portfolio, conn = await _portfolio(session, {"MSFT": 100}), await _connection(session, user)
-    headers = await auth_headers(session, user, step_up=True)
+    headers = await auth_headers(session, user)
     r = await _preview(client, headers, kind="initial_buy", portfolio_id=portfolio.id,
                        brokerage_connection_id=conn.id, amount="500")
     assert r.status_code == 403 and r.json()["code"] == "SLOT_LIMIT"
@@ -131,7 +131,7 @@ async def test_starting_with_money_is_refused_past_the_plan(client, session):
 async def test_two_previews_cannot_race_for_the_last_slot(client, session):
     user, _ = await _subscribed(session, STARTER, live_trading_enabled=True)
     conn = await _connection(session, user)
-    headers = await auth_headers(session, user, step_up=True)
+    headers = await auth_headers(session, user)
     a, b = await _portfolio(session, {"AAPL": 100}), await _portfolio(session, {"MSFT": 100})
     first = (await _preview(client, headers, kind="initial_buy", portfolio_id=a.id,
                             brokerage_connection_id=conn.id, amount="500")).json()

@@ -175,6 +175,8 @@ export interface PaginatedAdminRebalances {
 export interface AdminSubscriptionRow {
   id: number;
   user: AdminUserRef;
+  /** Where it was bought. */
+  store?: 'apple' | 'google';
   plan: string;
   product_id: string | null;
   status: string;
@@ -185,7 +187,9 @@ export interface AdminSubscriptionRow {
   updated_at: string;
 }
 
+/** A store notification: App Store Server Notification or Google Play RTDN. */
 export interface AdminAppleNotice {
+  store?: 'apple' | 'google';
   notification_type: string;
   subtype: string | null;
   outcome: string;
@@ -196,6 +200,8 @@ export interface AdminAppleNotice {
 export interface AdminSubscriptions {
   by_status: Record<string, number>;
   by_plan: Record<string, number>;
+  /** Paying now, per store. */
+  by_store?: Record<string, number>;
   exempt_users: number;
   renewing_soon: number;
   subscriptions: AdminSubscriptionRow[];

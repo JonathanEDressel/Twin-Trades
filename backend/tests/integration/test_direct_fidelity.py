@@ -59,7 +59,7 @@ async def _link(client, session, user, key, username="ann", **extra):
     body = {"username": username, "password": "right-password", "consent": True,
             "consent_version": consent["version"], **extra}
     return await client.post("/brokerages/direct/fidelity/link", json=body,
-                             headers={**await auth_headers(session, user, step_up=True), "X-Device-Key": key})
+                             headers={**await auth_headers(session, user), "X-Device-Key": key})
 
 
 async def _linked(client, session, **kw):
@@ -113,7 +113,7 @@ async def test_linking_records_consent_and_keeps_only_a_sealed_login(client, ses
     assert FakeDirectConnector.open_sessions == 0            # signed out again
 
 
-async def test_linking_needs_consent_step_up_and_the_device_key(client, session):
+async def test_linking_needs_consent_and_the_device_key(client, session):
     user = await _user(session)
     no_consent = await _link(client, session, user, _key(), consent=False)
     assert no_consent.json()["code"] == "CONSENT_REQUIRED"
@@ -121,11 +121,6 @@ async def test_linking_needs_consent_step_up_and_the_device_key(client, session)
     assert old_text.json()["code"] == "CONSENT_REQUIRED"
     no_key = await _link(client, session, user, "")
     assert no_key.json()["code"] == "DEVICE_KEY_REQUIRED"
-    body = {"username": "ann", "password": "right-password", "consent": True,
-            "consent_version": settings.DIRECT_CONSENT_VERSION}
-    without_step_up = await client.post("/brokerages/direct/fidelity/link", json=body,
-                                        headers={**await auth_headers(session, user), "X-Device-Key": _key()})
-    assert without_step_up.status_code == 403
 
 
 async def test_wrong_password_and_missing_code_are_clear(client, session):
@@ -150,7 +145,7 @@ async def test_the_kill_switch_stops_linking(client, session, monkeypatch):
 
 async def _start_preview(client, session, user, conn, amount="1000"):
     portfolio = await _portfolio(session, {"AAPL": 60, "MSFT": 40})
-    headers = await auth_headers(session, user, step_up=True)
+    headers = await auth_headers(session, user)
     r = await _preview(client, headers, kind="initial_buy", portfolio_id=portfolio.id,
                        brokerage_connection_id=conn.id, amount=amount)
     return portfolio, headers, r.json()
@@ -237,7 +232,7 @@ async def test_the_kill_switch_stops_orders_already_reviewed(client, session, mo
 
 async def test_disconnecting_deletes_the_sealed_login(client, session):
     user, _, conn = await _linked(client, session)
-    r = await client.delete(f"/brokerages/connections/{conn.id}", headers=await auth_headers(session, user, step_up=True))
+    r = await client.delete(f"/brokerages/connections/{conn.id}", headers=await auth_headers(session, user))
     assert r.status_code == 200
     await session.refresh(conn)
     assert conn.direct_login_enc is None and conn.revoked_at is not None

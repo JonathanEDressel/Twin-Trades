@@ -34,6 +34,7 @@ import app.models.OrderModel                    # noqa: F401
 import app.models.CongressModel                 # noqa: F401
 import app.models.Sec13fModel                   # noqa: F401
 import app.models.PerformanceModel              # noqa: F401
+import app.models.TickerLogoModel               # noqa: F401
 
 target_metadata = Base.metadata
 

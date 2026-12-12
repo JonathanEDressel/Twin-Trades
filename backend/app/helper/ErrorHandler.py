@@ -27,12 +27,6 @@ class UnauthorizedError(AppError):
         super().__init__(401, msg)
 
 
-class StepUpRequiredError(AppError):
-    """The action needs a fresh password/OTP check (header X-Step-Up-Token)."""
-    def __init__(self, msg: str = "Please confirm it's you to continue"):
-        super().__init__(403, msg, code="STEP_UP_REQUIRED")
-
-
 class BadRequestError(AppError):
     def __init__(self, msg: str = "Bad request"):
         super().__init__(400, msg)
@@ -44,6 +38,17 @@ class ConflictError(AppError):
 
 
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
+    if exc.status_code == 403:
+        # A signed-in user reached for something their role or scope doesn't allow
+        # (user_id comes from the log context bound at authentication).
+        from app.helper.Logger import logger
+        logger.warning(
+            "authz_denied",
+            ip=request.client.host if request.client else None,
+            path=request.url.path,
+            method=request.method,
+            code=exc.code,
+        )
     content = {**getattr(exc, "extra", {}), "error": exc.message}
     if exc.code:
         content["code"] = exc.code

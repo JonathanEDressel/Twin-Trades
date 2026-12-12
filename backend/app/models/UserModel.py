@@ -2,7 +2,7 @@ import enum
 from datetime import datetime, timezone
 from sqlalchemy import (
     Column, Integer, String, Boolean, DateTime, Enum as SAEnum,
-    ForeignKey, Text, Numeric
+    ForeignKey, Text, Numeric, Index
 )
 from app.models.Base import Base
 
@@ -46,13 +46,18 @@ class User(Base):
     apns_device_token = Column(String(255), nullable=True)
     phone_number = Column(Text, nullable=True)  # sealed with the user's data key (Crypto.py)
     # Trading safety switches (checked by OrderGateway at the moment of placing).
-    # Off by default; changing them needs a step-up confirmation.
-    live_trading_enabled = Column(Boolean, nullable=False, default=False, server_default="0")
+    # Off by default.
+    # On for everyone; only a site admin can turn it off (PATCH /admin/users/{id}).
+    live_trading_enabled = Column(Boolean, nullable=False, default=True, server_default="1")
     # The simulated (test) brokerage: hidden and refused unless an admin turns it on for this user.
     sim_trading_enabled = Column(Boolean, nullable=False, default=False, server_default="0")
     # The user's data key, wrapped by the master key named in dek_kek_id.
     dek_wrapped = Column(Text, nullable=True)
     dek_kek_id = Column(String(255), nullable=True)
+    # Random 16 bytes (hex) handed to the app stores with each purchase
+    # (Google obfuscatedAccountId, Apple appAccountToken as a UUID), so a purchase
+    # can be tied to this account. Made on first use; never derived from a secret.
+    store_account_token = Column(String(64), nullable=True, unique=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
     deleted_at = Column(DateTime(timezone=True), nullable=True)
@@ -64,7 +69,7 @@ class OtpToken(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     otp_hash = Column(String(255), nullable=False)
-    purpose = Column(String(50), nullable=False)   # "login_2fa" | "password_reset" | "step_up"
+    purpose = Column(String(50), nullable=False)   # "login_2fa" | "password_reset" ("step_up" in old rows)
     attempts = Column(Integer, nullable=False, default=0, server_default="0")
     expires_at = Column(DateTime(timezone=True), nullable=False)
     used_at = Column(DateTime(timezone=True), nullable=True)
@@ -93,7 +98,16 @@ class LoginAudit(Base):
     ip_address = Column(String(45), nullable=True)
     user_agent = Column(Text, nullable=True)
     success = Column(Boolean, nullable=False)
+    # Why a failed attempt failed: unknown_user | bad_password | inactive | locked.
+    # Attempts refused because the account was already locked don't count
+    # towards the lock, so it ends when the window does.
+    reason = Column(String(20), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+    __table_args__ = (
+        # The security-alert job counts recent failures per IP.
+        Index("ix_login_audits_ip_created", "ip_address", "created_at"),
+    )
 
 
 class OAuthState(Base):

@@ -14,6 +14,7 @@ import { FilterChips } from '@/components/admin/AdminKit';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { easing, prefersReducedMotion } from '@/helpers/motion';
 import { formatRelativeDate, formatTimeLeft } from '@/helpers/formatters';
+import { TickerLogo } from '@/components/ui/TickerLogo';
 
 type Show = 'open' | 'closed' | 'all';
 const SHOW: { value: Show; label: string }[] = [
@@ -78,6 +79,7 @@ function Change({ c }: { c: AdminRebalanceRow['changes'][number] }) {
   const tone = before === null ? colors.success : now > before ? colors.success : now < before ? colors.danger : colors.textMuted;
   return (
     <View style={styles.change}>
+      <TickerLogo symbol={c.ticker} size={16} />
       <Text style={styles.changeTicker}>{c.ticker}</Text>
       <Text style={[styles.changePct, { color: tone }]}>{text}</Text>
     </View>
@@ -229,7 +231,8 @@ const styles = StyleSheet.create({
     gap: 6,
     backgroundColor: colors.surfaceRaised,
     borderRadius: radius.pill,
-    paddingHorizontal: 10,
+    paddingLeft: 5,
+    paddingRight: 10,
     paddingVertical: 4,
   },
   changeTicker: { ...typography.caption, color: colors.textPrimary, fontWeight: '700' },

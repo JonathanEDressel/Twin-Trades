@@ -68,6 +68,9 @@ def _problem(e: DirectError, extra: Optional[dict] = None) -> AppError:
     if e.kind == "relink":
         return AppError(409, e.message, code="DIRECT_RELINK_REQUIRED")
     if e.kind == "sign_in_failed":
+        # Repeated failures here would mean someone guessing a broker login through us.
+        from app.helper.Logger import logger
+        logger.warning("direct_sign_in_failed")
         return AppError(400, e.message, code="DIRECT_SIGN_IN_FAILED")
     if e.kind == "unavailable":
         return AppError(503, e.message, code="DIRECT_UNAVAILABLE")

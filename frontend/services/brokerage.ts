@@ -32,6 +32,12 @@ export async function handleOAuthCallback(
   return data;
 }
 
+/** Set the account's nickname; null or blank clears it. */
+export async function renameBrokerage(id: number, nickname: string | null): Promise<BrokerageConnection> {
+  const { data } = await apiClient.patch<BrokerageConnection>(endpoints.renameBrokerage(id), { nickname });
+  return data;
+}
+
 export async function disconnectBrokerage(id: number): Promise<void> {
   await apiClient.delete(endpoints.disconnectBrokerage(id));
 }
@@ -43,7 +49,7 @@ export async function fetchDirectConsent(broker: string): Promise<DirectConsent>
   return data;
 }
 
-/** Link a direct login (step-up). The device key goes in a header and is never stored by the server. */
+/** Link a direct login. The device key goes in a header and is never stored by the server. */
 export async function linkDirectLogin(
   broker: string,
   payload: DirectLinkPayload,

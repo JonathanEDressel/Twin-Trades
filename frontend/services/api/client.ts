@@ -4,9 +4,11 @@ import { ApiError } from './errors';
 import { getAccessToken, getRefreshToken, saveTokens, clearTokens } from '@/services/keychain';
 import { AuthToken } from '@/models/AuthToken';
 import { useAuthStore } from '@/stores/authStore';
-import { requestStepUp, useStepUpStore } from '@/stores/stepUpStore';
 
-export const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000';
+// Set per build (eas.json environments / EAS env vars). Only development builds fall
+// back to a local server; a release build without an https address sends nothing.
+export const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? (__DEV__ ? 'http://localhost:8000' : '');
+const API_MISCONFIGURED = !__DEV__ && !BASE_URL.startsWith('https://');
 
 /** A full URL for a path the API itself serves (e.g. /congress/photos/X000000). */
 export function apiAssetUrl(path: string | null | undefined): string | null {
@@ -22,10 +24,9 @@ const NO_REFRESH_PATHS = [
   '/auth/refresh',
   '/auth/forgot-password',
   '/auth/reset-password',
-  '/auth/step-up',
 ];
 
-type RetriableConfig = AxiosRequestConfig & { _retry?: boolean; _stepUpAttempts?: number };
+type RetriableConfig = AxiosRequestConfig & { _retry?: boolean };
 
 let refreshInFlight: Promise<string> | null = null;
 
@@ -36,6 +37,9 @@ const apiClient: AxiosInstance = axios.create({
 });
 
 apiClient.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
+  if (API_MISCONFIGURED) {
+    throw new ApiError('INVALID_URL', 'This build of the app has no server address. Please update the app.');
+  }
   const token = await getAccessToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -46,7 +50,6 @@ apiClient.interceptors.request.use(async (config: InternalAxiosRequestConfig) =>
 /** Sign the user out locally and send them to the login screen. */
 export async function endSession(): Promise<void> {
   await clearTokens();
-  useStepUpStore.getState().clear();
   useAuthStore.getState().clearAuth();
   router.replace('/(auth)/login');
 }
@@ -116,24 +119,6 @@ apiClient.interceptors.response.use(
       }
       originalRequest.headers = { ...originalRequest.headers, Authorization: `Bearer ${newToken}` };
       return apiClient(originalRequest);
-    }
-
-    // Sensitive action: re-confirm identity, then replay with the step-up token.
-    if (status === 403 && error.response?.data?.code === 'STEP_UP_REQUIRED') {
-      const attempts = originalRequest._stepUpAttempts ?? 0;
-      if (attempts < 2) {
-        if (attempts === 1) {
-          // The remembered token was refused (e.g. new session): forget it and ask again.
-          useStepUpStore.setState({ token: null, expiresAt: 0 });
-        }
-        const stepUpToken = await requestStepUp();
-        if (!stepUpToken) {
-          throw new ApiError('STEP_UP_CANCELLED', 'Action cancelled.', 403);
-        }
-        originalRequest._stepUpAttempts = attempts + 1;
-        originalRequest.headers = { ...originalRequest.headers, 'X-Step-Up-Token': stepUpToken };
-        return apiClient(originalRequest);
-      }
     }
 
     if (error.response) {

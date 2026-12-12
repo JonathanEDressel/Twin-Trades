@@ -50,7 +50,7 @@ async def test_portfolio_with_followers_cannot_be_deleted(client, session):
     portfolio = await _portfolio(session)
     await _follow(session, follower, portfolio, left=True)   # even a past follower has records
 
-    r = await client.delete(f"/admin/portfolios/{portfolio.id}", headers=await auth_headers(session, admin, step_up=True))
+    r = await client.delete(f"/admin/portfolios/{portfolio.id}", headers=await auth_headers(session, admin))
     assert r.status_code == 409
     assert "private" in r.json()["error"]
     assert await session.get(Portfolio, portfolio.id) is not None
@@ -59,7 +59,7 @@ async def test_portfolio_with_followers_cannot_be_deleted(client, session):
 async def test_portfolio_without_followers_can_be_deleted(client, session):
     admin = await _user(session, UserRole.admin)
     portfolio = await _portfolio(session)
-    r = await client.delete(f"/admin/portfolios/{portfolio.id}", headers=await auth_headers(session, admin, step_up=True))
+    r = await client.delete(f"/admin/portfolios/{portfolio.id}", headers=await auth_headers(session, admin))
     assert r.status_code == 200, r.text
 
 

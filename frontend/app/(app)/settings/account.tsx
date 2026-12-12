@@ -24,7 +24,7 @@ export default function AccountScreen() {
       destructive: true,
     });
     if (!confirmed) return;
-    // Face ID / passcode where the device has one; the server's password step-up applies either way.
+    // Face ID / passcode where the device has one.
     const owner = await confirmDeviceOwner('Confirm account deletion');
     if (owner === 'failed') {
       setToast({ message: "Couldn't confirm it's you. Try again.", variant: 'error' });
@@ -35,7 +35,6 @@ export default function AccountScreen() {
       await deleteMe();
       await endSession();   // forget the tokens on this device and go to sign-in
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') return;
       setToast({ message: e instanceof ApiError ? e.userMessage : 'Failed to delete account.', variant: 'error' });
     } finally {
       setLoading(false);
@@ -51,13 +50,15 @@ export default function AccountScreen() {
       >
         <Reveal delay={60}>
           <Callout tone="danger" icon="warning-outline" title="This can't be undone">
-            Your data, followed portfolios and trade history will be removed and can't be recovered. Shares already
-            in your brokerage accounts stay there.
+            Your account closes and every device is signed out. Your portfolios stop following and nothing is sold:
+            shares already in your brokerage accounts stay there. We keep the records the law requires (orders,
+            approvals, purchases); see Account → Privacy policy to have the rest erased.
           </Callout>
         </Reveal>
         <Reveal delay={110} style={{ marginTop: spacing.md }}>
           <Callout tone="neutral" icon="card-outline">
-            An App Store subscription keeps billing until you cancel it in your Apple subscription settings.
+            A Google Play subscription is cancelled for you. An App Store subscription keeps billing until you
+            cancel it in your Apple ID's subscription settings.
           </Callout>
         </Reveal>
       </Screen>

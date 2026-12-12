@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/Card';
 import { EmptyState, SkeletonCard } from '@/components/ui/Skeleton';
 import { Reveal } from '@/components/ui/Reveal';
 import { FilterChips, StatGrid, StatTile, brokerName } from '@/components/admin/AdminKit';
+import { BrokerLogo } from '@/components/ui/BrokerLogo';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { formatRelativeDate } from '@/helpers/formatters';
 
@@ -23,9 +24,7 @@ function BrokerCard({ stats }: { stats: BrokerageSlugStats }) {
   return (
     <View style={styles.broker} accessible accessibilityLabel={`${brokerName(stats.brokerage_slug)}: ${stats.active} linked`}>
       <View style={styles.brokerTop}>
-        <View style={styles.brokerIcon}>
-          <Ionicons name="business-outline" size={18} color={colors.textSecondary} />
-        </View>
+        <BrokerLogo slug={stats.brokerage_slug} size={32} />
         <Text style={styles.brokerName} numberOfLines={1}>
           {brokerName(stats.brokerage_slug)}
         </Text>
@@ -43,8 +42,11 @@ function ConnectionRow({ row }: { row: AdminConnectionRow }) {
   const time = linked ? row.created_at : row.revoked_at ?? row.created_at;
   return (
     <View style={styles.conn} accessible accessibilityLabel={`${brokerName(row.brokerage_slug)} ${linked ? 'linked' : 'disconnected'} by ${row.user.username ?? row.user.id}`}>
-      <View style={[styles.connIcon, { backgroundColor: linked ? colors.tealSoft : colors.dangerSoft }]}>
-        <Ionicons name={linked ? 'link-outline' : 'unlink-outline'} size={16} color={linked ? colors.success : colors.danger} />
+      <View>
+        <BrokerLogo slug={row.brokerage_slug} size={32} style={!linked && { opacity: 0.45 }} />
+        <View style={[styles.connDot, { backgroundColor: linked ? colors.success : colors.danger }]}>
+          <Ionicons name={linked ? 'link' : 'unlink'} size={8} color={colors.background} />
+        </View>
       </View>
       <View style={styles.connBody}>
         <Text style={styles.connTitle} numberOfLines={1}>
@@ -126,6 +128,18 @@ export default function AdminBrokeragesScreen() {
 }
 
 const styles = StyleSheet.create({
+  connDot: {
+    position: 'absolute',
+    right: -4,
+    bottom: -4,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   broker: {
     backgroundColor: colors.surface,
     borderRadius: radius.md,

@@ -1,0 +1,29 @@
+{% extends "_layout.html" %}
+{% block title %}Deleting your account{% endblock %}
+{% block body %}
+<h1>Deleting your {{ app_name }} account</h1>
+<p class="meta">{{ app_name }}, operated by {{ company }}</p>
+<p class="note">Draft for legal review. The 30-day deletion time, the 7-year retention period and the erasure-by-email process need confirming before release; then remove this notice.</p>
+
+<h2>In the app</h2>
+<ol>
+  <li>Open {{ app_name }} and sign in.</li>
+  <li>Go to <strong>Account → Delete account</strong>.</li>
+  <li>Confirm. You'll be asked to unlock with Face ID, fingerprint or your passcode.</li>
+</ol>
+
+<h2>Without the app</h2>
+<p>Email <a href="mailto:{{ contact }}?subject=Delete%20my%20account">{{ contact }}</a> from the address on your account and ask us to delete it. We'll confirm it's you, then delete it within 30 days.</p>
+
+<h2>What happens</h2>
+<ul>
+  <li>Signing in stops at once and every device is signed out.</li>
+  <li>Orders not yet placed are cancelled, and your portfolio copies stop following.</li>
+  <li>Your brokerage sign-ins are no longer used. Shares already in your brokerage accounts stay there: deleting your account sells nothing.</li>
+  <li>A Google Play subscription is cancelled for you, so it won't renew.</li>
+  <li><strong>An App Store subscription is not cancelled for you</strong> (Apple only lets you do it): cancel it in your Apple ID's subscription settings, or it will keep renewing.</li>
+</ul>
+
+<h2>What we keep</h2>
+<p>We keep records the law or our obligations require: orders and their results, your approvals, purchases, and security logs. They are kept for as long as required, typically up to 7 years for financial records, then deleted. Everything else (email, name, phone number, device tokens, brokerage sign-ins and account nicknames, and the network addresses in sign-in records) is erased when you ask us to erase your data, by email to <a href="mailto:{{ contact }}">{{ contact }}</a>.</p>
+{% endblock %}

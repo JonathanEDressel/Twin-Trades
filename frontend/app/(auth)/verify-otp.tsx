@@ -39,7 +39,7 @@ export default function VerifyOtpScreen() {
     return () => clearTimeout(t);
   }, [wait]);
 
-  // The API's request-otp accepts login_2fa and step_up only; password-reset codes come from /auth/forgot-password.
+  // The API's request-otp accepts login_2fa only; password-reset codes come from /auth/forgot-password.
   const requestPayload = { purpose } as RequestOtpPayload;
 
   async function sendCode() {

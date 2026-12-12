@@ -25,7 +25,6 @@ export const TAP = 44;
 /** The server's reason, or the fallback. Null when the user cancelled the password prompt. */
 export function errorMessage(e: unknown, fallback: string): string | null {
   if (e instanceof ApiError) {
-    if (e.code === 'STEP_UP_CANCELLED') return null;
     return e.userMessage || fallback;
   }
   return fallback;

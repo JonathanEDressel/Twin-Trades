@@ -12,14 +12,16 @@ class AdminDbContext:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def find_all_users(self, page: int, page_size: int, search: str | None = None, sort_by: str = "created_at", sort_order: str = "desc") -> tuple[list[dict], int]:
+    async def find_all_users(self, page: int, page_size: int, search: str | None = None, sort_by: str = "created_at", sort_order: str = "desc", deleted: bool = False) -> tuple[list[dict], int]:
         from app.models.TradeModel import Trade, TradeAction, TradeStatus
         from app.models.PortfolioModel import UserPortfolio
 
         offset = (page - 1) * page_size
 
-        base_query = select(User).where(User.deleted_at.is_(None))
-        count_query = select(func.count(User.id)).where(User.deleted_at.is_(None))
+        # Deleted accounts are listed only when asked for (privacy requests: export, erase).
+        alive = User.deleted_at.is_not(None) if deleted else User.deleted_at.is_(None)
+        base_query = select(User).where(alive)
+        count_query = select(func.count(User.id)).where(alive)
 
         if search:
             pattern = f"%{search.lower()}%"

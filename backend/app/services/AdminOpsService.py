@@ -34,6 +34,7 @@ SWITCHES = (
     ("CONGRESS_SENATE_ENABLED", "Senate disclosures"),
     ("SEC13F_FETCH_ENABLED", "13F filings fetch"),
     ("PERFORMANCE_SYNC_ENABLED", "Daily performance sync"),
+    ("SECURITY_ALERTS_ENABLED", "Failed sign-in alerts"),
 )
 
 # Scheduler job id -> (label, switch that turns it on, app_settings keys for last run/error).
@@ -48,6 +49,7 @@ JOBS = {
     "congress_fetch": ("Congress disclosures", "CONGRESS_FETCH_ENABLED",
                        ("congress_last_fetch_at", "congress_last_error")),
     "sec13f_fetch": ("13F filings", "SEC13F_FETCH_ENABLED", ("sec13f_last_fetch_at", "sec13f_last_error")),
+    "security_alerts": ("Failed sign-in alerts", "SECURITY_ALERTS_ENABLED", None),
 }
 
 
@@ -383,7 +385,7 @@ class AdminOpsService:
     # ── Subscriptions ───────────────────────────────────────────────────────
 
     async def subscriptions(self, page: int, page_size: int, status: Optional[str]) -> dict:
-        from app.models.SubscriptionModel import AppleNotification
+        from app.models.SubscriptionModel import AppleNotification, GoogleNotification
         filters = []
         if status:
             try:
@@ -398,6 +400,9 @@ class AdminOpsService:
             (Subscription.status == SubscriptionStatus.cancelled) & (Subscription.expires_at > now))
         by_plan = {_enum(p): int(n) for p, n in (await self.session.execute(
             select(Subscription.plan, func.count(Subscription.id)).where(paying).group_by(Subscription.plan)
+        )).all()}
+        by_store = {_enum(st): int(n) for st, n in (await self.session.execute(
+            select(Subscription.store, func.count(Subscription.id)).where(paying).group_by(Subscription.store)
         )).all()}
         exempt = (await self.session.execute(
             select(func.count(User.id)).where(User.subscription_exempt.is_(True), User.deleted_at.is_(None))
@@ -421,19 +426,32 @@ class AdminOpsService:
             .outerjoin(User, User.id == Subscription.user_id)
             .order_by(AppleNotification.received_at.desc(), AppleNotification.id.desc()).limit(25)
         )).all()
+        google_notices = (await self.session.execute(
+            select(GoogleNotification, Subscription.user_id, User.username)
+            .outerjoin(Subscription, Subscription.google_token_hash == GoogleNotification.token_hash)
+            .outerjoin(User, User.id == Subscription.user_id)
+            .order_by(GoogleNotification.received_at.desc(), GoogleNotification.id.desc()).limit(25)
+        )).all()
+        merged = sorted(
+            [("apple", n.notification_type, n.subtype, n.outcome, n.received_at, uid, uname)
+             for n, uid, uname in notices]
+            + [("google", n.notification_type, None, n.outcome, n.received_at, uid, uname)
+               for n, uid, uname in google_notices],
+            key=lambda r: r[4], reverse=True)[:25]
         return {
-            "by_status": by_status, "by_plan": by_plan, "exempt_users": int(exempt),
+            "by_status": by_status, "by_plan": by_plan, "by_store": by_store, "exempt_users": int(exempt),
             "renewing_soon": int(renewing_soon),
             "subscriptions": [{
-                "id": s.id, "user": {"id": s.user_id, "username": username}, "plan": _enum(s.plan),
+                "id": s.id, "user": {"id": s.user_id, "username": username}, "store": _enum(s.store),
+                "plan": _enum(s.plan),
                 "product_id": s.product_id, "status": _enum(s.status), "amount_paid": s.amount_paid,
                 "expires_at": s.expires_at, "renews_to_product_id": s.renews_to_product_id,
                 "created_at": s.created_at, "updated_at": s.updated_at,
             } for s, username in rows],
             "total": total, "page": page, "page_size": page_size,
             "notices": [{
-                "notification_type": n.notification_type, "subtype": n.subtype, "outcome": n.outcome,
-                "received_at": n.received_at,
+                "store": store, "notification_type": kind, "subtype": subtype, "outcome": outcome,
+                "received_at": received_at,
                 "user": {"id": uid, "username": uname} if uid else None,
-            } for n, uid, uname in notices],
+            } for store, kind, subtype, outcome, received_at, uid, uname in merged],
         }

@@ -156,7 +156,7 @@ async def _confirm(client, headers, token, acknowledged=True):
 async def _join_preview(client, session, user, amount="1000"):
     portfolio = await _portfolio(session, {"AAPL": 60, "MSFT": 40})
     conn = await _connection(session, user)
-    headers = await auth_headers(session, user, step_up=True)
+    headers = await auth_headers(session, user)
     resp = await _preview(client, headers, kind="initial_buy", portfolio_id=portfolio.id,
                           brokerage_connection_id=conn.id, amount=amount)
     return portfolio, conn, headers, resp
@@ -215,13 +215,17 @@ class TestPreview:
 
 class TestConfirm:
 
-    async def test_needs_step_up(self, client, session):
+    async def test_needs_no_password(self, client, session):
+        # Approving the previewed batch is the control; no password is asked for.
         user = await _user(session)
         _, _, _, resp = await _join_preview(client, session, user)
         plain = await auth_headers(session, user)
         out = await _confirm(client, plain, resp.json()["batch_token"])
-        assert out.status_code == 403 and out.json()["code"] == "STEP_UP_REQUIRED"
-        assert BROKER.calls == []
+        assert out.status_code == 200, out.text
+        conf = (await session.execute(
+            select(UserConfirmation).where(UserConfirmation.user_id == user.id)
+        )).scalars().one()
+        assert conf.step_up_jti    # the access token's id is recorded instead
 
     async def test_needs_acknowledgement(self, client, session):
         user = await _user(session)
@@ -283,7 +287,7 @@ class TestConfirm:
     async def test_other_users_token_not_found(self, client, session):
         user, other = await _user(session), await _user(session)
         _, _, _, resp = await _join_preview(client, session, user)
-        other_headers = await auth_headers(session, other, step_up=True)
+        other_headers = await auth_headers(session, other)
         out = await _confirm(client, other_headers, resp.json()["batch_token"])
         assert out.status_code == 404
         assert BROKER.calls == []
@@ -366,7 +370,7 @@ class TestRebalance:
         await _membership(session, user, other_portfolio, conn, {"AAPL": 10})
         BROKER.positions = {"AAPL": P("20")}
         event = await _event(session, portfolio, {"MSFT": 100})
-        headers = await auth_headers(session, user, step_up=True)
+        headers = await auth_headers(session, user)
 
         resp = await _preview(client, headers, kind="rebalance", rebalance_event_id=event.id)
         data = resp.json()
@@ -437,7 +441,7 @@ class TestRebalance:
         BROKER.positions = {"AAPL": P("10")}
         BROKER.buying_power = P("0")
         event = await _event(session, portfolio, {"MSFT": 100})
-        headers = await auth_headers(session, user, step_up=True)
+        headers = await auth_headers(session, user)
         data = (await _preview(client, headers, kind="rebalance", rebalance_event_id=event.id)).json()
         assert data["batch_token"], data["checks"]
         out = (await _confirm(client, headers, data["batch_token"])).json()
@@ -457,7 +461,7 @@ class TestRebalance:
         conn = await _connection(session, user)
         mine = await _membership(session, user, portfolio, conn, {"AAPL": 4})
         BROKER.positions = {"AAPL": P("50")}
-        headers = await auth_headers(session, user, step_up=True)
+        headers = await auth_headers(session, user)
         data = (await _preview(client, headers, kind="full_sell", portfolio_id=portfolio.id)).json()
         out = await _confirm(client, headers, data["batch_token"])
         assert out.status_code == 200
@@ -487,18 +491,33 @@ class TestOldPathsAndSettings:
         assert resp.status_code == 400 and resp.json()["code"] == "PREVIEW_REQUIRED"
         assert BROKER.calls == []
 
-    async def test_trading_settings_need_step_up(self, client, session):
-        user = await _user(session, live_trading_enabled=False)
-        plain = await auth_headers(session, user)
-        resp = await client.put("/users/me/trading", json={"live_trading_enabled": True}, headers=plain)
+    async def test_users_cant_switch_live_trading_themselves(self, client, session):
+        user = await _user(session)
+        headers = await auth_headers(session, user)
+        resp = await client.put("/users/me/trading", json={"live_trading_enabled": False}, headers=headers)
         assert resp.status_code == 403
-        stepped = await auth_headers(session, user, step_up=True)
-        resp = await client.put("/users/me/trading", json={"live_trading_enabled": True}, headers=stepped)
-        assert resp.status_code == 200 and resp.json()["live_trading_enabled"] is True
+        same = await client.put("/users/me/trading", json={"live_trading_enabled": True}, headers=headers)
+        assert same.status_code == 200 and same.json()["live_trading_enabled"] is True
+
+    async def test_live_trading_is_on_by_default_and_only_site_admins_change_it(self, client, session):
+        from app.models.UserModel import User, UserRole
+        user = User(email=f"{uuid.uuid4().hex[:8]}@twintrades.dev", username=f"d{uuid.uuid4().hex[:8]}",
+                    password_hash="x")
+        session.add(user)
+        await session.commit()
+        assert user.live_trading_enabled is True
+        admin = await auth_headers(session, await _user(session, role=UserRole.admin))
+        resp = await client.patch(f"/admin/users/{user.id}", json={"live_trading_enabled": False}, headers=admin)
+        assert resp.status_code == 403
+        site = await auth_headers(session, await _user(session, role=UserRole.ultimate_admin))
+        resp = await client.patch(f"/admin/users/{user.id}", json={"live_trading_enabled": False}, headers=site)
+        assert resp.status_code == 200
+        body = (await client.get("/users/me/trading", headers=await auth_headers(session, user))).json()
+        assert body["live_trading_enabled"] is False
 
     async def test_limits_are_not_settings(self, client, session):
         user = await _user(session)
-        headers = await auth_headers(session, user, step_up=True)
+        headers = await auth_headers(session, user)
         resp = await client.put("/users/me/trading", json={"per_order_limit": "30000"}, headers=headers)
         assert resp.status_code == 422
         body = (await client.get("/users/me/trading", headers=headers)).json()
@@ -537,7 +556,7 @@ class TestDisconnect:
     async def test_disconnect_revokes(self, client, session):
         user = await _user(session)
         conn = await _connection(session, user)
-        headers = await auth_headers(session, user, step_up=True)
+        headers = await auth_headers(session, user)
         resp = await client.delete(f"/brokerages/connections/{conn.id}", headers=headers)
         assert resp.status_code in (200, 204), resp.text
         await session.refresh(conn)
@@ -546,7 +565,7 @@ class TestDisconnect:
     async def test_other_users_connection_is_not_found(self, client, session):
         owner, intruder = await _user(session), await _user(session)
         conn = await _connection(session, owner)
-        headers = await auth_headers(session, intruder, step_up=True)
+        headers = await auth_headers(session, intruder)
         resp = await client.delete(f"/brokerages/connections/{conn.id}", headers=headers)
         assert resp.status_code == 404
 

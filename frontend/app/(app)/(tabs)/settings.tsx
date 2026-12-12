@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { useQuery } from '@tanstack/react-query';
 import { logout } from '@/services/auth';
 import { disconnectIAP } from '@/services/iap';
 import { fetchEntitlement } from '@/services/subscription';
+import { BASE_URL } from '@/services/api/client';
 import { useAuthStore } from '@/stores/authStore';
 import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
 import { Screen, SectionLabel } from '@/components/ui/Screen';
@@ -88,7 +90,7 @@ export default function AccountTab() {
             <ListRow
               icon="speedometer-outline"
               title="Trading"
-              subtitle="Live and simulated trading"
+              subtitle={user?.sim_trading_enabled ? 'Live and simulated trading' : 'Live trading'}
               onPress={() => router.push('/(app)/settings/trading')}
             />
           </ListGroup>
@@ -115,6 +117,17 @@ export default function AccountTab() {
             </ListGroup>
           </Reveal>
         )}
+
+        <Reveal delay={265}>
+          <SectionLabel>About</SectionLabel>
+          <ListGroup>
+            <ListRow
+              icon="document-text-outline"
+              title="Privacy policy"
+              onPress={() => WebBrowser.openBrowserAsync(`${BASE_URL}/legal/privacy`).catch(() => undefined)}
+            />
+          </ListGroup>
+        </Reveal>
 
         <Reveal delay={290} style={{ marginTop: spacing.lg }}>
           <ListGroup>

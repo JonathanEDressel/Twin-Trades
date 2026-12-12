@@ -16,12 +16,22 @@ if (Platform.OS !== 'web') {
 
 export async function requestPushPermission(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
+  if (Platform.OS === 'android') {
+    // Android 13+ shows the permission prompt only once a channel exists.
+    await Notifications.setNotificationChannelAsync('default', {
+      name: 'Portfolio updates',
+      importance: Notifications.AndroidImportance.HIGH,
+      lightColor: '#4C93F7',
+    });
+  }
   const { status } = await Notifications.requestPermissionsAsync();
   return status === 'granted';
 }
 
 /** The server talks to APNs directly, so it needs the device's own APNs token
- * (not an Expo push token, which only Expo's push service understands). */
+ * (not an Expo push token, which only Expo's push service understands). Android (FCM)
+ * isn't registered yet: the server has no FCM sender, and an FCM token sent to APNs
+ * would only fail. */
 export async function registerDeviceToken(): Promise<void> {
   if (Platform.OS !== 'ios') return;
   const token = await Notifications.getDevicePushTokenAsync();

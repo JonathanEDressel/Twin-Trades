@@ -24,6 +24,8 @@ interface ListRowProps {
   subtitle?: string;
   icon?: keyof typeof Ionicons.glyphMap;
   iconColor?: string;
+  /** A custom element in the icon's place (e.g. a logo). */
+  leading?: React.ReactNode;
   /** Text on the right (a value or state). */
   value?: string;
   /** Anything on the right instead of value + chevron (a Switch, a Badge). */
@@ -39,6 +41,7 @@ export function ListRow({
   subtitle,
   icon,
   iconColor,
+  leading,
   value,
   trailing,
   onPress,
@@ -48,7 +51,8 @@ export function ListRow({
   const showChevron = chevron ?? (!!onPress && !trailing);
   const content = (
     <View style={styles.row}>
-      {icon ? (
+      {leading ?? null}
+      {!leading && icon ? (
         <View style={[styles.iconWrap, destructive && { backgroundColor: colors.dangerSoft }]}>
           <Ionicons name={icon} size={18} color={destructive ? colors.danger : iconColor ?? colors.textSecondary} />
         </View>

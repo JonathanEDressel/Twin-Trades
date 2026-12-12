@@ -12,7 +12,7 @@ from app.services.ChangeLogService import ChangeLogService
 
 from app.schemas.User import AdminUserUpdatePayload, PaginatedUsersResponse
 from app.schemas.Portfolio import (
-    PortfolioResponse, PortfolioHoldingResponse, PortfolioHoldingHistoryResponse,
+    PortfolioResponse, PortfolioHoldingHistoryResponse, largest_first,
     AdminPortfolioResponse, PaginatedAdminPortfoliosResponse, PaginatedPortfoliosResponse,
 )
 from app.helper.ErrorHandler import ConflictError, NotFoundError, BadRequestError, ForbiddenError
@@ -28,7 +28,7 @@ SELF_LOCKED_FIELDS = {"password", "role", "is_active"}
 # Changing any of these signs the user out everywhere.
 SESSION_ENDING_FIELDS = {"email", "password", "role", "is_active"}
 # Values that are safe to keep in the audit log (no personal data).
-_LOGGED_VALUE_FIELDS = {"role", "is_active", "subscription_exempt", "sim_trading_enabled"}
+_LOGGED_VALUE_FIELDS = {"role", "is_active", "subscription_exempt", "sim_trading_enabled", "live_trading_enabled"}
 
 
 def _describe_user_changes(changes: dict, previous_role: str) -> str:
@@ -54,9 +54,9 @@ class AdminService:
         self.portfolio_db = PortfolioDbContext(session)
         self.changelog = ChangeLogService(session)
 
-    async def list_users(self, page: int, page_size: int, search: str | None = None, sort_by: str = "created_at", sort_order: str = "desc") -> PaginatedUsersResponse:
+    async def list_users(self, page: int, page_size: int, search: str | None = None, sort_by: str = "created_at", sort_order: str = "desc", deleted: bool = False) -> PaginatedUsersResponse:
         from app.schemas.User import AdminUserResponse
-        rows, total = await self.admin_db.find_all_users(page, page_size, search=search, sort_by=sort_by, sort_order=sort_order)
+        rows, total = await self.admin_db.find_all_users(page, page_size, search=search, sort_by=sort_by, sort_order=sort_order, deleted=deleted)
         users = [
             AdminUserResponse(
                 id=row["user"].id,
@@ -68,7 +68,9 @@ class AdminService:
                 is_active=row["user"].is_active,
                 subscription_exempt=row["user"].subscription_exempt,
                 sim_trading_enabled=bool(row["user"].sim_trading_enabled),
+                live_trading_enabled=bool(row["user"].live_trading_enabled),
                 created_at=row["user"].created_at,
+                deleted_at=row["user"].deleted_at,
                 subscription_status=row["subscription_status"],
                 subscription_plan=row["subscription_plan"],
                 portfolio_count=row["portfolio_count"],
@@ -131,6 +133,8 @@ class AdminService:
             return user
 
         if not actor_is_site_admin:
+            if "live_trading_enabled" in changes:
+                raise ForbiddenError("Only a site admin can turn live trading on or off")
             if target_role == "ultimate_admin":
                 raise ForbiddenError("Admins cannot edit site admin accounts")
             if changes.get("role") == "ultimate_admin":
@@ -197,6 +201,8 @@ class AdminService:
             raise NotFoundError("User not found")
         if user.role.value == "ultimate_admin" and await self._count_other_site_admins(user_id) == 0:
             raise BadRequestError("Cannot delete the last site admin account")
+        from app.services.SubscriptionService import SubscriptionService
+        await SubscriptionService(self.session).cancel_google_for_closing_account(user_id)
         await self.user_db.update_by_id(
             user_id,
             deleted_at=datetime.now(timezone.utc),
@@ -230,7 +236,7 @@ class AdminService:
             return_6m=p.return_6m,
             return_1y=p.return_1y,
             return_3y=p.return_3y,
-            holdings=[PortfolioHoldingResponse.model_validate(h) for h in holdings],
+            holdings=largest_first(holdings),
             holding_history=[PortfolioHoldingHistoryResponse.model_validate(h) for h in history],
             user_count=user_count,
             total_invested=total_invested,
@@ -394,6 +400,10 @@ class AdminService:
         if sub is None:
             raise NotFoundError("No active subscription found for this user")
 
+        # A Google subscription is cancelled at Google too, or it would keep billing.
+        from app.services.SubscriptionService import SubscriptionService
+        await SubscriptionService(self.session).cancel_at_store(sub)
+
         sub.status = SubscriptionStatus.cancelled
         sub.cancelled_at = datetime.now(timezone.utc)
         await self.session.flush()
@@ -405,6 +415,8 @@ class AdminService:
             amount=sub.amount_paid,
             currency=sub.currency,
             apple_transaction_id=sub.apple_transaction_id,
+            store=sub.store,
+            google_order_id=sub.google_order_id,
         )
 
         await self.changelog.record(

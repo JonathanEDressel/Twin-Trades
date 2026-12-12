@@ -27,9 +27,29 @@ import {
 } from '@/models/AdminOps';
 import { withSafeIcon } from '@/helpers/safeUrl';
 
-export async function adminFetchUsers(page = 1, pageSize = 20, search?: string, sortBy = 'created_at', sortOrder = 'desc'): Promise<PaginatedUsers> {
-  const { data } = await apiClient.get<PaginatedUsers>(endpoints.adminUsers(page, pageSize, search, sortBy, sortOrder));
+export async function adminFetchUsers(
+  page = 1,
+  pageSize = 20,
+  search?: string,
+  sortBy = 'created_at',
+  sortOrder = 'desc',
+  deleted = false,
+): Promise<PaginatedUsers> {
+  const { data } = await apiClient.get<PaginatedUsers>(
+    endpoints.adminUsers(page, pageSize, search, sortBy, sortOrder, deleted),
+  );
   return data;
+}
+
+/** Everything stored about a user (privacy request); site admins only. */
+export async function adminExportUser(id: number): Promise<Record<string, unknown>> {
+  const { data } = await apiClient.get<Record<string, unknown>>(endpoints.adminUserExport(id));
+  return data;
+}
+
+/** Erase a deleted account's personal data; site admins only. */
+export async function adminEraseUser(id: number): Promise<void> {
+  await apiClient.post(endpoints.adminUserErase(id));
 }
 
 export async function adminUpdateUser(id: number, payload: AdminUserUpdate): Promise<User> {

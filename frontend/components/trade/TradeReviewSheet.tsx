@@ -1,8 +1,9 @@
 import React, { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Animated,
+  KeyboardAvoidingView,
+  Easing,
   Dimensions,
   Modal,
   Platform,
@@ -13,28 +14,34 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { AnimatedPath } from '@/components/ui/AnimatedPath';
 import { Ionicons } from '@expo/vector-icons';
-import { previewTrades, confirmTrades } from '@/services/trade';
+import { previewTrades, confirmTrades, fetchTradeReceipt } from '@/services/trade';
 import { confirmDeviceOwner } from '@/services/biometrics';
 import { DeviceKeyError, readDeviceKey } from '@/services/deviceKey';
 import { ApiError } from '@/services/api/errors';
-import { PreviewRequest, TradePreview, TradeReceipt, PreviewOrder, ReceiptOrder } from '@/models/TradeBatch';
+import { PreviewRequest, TradePreview, TradeReceipt, PreviewOrder } from '@/models/TradeBatch';
 import { SwipeToConfirm } from '@/components/ui/SwipeToConfirm';
 import { PrimaryButton } from '@/components/ui/PrimaryButton';
+import { TextField } from '@/components/ui/TextField';
 import { PressableScale } from '@/components/ui/PressableScale';
 import { Badge, Callout } from '@/components/ui/Card';
+import { Reveal } from '@/components/ui/Reveal';
+import { TickerLogo } from '@/components/ui/TickerLogo';
+import { BrokerLogo } from '@/components/ui/BrokerLogo';
 import { colors, radius, spacing, typography } from '@/helpers/designTokens';
 import { duration, easing, haptic, prefersReducedMotion, NATIVE_DRIVER } from '@/helpers/motion';
 import { formatCurrency } from '@/helpers/formatters';
+
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 type Phase =
   | { name: 'loading' }
   | { name: 'error'; message: string; canRetry: boolean }
   | { name: 'review'; preview: TradePreview; expiresAt: number }
-  | { name: 'placing' }
-  | { name: 'receipt'; receipt: TradeReceipt }
+  | { name: 'placing'; orders: PreviewOrder[]; batchId: number | null }
+  | { name: 'receipt'; receipt: TradeReceipt; orders: PreviewOrder[]; batchId: number | null }
   | { name: 'unknown' };
 
 interface TradeReviewSheetProps {
@@ -53,39 +60,20 @@ interface TradeReviewSheetProps {
 /**
  * Swipe-to-commit (LEGAL.md C). Shows the exact orders the server will send, the
  * checks it ran, and the required disclaimer. Nothing is placed until the user
- * ticks the acknowledgement, passes Face ID / passcode, swipes, and confirms
- * their password (step-up, handled by the API client).
+ * ticks the acknowledgement, passes Face ID / passcode (where the device has one)
+ * and swipes. No password is asked: approving this exact batch is the control.
  */
 const CODE = /^[0-9]{6,8}$/;
-
-/** Text prompt for a brokerage's one-time sign-in code (Alert.prompt is iOS only). */
-function askForCode(): Promise<string | null> {
-  if (Platform.OS !== 'ios') {
-    const value = typeof window !== 'undefined' && typeof window.prompt === 'function'
-      ? window.prompt('Enter the sign-in code from your authenticator app or text message.')
-      : null;
-    return Promise.resolve(value && CODE.test(value.trim()) ? value.trim() : null);
-  }
-  return new Promise((resolve) => {
-    Alert.prompt(
-      'Sign-in code',
-      'Enter the code from your authenticator app or text message.',
-      [
-        { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
-        { text: 'Continue', onPress: (value?: string) => resolve(value && CODE.test(value.trim()) ? value.trim() : null) },
-      ],
-      'plain-text',
-      '',
-      'number-pad',
-    );
-  });
-}
 
 export function TradeReviewSheet({ request, title, header, footer, onClose, onComplete }: TradeReviewSheetProps) {
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
   const [acknowledged, setAcknowledged] = useState(false);
+  const [fillDone, setFillDone] = useState(false);
   const [swipeReset, setSwipeReset] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  // A brokerage's one-time sign-in code, asked for inside the sheet (works on every platform).
+  const [codeAsk, setCodeAsk] = useState<((code: string | null) => void) | null>(null);
+  const askForCode = () => new Promise<string | null>((resolve) => setCodeAsk(() => resolve));
   const [now, setNow] = useState(Date.now());
   const requestRef = useRef(request);
   requestRef.current = request;
@@ -167,7 +155,14 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
         return;
       }
       if (!deviceKey) {
-        setPhase({ name: 'error', message: 'Link this account from this phone first (Settings › Brokerages).', canRetry: false });
+        setPhase({
+          name: 'error',
+          message:
+            Platform.OS === 'android'
+              ? 'Link this account again from this phone (Account › Brokerage accounts). This happens after a new fingerprint or face is added.'
+              : 'Link this account from this phone first (Account › Brokerage accounts).',
+          canRetry: false,
+        });
         return;
       }
     } else {
@@ -179,7 +174,9 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
       }
     }
 
-    setPhase({ name: 'placing' });
+    const placing = { orders: phase.preview.orders, batchId: phase.preview.batch_id ?? null };
+    setFillDone(false);
+    setPhase({ name: 'placing', ...placing });
     try {
       let receipt;
       try {
@@ -196,15 +193,8 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
         }
         receipt = await confirmTrades(token, { deviceKey, code });
       }
-      setPhase({ name: 'receipt', receipt });
+      setPhase({ name: 'receipt', receipt, ...placing });
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'STEP_UP_CANCELLED') {
-        // Refused before anything was claimed: the same review is still good if time remains.
-        setPhase(phase);
-        setNotice('Cancelled. Nothing was sent.');
-        setSwipeReset((n) => n + 1);
-        return;
-      }
       if (e instanceof ApiError && e.serverCode === 'DIRECT_RELINK_REQUIRED') {
         // Robinhood ended the sign-in (nothing was claimed): a fresh review won't help.
         setPhase({
@@ -269,7 +259,11 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
           <View style={styles.handle} />
           <View style={styles.titleRow}>
             <Text style={styles.title} numberOfLines={2} accessibilityRole="header">
-              {phase.name === 'receipt' ? 'Orders sent' : title}
+              {phase.name === 'receipt' && fillDone
+                ? 'Orders sent'
+                : phase.name === 'receipt' || phase.name === 'placing'
+                  ? 'Placing your orders'
+                  : title}
             </Text>
             {phase.name !== 'placing' && (
               <PressableScale onPress={close} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close" style={styles.closeBtn}>
@@ -294,12 +288,19 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
             </View>
           )}
 
-          {phase.name === 'placing' && (
-            <View style={styles.center}>
-              <ActivityIndicator size="large" color={colors.textPrimary} />
-              <Text style={styles.headline}>Sending your orders…</Text>
-              <Text style={styles.muted}>Keep the app open. This can take a few seconds.</Text>
-            </View>
+          {(phase.name === 'placing' || phase.name === 'receipt') && (
+            // One element for both phases, so the sequence carries on when the receipt arrives.
+            <FillingView
+              orders={phase.orders}
+              batchId={phase.batchId}
+              receipt={phase.name === 'receipt' ? phase.receipt : null}
+              onFinished={() => setFillDone(true)}
+              onDone={() => {
+                if (phase.name !== 'receipt') return;
+                const r = phase.receipt;
+                dismiss(() => onComplete(r));
+              }}
+            />
           )}
 
           {phase.name === 'unknown' && (
@@ -314,9 +315,6 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
             </View>
           )}
 
-          {phase.name === 'receipt' && (
-            <ReceiptView receipt={phase.receipt} onDone={() => { const r = phase.receipt; dismiss(() => onComplete(r)); }} />
-          )}
 
           {phase.name === 'review' && (
             <ReviewView
@@ -351,9 +349,61 @@ export function TradeReviewSheet({ request, title, header, footer, onClose, onCo
               }}
             />
           )}
+          {codeAsk && (
+            <CodePrompt
+              onDone={(code) => {
+                const resolve = codeAsk;
+                setCodeAsk(null);
+                resolve(code);
+              }}
+            />
+          )}
         </Animated.View>
       </View>
     </Modal>
+  );
+}
+
+/** The brokerage wants the code from the user's authenticator app or text message. */
+function CodePrompt({ onDone }: { onDone: (code: string | null) => void }) {
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  function submit() {
+    const code = value.trim();
+    if (!CODE.test(code)) {
+      setError('Enter the 6 to 8 digit code.');
+      return;
+    }
+    onDone(code);
+  }
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={styles.codeOverlay}
+      accessibilityViewIsModal
+    >
+      <View style={styles.codeCard}>
+        <Text style={styles.codeTitle} accessibilityRole="header">Sign-in code</Text>
+        <Text style={styles.muted}>Enter the code from your authenticator app or text message.</Text>
+        <TextField
+          label="Code"
+          value={value}
+          onChangeText={(t) => {
+            setValue(t.replace(/[^0-9]/g, '').slice(0, 8));
+            setError(null);
+          }}
+          error={error}
+          keyboardType="number-pad"
+          textContentType="oneTimeCode"
+          autoComplete="one-time-code"
+          autoFocus
+          onSubmitEditing={submit}
+          returnKeyType="done"
+        />
+        <PrimaryButton title="Continue" onPress={submit} style={{ marginTop: spacing.sm }} />
+        <PrimaryButton title="Cancel" variant="ghost" onPress={() => onDone(null)} style={{ marginTop: spacing.xs }} />
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -445,6 +495,15 @@ function ReviewView({
           </View>
         )}
 
+        {accounts.size === 1 && (
+          <View style={styles.accountRow}>
+            <BrokerLogo slug={preview.orders[0]?.brokerage_slug} size={22} />
+            <Text style={styles.account} numberOfLines={1}>
+              In <Text style={styles.accountStrong}>{[...accounts][0]}</Text>
+            </Text>
+          </View>
+        )}
+
         {/* Problems first: they decide whether the swipe is possible. */}
         {(blocking.length > 0 || warnings.length > 0) && (
           <View style={styles.checkList}>
@@ -470,7 +529,6 @@ function ReviewView({
                 />
               ))}
             </View>
-            {accounts.size === 1 && <Text style={styles.account}>From {[...accounts][0]}</Text>}
           </>
         )}
 
@@ -478,9 +536,12 @@ function ReviewView({
           <>
             <Text style={styles.section}>Left out</Text>
             {preview.dropped.map((d, i) => (
-              <Text key={`${d.ticker}-${i}`} style={styles.dropped}>
-                <Text style={styles.droppedTicker}>{d.ticker}</Text> · {d.reason}
-              </Text>
+              <View key={`${d.ticker}-${i}`} style={styles.droppedRow}>
+                <TickerLogo symbol={d.ticker} size={22} />
+                <Text style={[styles.dropped, styles.flexShrink]}>
+                  <Text style={styles.droppedTicker}>{d.ticker}</Text> · {d.reason}
+                </Text>
+              </View>
             ))}
           </>
         )}
@@ -528,7 +589,7 @@ function ReviewView({
       {canConfirm && !expired && (
         <>
           <SwipeToConfirm
-            label={acknowledged ? `Slide to send ${count} ${count === 1 ? 'order' : 'orders'}` : 'Tick the box to continue'}
+            label={acknowledged ? 'Slide to confirm' : 'Tick the box to continue'}
             disabled={!acknowledged}
             onComplete={onSwipe}
             resetKey={swipeReset}
@@ -610,14 +671,24 @@ function ActionTag({ action }: { action: 'buy' | 'sell' }) {
 function OrderRow({ order, showAccount, last }: { order: PreviewOrder; showAccount: boolean; last: boolean }) {
   return (
     <View style={[styles.orderRow, last && styles.orderRowLast]}>
-      <ActionTag action={order.action} />
+      <TickerLogo symbol={order.ticker} size={34} />
       <View style={{ flex: 1 }}>
-        <Text style={styles.ticker}>{order.ticker}</Text>
+        <View style={styles.doneTickerRow}>
+          <Text style={styles.ticker}>{order.ticker}</Text>
+          <ActionTag action={order.action} />
+        </View>
         <Text style={styles.orderMeta} numberOfLines={1}>
           {describeSize(order)}
           {order.est_price !== null ? ` · ~${formatCurrency(order.est_price)}/sh` : ''}
-          {showAccount ? ` · ${order.account_label}` : ''}
         </Text>
+        {showAccount && (
+          <View style={styles.orderAccount}>
+            <BrokerLogo slug={order.brokerage_slug} size={14} />
+            <Text style={styles.orderMeta} numberOfLines={1}>
+              {order.account_label}
+            </Text>
+          </View>
+        )}
       </View>
       <Text style={styles.amount}>~{formatCurrency(order.est_amount)}</Text>
     </View>
@@ -686,44 +757,459 @@ function SuccessCheck({ ok }: { ok: boolean }) {
   );
 }
 
-function ReceiptView({ receipt, onDone }: { receipt: TradeReceipt; onDone: () => void }) {
-  const ok = !receipt.orders.some((o) => o.status === 'failed' || o.status === 'blocked');
+// ── Orders filling ──────────────────────────────────────────────────────────
+// One order at a time, in the order the server places them (sells first, by seq).
+// While /trades/confirm runs, the batch's receipt is polled, so each order resolves
+// when the brokerage has really answered for it; once the confirm returns, its receipt
+// is the final word. Nothing is shown as sent or filled before the server says so, and
+// the next order never comes on stage until the current one has its answer.
+// Real accounts move on as soon as the brokerage answers (after a short minimum, so the
+// result can be read). Simulated orders fill instantly, so they're paced slower on
+// purpose. "Show all" skips the pauses (still in order, still waiting on answers);
+// Reduce Motion shows the list only.
+
+/** Statuses that mean the brokerage has answered for that order (during placement). */
+const ANSWERED = new Set(['submitted', 'filled', 'deferred', 'blocked', 'failed', 'cancelled']);
+const BAD = new Set(['failed', 'blocked']);
+const POLL_MS = 1000;
+
+const STATUS_DETAIL: Record<string, string> = {
+  filled: 'Filled at your brokerage',
+  submitted: 'Accepted by your brokerage',
+  deferred: 'Waiting for sale proceeds to settle',
+  planned: 'Not sent',
+  blocked: 'Not placed',
+  failed: 'Failed at your brokerage',
+  cancelled: 'Cancelled',
+};
+
+/**
+ * Minimum time an order spends being placed, then showing its result (ms). Real orders
+ * usually take longer than `work` anyway: the stage waits for the brokerage's answer.
+ * Simulated ones answer at once, so these pauses are what the user sees: about 1.9 s an
+ * order, shortened for long batches so the whole run stays under about 30 s.
+ */
+function stepTimes(total: number, simulated: boolean) {
+  if (!simulated) return { work: 600, hold: 500 };
+  const per = Math.max(900, Math.min(1900, 30000 / Math.max(total, 1)));
+  return { work: Math.round(per * 0.6), hold: Math.round(per * 0.4) };
+}
+
+function humanReason(reason: string | null): string | null {
+  if (!reason) return null;
+  const text = reason.replace(/_/g, ' ').replace(/:.*/, '');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Polls the batch's receipt while it's being placed; null entries are orders not answered yet. */
+function useLiveStatuses(batchId: number | null, active: boolean) {
+  const [live, setLive] = useState<{ status: string; reason: string | null }[] | null>(null);
+  useEffect(() => {
+    if (!batchId || !active) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      try {
+        const r = await fetchTradeReceipt(batchId);
+        if (!stopped) setLive(r.orders.map((o) => ({ status: o.status, reason: o.reason })));
+      } catch {
+        // Progress only; the confirm's own answer decides what's shown in the end.
+      }
+      if (!stopped) timer = setTimeout(tick, POLL_MS);
+    };
+    timer = setTimeout(tick, POLL_MS / 2);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [batchId, active]);
+  return live;
+}
+
+/** A thin bar: `value` 0–1 fills it. Used instead of segments for very long batches. */
+function ProgressBar({ value }: { value: number }) {
+  const fill = useRef(new Animated.Value(value)).current;
+  useEffect(() => {
+    const anim = Animated.timing(fill, {
+      toValue: value,
+      duration: prefersReducedMotion() ? 1 : 260,
+      easing: easing.out,
+      useNativeDriver: false,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [value]);
+  return (
+    <View style={styles.progressTrack}>
+      <Animated.View
+        style={[styles.progressFill, { width: fill.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]}
+      />
+    </View>
+  );
+}
+
+/** One segment per order: grey waiting, pulsing blue on stage, then its result's colour. */
+function Segments({ tones, current }: { tones: (string | null)[]; current: number }) {
+  const pulse = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (prefersReducedMotion()) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 0.35, duration: 420, useNativeDriver: NATIVE_DRIVER }),
+        Animated.timing(pulse, { toValue: 1, duration: 420, useNativeDriver: NATIVE_DRIVER }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, []);
+  if (tones.length > 40) {
+    return <ProgressBar value={tones.filter(Boolean).length / tones.length} />;
+  }
+  return (
+    <View style={styles.segments}>
+      {tones.map((tone, i) =>
+        i === current && !tone ? (
+          <Animated.View key={i} style={[styles.segment, { backgroundColor: colors.accent, opacity: pulse }]} />
+        ) : (
+          <View key={i} style={[styles.segment, tone ? { backgroundColor: tone } : null]} />
+        ),
+      )}
+    </View>
+  );
+}
+
+const RING = 104;
+const RING_STROKE = 3;
+const RING_R = (RING - RING_STROKE) / 2;
+const RING_LEN = 2 * Math.PI * RING_R;
+
+/** The order on stage: big logo in a spinning ring that closes into its result. */
+function StageCard({
+  order,
+  index,
+  total,
+  status,
+  reason,
+}: {
+  order: PreviewOrder;
+  index: number;
+  total: number;
+  status: string | null;
+  reason: string | null;
+}) {
+  const reduced = prefersReducedMotion();
+  const enter = useRef(new Animated.Value(reduced ? 1 : 0)).current;
+  const spin = useRef(new Animated.Value(0)).current;
+  const close = useRef(new Animated.Value(0)).current;
+  const badge = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (reduced) return;
+    Animated.spring(enter, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 16, bounciness: 6 }).start();
+    const loop = Animated.loop(
+      Animated.timing(spin, { toValue: 1, duration: 900, easing: Easing.linear, useNativeDriver: NATIVE_DRIVER }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, []);
+
+  useEffect(() => {
+    if (status === null) return;
+    if (BAD.has(status)) haptic.error();
+    else haptic.tap();
+    if (reduced) {
+      close.setValue(1);
+      badge.setValue(1);
+      return;
+    }
+    Animated.parallel([
+      Animated.timing(close, { toValue: 1, duration: 260, easing: easing.out, useNativeDriver: false }),
+      Animated.sequence([
+        Animated.delay(120),
+        Animated.spring(badge, { toValue: 1, useNativeDriver: NATIVE_DRIVER, speed: 16, bounciness: 12 }),
+      ]),
+    ]).start();
+  }, [status]);
+
+  const s = status ? RECEIPT_STATUS[status] ?? RECEIPT_STATUS.planned : null;
+  const tone = s?.tone ?? colors.accent;
+  const isBuy = order.action === 'buy';
+  const detail = status
+    ? humanReason(reason) ?? STATUS_DETAIL[status] ?? s?.label
+    : order.simulated
+      ? `Placing with ${order.account_label}…`
+      : `Waiting for ${order.account_label} to answer…`;
+
+  return (
+    <Animated.View
+      style={[
+        styles.stage,
+        {
+          opacity: enter,
+          transform: [
+            { translateX: enter.interpolate({ inputRange: [0, 1], outputRange: [48, 0] }) },
+            { scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) },
+          ],
+        },
+      ]}
+      accessible
+      accessibilityLiveRegion="polite"
+      accessibilityLabel={`Order ${index + 1} of ${total}: ${order.action} ${order.ticker}, ${describeSize(order)}. ${
+        s ? s.label : 'Placing'
+      }`}
+    >
+      <View style={styles.ringWrap}>
+        {status === null ? (
+          <Animated.View
+            style={[
+              StyleSheet.absoluteFill,
+              { transform: [{ rotate: spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] },
+            ]}
+          >
+            <Svg width={RING} height={RING}>
+              <Path
+                d={`M ${RING / 2} ${RING_STROKE / 2} A ${RING_R} ${RING_R} 0 0 1 ${RING - RING_STROKE / 2} ${RING / 2}`}
+                stroke={colors.accent}
+                strokeWidth={RING_STROKE}
+                strokeLinecap="round"
+                fill="none"
+              />
+            </Svg>
+          </Animated.View>
+        ) : (
+          <Svg width={RING} height={RING} style={StyleSheet.absoluteFill}>
+            <AnimatedCircle
+              cx={RING / 2}
+              cy={RING / 2}
+              r={RING_R}
+              stroke={tone}
+              strokeWidth={RING_STROKE}
+              fill="none"
+              strokeDasharray={`${RING_LEN}`}
+              strokeDashoffset={close.interpolate({ inputRange: [0, 1], outputRange: [RING_LEN * 0.75, 0] })}
+              transform={`rotate(-90 ${RING / 2} ${RING / 2})`}
+            />
+          </Svg>
+        )}
+        <TickerLogo symbol={order.ticker} size={72} />
+        {s && (
+          <Animated.View
+            style={[
+              styles.stageBadge,
+              { backgroundColor: tone, opacity: badge, transform: [{ scale: badge }] },
+            ]}
+          >
+            <Ionicons name={BAD.has(status as string) ? 'close' : status === 'deferred' ? 'hourglass' : 'checkmark'} size={16} color={colors.background} />
+          </Animated.View>
+        )}
+      </View>
+      <View style={styles.stageText}>
+        <View style={styles.stageTickerRow}>
+          <Text style={styles.stageTicker}>{order.ticker}</Text>
+          <ActionTag action={order.action} />
+        </View>
+        <Text style={[styles.stageSize, typography.number]}>
+          {isBuy ? 'Buying' : 'Selling'} {describeSize(order)} · ~{formatCurrency(order.est_amount)}
+        </Text>
+        <Text style={[styles.stageStatus, { color: s ? tone : colors.textSecondary }]} numberOfLines={2}>
+          {s ? `${s.label} · ${detail}` : detail}
+        </Text>
+      </View>
+    </Animated.View>
+  );
+}
+
+/** A finished order in the list under the stage. */
+function DoneRow({ order, status, reason, last }: { order: PreviewOrder; status: string; reason: string | null; last: boolean }) {
+  const s = RECEIPT_STATUS[status] ?? RECEIPT_STATUS.planned;
+  return (
+    <Reveal offset={-10}>
+      <View
+        style={[styles.orderRow, last && styles.orderRowLast]}
+        accessible
+        accessibilityLabel={`${order.action} ${order.ticker}, ${s.label}`}
+      >
+        <TickerLogo symbol={order.ticker} size={34} />
+        <View style={{ flex: 1 }}>
+          <View style={styles.doneTickerRow}>
+            <Text style={styles.ticker}>{order.ticker}</Text>
+            <ActionTag action={order.action} />
+          </View>
+          <Text style={styles.orderMeta} numberOfLines={1}>
+            {humanReason(reason) ?? describeSize(order)}
+          </Text>
+        </View>
+        <View style={styles.statusPill}>
+          <Ionicons name={s.icon} size={14} color={s.tone} />
+          <Text style={[styles.statusText, { color: s.tone }]}>{s.label}</Text>
+        </View>
+      </View>
+    </Reveal>
+  );
+}
+
+function FillingView({
+  orders,
+  batchId,
+  receipt,
+  onFinished,
+  onDone,
+}: {
+  orders: PreviewOrder[];
+  batchId: number | null;
+  receipt: TradeReceipt | null;
+  onFinished: () => void;
+  onDone: () => void;
+}) {
+  const total = orders.length;
+  const reduced = prefersReducedMotion();
+  const live = useLiveStatuses(batchId, receipt === null);
+  const [cursor, setCursor] = useState(0);
+  const [resolved, setResolved] = useState(false);
+  const [fast, setFast] = useState(reduced);
+  const stageStart = useRef(Date.now());
+
+  // The latest known answer for each order: the final receipt, else what polling saw.
+  const statusOf = (i: number): string | null => {
+    if (receipt) return receipt.orders[i]?.status ?? 'planned';
+    const l = live?.[i];
+    return l && ANSWERED.has(l.status) ? l.status : null;
+  };
+  const reasonOf = (i: number): string | null =>
+    receipt ? receipt.orders[i]?.reason ?? null : live?.[i]?.reason ?? null;
+
+  const current = cursor < total ? statusOf(cursor) : null;
+  const { work, hold } = stepTimes(total, !!orders[Math.min(cursor, total - 1)]?.simulated);
+
+  // Working → resolved once the server has answered and the order has been on stage long enough.
+  useEffect(() => {
+    if (cursor >= total || resolved || current === null) return;
+    const wait = fast ? 0 : Math.max(0, work - (Date.now() - stageStart.current));
+    const id = setTimeout(() => setResolved(true), wait);
+    return () => clearTimeout(id);
+  }, [cursor, resolved, current, fast]);
+
+  // Resolved → next order after a short hold.
+  useEffect(() => {
+    if (!resolved) return;
+    const id = setTimeout(() => {
+      stageStart.current = Date.now();
+      setResolved(false);
+      setCursor((c) => c + 1);
+    }, fast ? 0 : hold);
+    return () => clearTimeout(id);
+  }, [resolved, fast]);
+
+  const finished = cursor >= total && receipt !== null;
+  useEffect(() => {
+    if (finished) onFinished();
+  }, [finished]);
+  const ok = finished && !receipt!.orders.some((o) => BAD.has(o.status));
+  const tones = orders.map((_, i) => {
+    if (i > cursor || (i === cursor && !resolved)) return null;
+    const st = statusOf(i);
+    return st ? (RECEIPT_STATUS[st] ?? RECEIPT_STATUS.planned).tone : null;
+  });
+
+  // Finished orders: newest first while running, in placement order at the end.
+  const doneIdx = orders.map((_, i) => i).filter((i) => i < cursor);
+  const listed = finished ? doneIdx : [...doneIdx].reverse();
+
   return (
     <>
-      <View style={styles.receiptHead}>
-        <SuccessCheck ok={ok} />
-        <Text style={styles.receiptMessage}>{receipt.message}</Text>
+      <View style={styles.fillHead} accessibilityLiveRegion="polite">
+        {finished ? (
+          <>
+            <SuccessCheck ok={ok} />
+            <Text style={styles.receiptMessage}>{receipt!.message}</Text>
+          </>
+        ) : (
+          <>
+            <Text style={styles.overline}>
+              {cursor < total ? `Order ${cursor + 1} of ${total}` : 'Finishing up'}
+            </Text>
+            <Text style={styles.muted}>Keep the app open while your orders are placed.</Text>
+          </>
+        )}
       </View>
-      <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View style={styles.orderList}>
-          {receipt.orders.map((o: ReceiptOrder, i) => {
-            const s = RECEIPT_STATUS[o.status] ?? RECEIPT_STATUS.planned;
-            return (
-              <View key={`${o.ticker}-${i}`} style={[styles.orderRow, i === receipt.orders.length - 1 && styles.orderRowLast]}>
-                <ActionTag action={o.action} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.ticker}>{o.ticker}</Text>
-                  <Text style={styles.orderMeta}>{o.reason ?? describeSize(o)}</Text>
-                </View>
-                <View style={styles.statusPill}>
-                  <Ionicons name={s.icon} size={14} color={s.tone} />
-                  <Text style={[styles.statusText, { color: s.tone }]}>{s.label}</Text>
-                </View>
-              </View>
-            );
-          })}
+      {total > 0 && <Segments tones={tones} current={resolved ? -1 : cursor} />}
+
+      {!finished && !fast && cursor < total && (
+        <StageCard
+          key={cursor}
+          order={orders[cursor]}
+          index={cursor}
+          total={total}
+          status={resolved ? current : null}
+          reason={resolved ? reasonOf(cursor) : null}
+        />
+      )}
+      {!finished && cursor >= total && (
+        <View style={styles.finishing}>
+          <ActivityIndicator color={colors.textMuted} />
+          <Text style={styles.muted}>Checking the final results…</Text>
         </View>
-        <Text style={styles.receiptNote}>
-          Market orders fill at the brokerage's price, which may differ from these estimates. Final details appear
-          in the Activity tab.
-        </Text>
+      )}
+
+      <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
+        {listed.length > 0 && (
+          <View style={styles.orderList}>
+            {listed.map((i, k) => (
+              <DoneRow
+                key={i}
+                order={orders[i]}
+                status={statusOf(i) ?? 'planned'}
+                reason={reasonOf(i)}
+                last={k === listed.length - 1}
+              />
+            ))}
+          </View>
+        )}
+        {fast && !finished && cursor < total && (
+          <View style={styles.finishing}>
+            <ActivityIndicator color={colors.textMuted} />
+            <Text style={styles.muted}>
+              Waiting on {total - cursor} {total - cursor === 1 ? 'order' : 'orders'}…
+            </Text>
+          </View>
+        )}
+        {finished && (
+          <Text style={styles.receiptNote}>
+            Market orders fill at the brokerage's price, which may differ from these estimates. Final details appear in
+            the Activity tab.
+          </Text>
+        )}
       </ScrollView>
-      <PrimaryButton title="Done" onPress={onDone} style={styles.wide} />
+      {finished ? (
+        <PrimaryButton title="Done" onPress={onDone} style={styles.wide} />
+      ) : (
+        !fast &&
+        total > 1 && (
+          <PrimaryButton title="Show all" variant="ghost" onPress={() => setFast(true)} style={styles.wide} />
+        )
+      )}
     </>
   );
 }
 
 const styles = StyleSheet.create({
+  codeOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: colors.overlay,
+    justifyContent: 'center',
+    padding: spacing.md,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
+  },
+  codeCard: {
+    backgroundColor: colors.surfaceRaised,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    padding: spacing.lg,
+    gap: spacing.sm,
+  },
+  codeTitle: { ...typography.headline, color: colors.textPrimary },
   root: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.overlay },
   sheet: {
@@ -796,7 +1282,10 @@ const styles = StyleSheet.create({
   ticker: { ...typography.callout, fontWeight: '700', color: colors.textPrimary, letterSpacing: 0.3 },
   orderMeta: { ...typography.caption, color: colors.textMuted, marginTop: 1 },
   amount: { ...typography.callout, ...typography.number, fontWeight: '600', color: colors.textPrimary },
-  account: { ...typography.caption, color: colors.textMuted, marginTop: spacing.sm },
+  accountRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.md },
+  orderAccount: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 },
+  account: { ...typography.caption, color: colors.textMuted, flexShrink: 1 },
+  accountStrong: { color: colors.textPrimary, fontWeight: '600' },
 
   dropped: { ...typography.caption, color: colors.textMuted, paddingVertical: 2 },
   droppedTicker: { fontWeight: '600', color: colors.textPrimary },
@@ -841,7 +1330,52 @@ const styles = StyleSheet.create({
   timer: { ...typography.caption, ...typography.number, color: colors.textMuted, textAlign: 'center', marginTop: spacing.sm },
   expiredBox: { alignItems: 'center', gap: spacing.xs },
 
-  receiptHead: { alignItems: 'center', gap: spacing.md, marginBottom: spacing.lg },
+  fillHead: { alignItems: 'center', justifyContent: 'center', gap: spacing.xs, marginBottom: spacing.md },
+  overline: { ...typography.overline, color: colors.accent },
+  segments: { flexDirection: 'row', gap: 3, marginBottom: spacing.md },
+  segment: { flex: 1, height: 5, borderRadius: 3, backgroundColor: colors.borderStrong },
+  stage: {
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.lg,
+    paddingHorizontal: spacing.md,
+    marginBottom: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  ringWrap: { width: RING, height: RING, alignItems: 'center', justifyContent: 'center' },
+  stageBadge: {
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 3,
+    borderColor: colors.surfaceRaised,
+  },
+  stageText: { alignItems: 'center', gap: 4 },
+  stageTickerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  stageTicker: { ...typography.title, color: colors.textPrimary },
+  stageSize: { ...typography.callout, color: colors.textSecondary },
+  stageStatus: { ...typography.callout, fontWeight: '600', textAlign: 'center', marginTop: 2 },
+  finishing: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingVertical: spacing.md },
+  doneTickerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  droppedRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 2 },
+  flexShrink: { flexShrink: 1 },
+  progressTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.surfacePressed,
+    overflow: 'hidden',
+    marginBottom: spacing.md,
+  },
+  progressFill: { height: 4, borderRadius: 2, backgroundColor: colors.success },
+  sendingDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent },
   successCircle: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center' },
   receiptMessage: { ...typography.body, color: colors.textPrimary, textAlign: 'center', lineHeight: 22 },
   statusPill: { flexDirection: 'row', alignItems: 'center', gap: 4 },

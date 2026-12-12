@@ -5,7 +5,7 @@ from app.controllers.SubscriptionDbContext import SubscriptionDbContext
 from app.controllers.TradeDbContext import TradeDbContext
 from app.controllers.BrokerageDbContext import BrokerageDbContext
 from app.models.PortfolioModel import Portfolio, UserPortfolio
-from app.schemas.Portfolio import PortfolioResponse, PortfolioHoldingResponse, MarketplaceResponse
+from app.schemas.Portfolio import PortfolioResponse, MarketplaceResponse, largest_first
 from app.helper.ErrorHandler import AppError, NotFoundError, ForbiddenError, ConflictError
 from app.services.CongressService import TrackerService
 
@@ -34,7 +34,7 @@ class PortfolioService:
             return_6m=portfolio.return_6m,
             return_1y=portfolio.return_1y,
             return_3y=portfolio.return_3y,
-            holdings=[PortfolioHoldingResponse.model_validate(h) for h in holdings],
+            holdings=largest_first(holdings),
             created_at=portfolio.created_at,
             user_count=user_count,
             source=portfolio.source.value if portfolio.source else "curated",
@@ -117,13 +117,11 @@ class PortfolioService:
                 select(func.coalesce(func.sum(MembershipPosition.cost_basis), 0), func.count(MembershipPosition.id))
                 .where(MembershipPosition.membership_id == membership.id, MembershipPosition.units > 0)
             )).one()
-            label = None
-            if conn is not None:
-                label = " ".join(p for p in (conn.brokerage_name or conn.brokerage_slug.title(), conn.account_name,
-                                             conn.account_number_masked) if p)
             copies.append(MyCopyResponse(
                 membership_id=membership.id, brokerage_connection_id=membership.brokerage_connection_id,
-                account_label=label, allocated_amount=membership.allocated_amount, cost_basis=Decimal(basis),
+                brokerage_slug=conn.brokerage_slug if conn is not None else None,
+                account_label=conn.label() if conn is not None else None,
+                allocated_amount=membership.allocated_amount, cost_basis=Decimal(basis),
                 positions=count, joined_at=membership.joined_at,
             ))
         return copies
@@ -170,14 +168,17 @@ class PortfolioService:
         await self.session.commit()
         return {"trades_queued": 0}
 
-    async def leave(self, user_id: int, portfolio_id: int) -> None:
-        existing = await self.portfolio_db.find_user_portfolio(user_id, portfolio_id)
-        if existing is None:
+    async def leave(self, user_id: int, portfolio_id: int, membership_id: int | None = None) -> None:
+        """Stop following without selling: the shares stay in the account. With a membership,
+        only that copy (one account); otherwise every copy. Selling goes through a full_sell
+        preview and a swiped confirmation instead."""
+        copies = await self.portfolio_db.find_active_memberships(user_id, portfolio_id)
+        if membership_id is not None:
+            copies = [c for c in copies if c.id == membership_id]
+        if not copies:
             raise NotFoundError("Not a member of this portfolio")
 
-        # Stop following without selling: the shares stay in the account.
-        # Selling goes through a full_sell preview and a swiped confirmation.
         from app.services.OrderGateway import cancel_open_orders
-        await self.portfolio_db.set_user_portfolio_left_at(user_id, portfolio_id)
-        await cancel_open_orders(self.session, user_id, portfolio_id)
+        await self.portfolio_db.set_user_portfolio_left_at(user_id, portfolio_id, membership_id)
+        await cancel_open_orders(self.session, user_id, portfolio_id, membership_id=membership_id)
         await self.session.commit()

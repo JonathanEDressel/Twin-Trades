@@ -5,8 +5,10 @@ import {
   KeepPortfoliosResult,
   PaginatedBillingHistoryResponse,
   PlanOption,
+  StoreAccountToken,
   Subscription,
   VerifyApplePayload,
+  VerifyGooglePayload,
 } from '@/models/Subscription';
 
 export async function fetchPlans(): Promise<PlanOption[]> {
@@ -34,6 +36,16 @@ export async function fetchSubscriptionStatus(): Promise<Subscription | null> {
 
 export async function verifyApplePurchase(payload: VerifyApplePayload): Promise<Subscription> {
   const { data } = await apiClient.post<Subscription>(endpoints.verifyApple(), payload);
+  return data;
+}
+
+export async function verifyGooglePurchase(payload: VerifyGooglePayload): Promise<Subscription> {
+  const { data } = await apiClient.post<Subscription>(endpoints.verifyGoogle(), payload);
+  return data;
+}
+
+export async function fetchStoreAccountToken(): Promise<StoreAccountToken> {
+  const { data } = await apiClient.get<StoreAccountToken>(endpoints.storeAccountToken());
   return data;
 }
 

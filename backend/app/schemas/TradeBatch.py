@@ -41,7 +41,7 @@ class PreviewPayload(BaseModel):
                 raise ValueError("rebalance_event_id is required")
         elif self.kind == "full_sell" and self.portfolio_id is None:
             raise ValueError("portfolio_id is required")
-        elif self.kind in ("add_funds", "withdraw") and (self.portfolio_id is None or self.amount is None):
+        elif self.kind == "add_funds" and (self.portfolio_id is None or self.amount is None):
             raise ValueError("portfolio_id and amount are required")
         return self
 
@@ -64,6 +64,10 @@ class PreviewOrder(BaseModel):
     est_price: Decimal | None
     est_amount: Decimal
     account_label: str
+    # The simulated (test) broker: no real money, fills at once. The app paces its fill
+    # animation slower; real orders move on only when the brokerage has answered.
+    simulated: bool = False
+    brokerage_slug: str | None = None     # for the broker's logo
 
 
 class PreviewCheck(BaseModel):
@@ -79,6 +83,8 @@ class TradePreviewResponse(BaseModel):
     portfolio_id: int | None
     portfolio_name: str | None
     batch_token: str | None             # None when a blocking check failed
+    # The batch's id (with a token): the app polls its receipt while it's placed, to show progress.
+    batch_id: int | None = None
     expires_in: int
     orders: list[PreviewOrder]
     checks: list[PreviewCheck]

@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Follow a Portfolio</title>
+<meta name="claude:search" content="A flow diagram of how a user follows an investment portfolio in a mobile trading app, from finding it to the order receipt. Eight numbered steps run down a line, with side branches for linking a brokerage, buying a plan, fixing a blocked preview and a failed start. A process map or flowchart in a dark app style.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical flow for the team
+   IDEA the app's own screen: near-black, blue for actions, teal for success
+   PICTURE one route of eight numbered stations with branches to the right
+   COLOUR app ground, ink, blue accent, teal done, amber for detours, red for failure
+   TYPE Inter throughout
+   LAYOUT title and one-line finding, then the diagram full width; scrolls sideways on a phone */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#07090D);--panel:light-dark(#f3f6fa,#0F131A);--ink:light-dark(#0b1220,#F3F5F8);--muted:light-dark(#566070,#7E8796);--line:light-dark(#c9d1dc,#2A3140);--blue:#4C93F7;--teal:light-dark(#0e9f7a,#25D7A9);--amber:light-dark(#b97800,#F5B544);--red:light-dark(#d63b3b,#FF6262)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,48px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,5vw,44px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+.lede{color:var(--muted);margin:0 0 24px;max-width:66ch}
+.scroll{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+svg{display:block;width:100%;min-width:700px;height:auto}
+svg text{font-family:Inter,system-ui,sans-serif;fill:var(--ink)}
+.box{fill:var(--bg);stroke:var(--line);stroke-width:1.2}
+.t{font-size:15px;font-weight:700}
+.s{font-size:12.5px;fill:var(--muted)}
+.spine{stroke:var(--blue);stroke-width:4}
+.num{fill:var(--blue)}
+.numt{fill:#fff;font-size:13px;font-weight:700}
+.done .num{fill:var(--teal)}
+.side{fill:var(--bg);stroke-width:1.4}
+.amber{stroke:var(--amber)}
+.red{stroke:var(--red)}
+.go{stroke:var(--muted);stroke-width:1.4;fill:none}
+.back{stroke:var(--muted);stroke-width:1.4;fill:none;stroke-dasharray:4 4}
+.lbl{font-size:12px;fill:var(--muted)}
+figcaption{color:var(--muted);font-size:14px;margin-top:12px}
+ul{margin:20px 0 0;padding-left:20px;max-width:75ch}
+li{margin:4px 0}
+code{font-size:14px;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main class="band">
+<h1>Follow a portfolio</h1>
+<p class="lede">Eight steps from finding a portfolio to its receipt. Nothing is bought until the user approves the exact orders and slides to confirm.</p>
+
+<figure style="margin:0">
+<div class="scroll">
+<svg viewBox="0 0 760 920" role="img" aria-label="Follow a portfolio: find it, pick a brokerage account, enter an amount, have a plan, preview the orders, approve and slide, orders are placed, receipt. Branches: buy a plan, link a brokerage, fix a blocked check, and a start where nothing filled closes the copy.">
+<defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+</defs>
+<g style="color:var(--muted)" id="flow"></g>
+</svg>
+</div>
+<figcaption>Solid arrows leave the main route; dashed arrows rejoin it. Screens: <code>join/[id].tsx</code> and <code>TradeReviewSheet.tsx</code>.</figcaption>
+</figure>
+
+<ul>
+<li>Already subscribed or exempt: step 4 is skipped. The plan comes after the account and amount, so nobody pays before their brokerage links; buying it opens the order review straight away.</li>
+<li>One copy per brokerage account. Read-only accounts, and accounts already copying this portfolio, can't be picked. Simulated accounts show only with simulated trading on.</li>
+<li>The preview token lasts 120 seconds. The copy (<code>user_portfolios</code>) is created at confirm, not at preview.</li>
+</ul>
+</main>
+<script>
+{
+const steps=[
+  ["Find a portfolio","Explore tab or Home, then Follow"],
+  ["Pick a brokerage account","Robinhood, Fidelity or Simulated"],
+  ["Enter an amount","At least the minimum, $100 by default"],
+  ["Have a plan","Active, grace, or cancelled but not ended"],
+  ["Preview the orders","POST /trades/preview, kind initial_buy"],
+  ["Approve","Tick, Face ID or fingerprint, slide to confirm"],
+  ["Orders placed","POST /trades/confirm: copy created, then sells, then buys"],
+  ["Receipt","Each order resolves; the portfolio opens"]
+];
+const side={
+  1:["amber","No account linked","Link Robinhood or Fidelity","Accept notice; login sealed to this phone","linked"],
+  3:["amber","No plan","Buy monthly, annual or lifetime","App Store or Google Play, server verifies","verified"],
+  4:["amber","A check blocks","Fix it, then preview again","Buying power, live trading off, prices","retry"],
+  7:["red","Nothing filled","The new copy is closed","Amount reset to $0; nothing kept",""]
+};
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const X=70,W=340,H=70,GAP=40,TOP=20,SX=490,SW=250;
+let out=`<line class="spine" x1="40" y1="${TOP+H/2}" x2="40" y2="${TOP+(steps.length-1)*(H+GAP)+H/2}"/>`;
+steps.forEach(([t,s],i)=>{
+  const y=TOP+i*(H+GAP),cy=y+H/2,last=i===steps.length-1;
+  if(!last) out+=`<line class="go" x1="${X+W/2}" y1="${y+H}" x2="${X+W/2}" y2="${y+H+GAP-2}" marker-end="url(#ar)"/>`;
+  out+=`<g class="${last?'done':''}"><rect class="box" x="${X}" y="${y}" width="${W}" height="${H}" rx="12"/>
+  <circle class="num" cx="40" cy="${cy}" r="15"/><text class="numt" x="40" y="${cy+4.5}" text-anchor="middle">${i+1}</text>
+  <text class="t" x="${X+18}" y="${y+29}">${esc(t)}</text><text class="s" x="${X+18}" y="${y+51}">${esc(s)}</text></g>`;
+  const b=side[i];
+  if(b){
+    const [tone,why,bt,bs,back]=b;
+    out+=`<rect class="side ${tone}" x="${SX}" y="${y}" width="${SW}" height="${H}" rx="12"/>
+    <text class="t" x="${SX+16}" y="${y+29}">${esc(bt)}</text><text class="s" x="${SX+16}" y="${y+51}">${esc(bs)}</text>
+    <line class="go" x1="${X+W}" y1="${y+22}" x2="${SX-2}" y2="${y+22}" marker-end="url(#ar)"/>
+    <text class="lbl" x="${(X+W+SX)/2}" y="${y+15}" text-anchor="middle">${esc(why)}</text>`;
+    if(back) out+=`<line class="back" x1="${SX}" y1="${y+50}" x2="${X+W+2}" y2="${y+50}" marker-end="url(#ar)"/>
+    <text class="lbl" x="${(X+W+SX)/2}" y="${y+66}" text-anchor="middle">${esc(back)}</text>`;
+  }
+});
+document.getElementById("flow").innerHTML=out;
+}
+</script>
+</body>
+</html>

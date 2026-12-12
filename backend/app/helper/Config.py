@@ -46,6 +46,20 @@ class Settings(BaseSettings):
     # The app's numeric Apple ID; required by Apple to verify production data.
     APPLE_APP_APPLE_ID: str = ""
 
+    # Google Play Billing (docs/GOOGLE_PLAY.md)
+    GOOGLE_PLAY_PACKAGE_NAME: str = "com.twintrades.app"
+    # Service account JSON with access to the Play Developer API (View financial
+    # data + Manage orders and subscriptions). Empty/missing = Google purchases refused.
+    GOOGLE_SERVICE_ACCOUNT_FILE: str = "secrets/google-play-service-account.json"
+    # Pub/Sub push subscription for real-time developer notifications: the OIDC
+    # token's audience and the service account Pub/Sub signs it as.
+    GOOGLE_PUBSUB_AUDIENCE: str = ""
+    GOOGLE_PUBSUB_SERVICE_ACCOUNT: str = ""
+
+    # Public legal pages (/legal/privacy, /legal/delete-account)
+    COMPANY_LEGAL_NAME: str = "Twin Trades"
+    PRIVACY_CONTACT_EMAIL: str = "privacy@twintrades.com"
+
     # APNs
     APNS_KEY_ID: str = ""
     APNS_TEAM_ID: str = ""
@@ -128,6 +142,11 @@ class Settings(BaseSettings):
     ALPACA_DATA_SECRET_KEY: str = ""
     ALPACA_DATA_FEED: str = "iex"         # iex (free) | sip (paid, all exchanges)
 
+    # Company logos by ticker (app/prices/Logos.py), served by /tickers/{symbol}/logo.
+    # "auto" uses Financial Modeling Prep's keyless images outside production only; until a
+    # licensed source is added, production serves none and the app shows letter monograms.
+    LOGO_PROVIDER: str = "auto"           # auto | fmp | none
+
     # AWS S3
     S3_BUCKET: str = ""
     AWS_ACCESS_KEY_ID: str = ""
@@ -140,6 +159,21 @@ class Settings(BaseSettings):
     # Comma-separated IPs of the reverse proxies / load balancers in front of the
     # API. X-Forwarded-For is trusted ONLY from these; empty means never.
     TRUSTED_PROXY_IPS: str = ""
+
+    # Security alerts (app/jobs/SecurityAlerts.py): every 5 minutes, admins are
+    # emailed when failed logins spike (logged as security_alert either way).
+    SECURITY_ALERTS_ENABLED: bool = True
+    SECURITY_ALERT_IP_FAILURES: int = 20        # failed logins from one IP in 5 minutes
+    SECURITY_ALERT_ACCOUNT_FAILURES: int = 10   # failed logins against one account in 5 minutes
+
+    # Backups (scripts/backup_db.py, scripts/restore_db.py; docs/RECOVERY.md)
+    BACKUP_DIR: str = "backups"
+    BACKUP_KEEP: int = 14
+    BACKUP_S3_BUCKET: str = ""
+    BACKUP_S3_PREFIX: str = "db/"
+    BACKUP_S3_ENDPOINT: str = ""            # e.g. Cloudflare R2's https://<account>.r2.cloudflarestorage.com
+    MYSQL_BIN: str = ""                     # folder with mysqldump/mysql if not on PATH
+    MYSQL_DOCKER_CONTAINER: str = ""        # run them inside this container instead (local dev)
 
     # App runtime
     ENV: str = "development"
@@ -171,6 +205,8 @@ def settings_problems(s: "Settings") -> list[str]:
             problems.append("PASSWORD_PEPPER must be at least 32 random characters")
         if s.PRICE_PROVIDER.lower() == "yahoo":
             problems.append("PRICE_PROVIDER=yahoo isn't licensed for commercial use; use alpaca in production")
+        if s.LOGO_PROVIDER.lower() == "fmp":
+            problems.append("LOGO_PROVIDER=fmp isn't licensed for commercial use; use none (or a licensed source) in production")
     return problems
 
 
@@ -183,11 +219,25 @@ def production_warnings(s: "Settings") -> list[str]:
         if not s.KMS_KEY_ID:
             warnings.append("KMS_KEY_ID is not set: user data keys are wrapped by a key in the environment")
         if s.RATE_LIMIT_STORAGE_URI.startswith("memory://"):
-            warnings.append("RATE_LIMIT_STORAGE_URI is memory://: limits are per worker, not shared")
+            warnings.append(
+                "RATE_LIMIT_STORAGE_URI is memory://: each worker counts on its own and a restart "
+                "forgets, so every limit is effectively multiplied; set redis://host:6379/0"
+            )
         if not s.TRUSTED_PROXY_IPS:
             warnings.append("TRUSTED_PROXY_IPS is empty: behind a proxy every client shares one rate limit")
         if s.SEC13F_FETCH_ENABLED and "@" not in s.SEC_USER_AGENT:
             warnings.append("SEC_USER_AGENT has no contact email: SEC EDGAR will refuse 13F requests")
+        from pathlib import Path
+        if not Path(s.GOOGLE_SERVICE_ACCOUNT_FILE).is_file():
+            warnings.append("GOOGLE_SERVICE_ACCOUNT_FILE is missing: Google Play purchases can't be verified")
+        if not (s.GOOGLE_PUBSUB_AUDIENCE and s.GOOGLE_PUBSUB_SERVICE_ACCOUNT):
+            warnings.append("GOOGLE_PUBSUB_AUDIENCE/GOOGLE_PUBSUB_SERVICE_ACCOUNT not set: "
+                            "Google Play notifications are refused (renewals and refunds only via the daily sync)")
+        direct_on = s.ROBINHOOD_DIRECT_ENABLED or s.FIDELITY_DIRECT_ENABLED
+        has_alpaca = bool(s.ALPACA_DATA_KEY_ID and s.ALPACA_DATA_SECRET_KEY)
+        if direct_on and (not has_alpaca or s.PRICE_PROVIDER.lower() == "none"):
+            warnings.append("No price provider (ALPACA_DATA_KEY_ID/ALPACA_DATA_SECRET_KEY): Robinhood and Fidelity "
+                            "reviews will fail with PRICES_UNAVAILABLE")
     return warnings
 
 

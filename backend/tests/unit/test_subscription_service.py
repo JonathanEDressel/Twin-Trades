@@ -61,6 +61,7 @@ class TestVerifyAppleTransaction:
             MockSubDb.return_value.find_by_original_transaction = AsyncMock(return_value=None)
             MockSubDb.return_value.find_by_transaction_id = AsyncMock(return_value=None)
             MockSubDb.return_value.upsert_by_transaction_id = AsyncMock(return_value=mock_sub)
+            MockSubDb.return_value.has_billing_event_for = AsyncMock(return_value=False)
             MockSubDb.return_value.insert_billing_event = AsyncMock()
 
             result = await SubscriptionService(session).verify_apple_transaction(
@@ -103,6 +104,7 @@ class TestVerifyAppleTransaction:
             MockSubDb.return_value.find_by_original_transaction = AsyncMock(return_value=None)
             MockSubDb.return_value.find_by_transaction_id = AsyncMock(return_value=None)
             MockSubDb.return_value.upsert_by_transaction_id = AsyncMock(return_value=mock_sub)
+            MockSubDb.return_value.has_billing_event_for = AsyncMock(return_value=False)
             MockSubDb.return_value.insert_billing_event = AsyncMock()
 
             await SubscriptionService(session).verify_apple_transaction(

@@ -3,7 +3,7 @@
 Flow (LEGAL.md C, "the Confirmation gate"):
 
     preview  -> TradeBatch(status=previewed) + TradeBatchOrder rows, single-use token
-    confirm  -> UserConfirmation (step-up jti, payload hash) + batch confirmed
+    confirm  -> UserConfirmation (access-token jti, payload hash) + batch confirmed
     execute  -> OrderGateway places exactly the previewed orders, nothing else
 
 OrderGateway is the only code that may call an adapter's place_order, and it
@@ -129,7 +129,7 @@ class UserConfirmation(Base):
     batch_id = Column(Integer, ForeignKey("trade_batches.id", ondelete="CASCADE"), nullable=False, unique=True)
     confirmed_at = Column(DateTime(timezone=True), default=_now, nullable=False)
     payload_hash = Column(String(64), nullable=False)
-    step_up_jti = Column(String(64), nullable=False)
+    step_up_jti = Column(String(64), nullable=False)  # now the confirming access token's jti
     session_id = Column(String(64), nullable=False)
     disclaimer_version = Column(String(32), nullable=False)
     ip_address = Column(String(45), nullable=True)

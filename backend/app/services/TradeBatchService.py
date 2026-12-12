@@ -3,7 +3,7 @@
 preview_*  -> computes the exact orders, runs the safety checks, stores a
               TradeBatch with a single-use token (valid PREVIEW_SECONDS) and
               returns what the user will approve.
-confirm    -> needs the token, a step-up token and the acknowledgement; writes
+confirm    -> needs the token and the acknowledgement; writes
               the UserConfirmation and hands the batch to OrderGateway, which
               places exactly those orders.
 """
@@ -38,7 +38,7 @@ PREVIEW_SECONDS = 120
 ZERO = Decimal("0")
 
 REASON_TEXT = {
-    "live_trading_off": "Live trading is off. Turn it on in Settings › Trading.",
+    "live_trading_off": "Live trading is turned off for your account. Contact support to turn it back on.",
     "sim_trading_off": "Simulated trading is off for your account.",
     "left_portfolio": "You stopped following this portfolio.",
     "account_closed": "This account is closed.",
@@ -79,13 +79,12 @@ def _money(value: Decimal) -> str:
 
 
 def _account_label(conn: BrokerageConnection) -> str:
-    parts = [conn.brokerage_name or conn.brokerage_slug.title()]
-    if conn.account_name:
-        parts.append(conn.account_name)
-    if conn.account_number_masked:
-        parts.append(conn.account_number_masked)
-    return " ".join(parts)
+    return conn.label()
 
+
+
+WITHDRAW_REFUSED = ("Taking money out of part of a portfolio isn't offered. To take your money out, "
+                    "delete the portfolio and choose to sell its positions.")
 
 class _Leg:
     """One brokerage account's share of a batch."""
@@ -153,31 +152,6 @@ class TradeBatchService:
                                          brokerage_connection_id=connection.id, amount=amount,
                                          membership_id=membership.id)
 
-    async def preview_withdraw(self, user: User, portfolio_id: int, connection_id: int | None,
-                               amount: Decimal) -> TradePreviewResponse:
-        """Sells raising about `amount` from one copy's own shares. The cash stays in the
-        brokerage account; nothing is transferred out."""
-        if amount < AppSettings.MIN_CHANGE:
-            raise AppError(400, f"The smallest amount to withdraw is {_money(AppSettings.MIN_CHANGE)}.",
-                           code="BELOW_MINIMUM")
-        portfolio = await self._portfolio(portfolio_id)
-        membership, connection = await self._copy(user.id, portfolio_id, connection_id)
-        positions = await self._positions(membership.id)
-        if not positions:
-            raise BadRequestError("This copy doesn't hold any shares yet")
-        weights = await self._live_weights(portfolio_id, required=False)
-        adapter = BrokerageFactory.get(connection.brokerage_slug)
-        creds = await build_creds(self.session, connection)
-        prices = await self._prices(adapter, creds, sorted(set(weights) | set(positions)))
-        value = OrderPlanning.copy_value(positions, prices)
-        if amount >= value * Decimal("0.95"):
-            raise AppError(400, f"This copy is worth about {_money(value)}. To take out (nearly) all of it, "
-                                "use Sell all instead.", code="WITHDRAW_ALL")
-        plan = OrderPlanning.plan_withdraw(weights, positions, prices, amount, adapter.SUPPORTS_FRACTIONAL)
-        return await self._store_preview(user, TradeBatchKind.withdraw, portfolio, [_Leg(connection, membership.id, plan)],
-                                         brokerage_connection_id=connection.id, amount=amount,
-                                         membership_id=membership.id)
-
     async def preview_rebalance(self, user: User, event_id: int) -> TradePreviewResponse:
         from app.controllers.RebalanceDbContext import RebalanceDbContext
         rebalance_db = RebalanceDbContext(self.session)
@@ -237,8 +211,13 @@ class TradeBatchService:
         return await self._store_preview(user, TradeBatchKind.rebalance, portfolio, legs,
                                          rebalance_event_id=event_id, extra_checks=extra)
 
-    async def preview_full_sell(self, user: User, portfolio_id: int) -> TradePreviewResponse:
+    async def preview_full_sell(self, user: User, portfolio_id: int,
+                                connection_id: int | None = None) -> TradePreviewResponse:
+        """Sell what a copy holds and close it once every sale fills. With an account, only
+        that account's copy (deleting a portfolio from one account); without, every copy."""
         memberships = await self._memberships(user.id, portfolio_id)
+        if connection_id is not None:
+            memberships = [m for m in memberships if m.brokerage_connection_id == connection_id]
         if not memberships:
             raise NotFoundError("You don't copy this portfolio")
         portfolio = await self._portfolio(portfolio_id)
@@ -297,6 +276,9 @@ class TradeBatchService:
         )).scalar_one_or_none()
         if batch is None:
             raise NotFoundError("This review was not found. Review the trades again.")
+        if batch.kind == TradeBatchKind.withdraw:
+            # Withdrawing part of a copy was removed; a review made before that never goes out.
+            raise AppError(400, WITHDRAW_REFUSED, code="WITHDRAW_NOT_ALLOWED")
         # The plan may have changed since the preview (or two previews raced for one slot).
         if batch.kind in (TradeBatchKind.initial_buy, TradeBatchKind.add_funds):
             from app.services.EntitlementService import EntitlementService
@@ -347,19 +329,15 @@ class TradeBatchService:
                 for order in orders:
                     order.membership_id = membership.id
                 self._contribution(user.id, membership.id, batch, ContributionKind.start)
-            elif batch.kind in (TradeBatchKind.add_funds, TradeBatchKind.withdraw):
+            elif batch.kind == TradeBatchKind.add_funds:
                 membership = await self.session.get(UserPortfolio, batch.membership_id) if batch.membership_id else None
                 if membership is None or membership.left_at is not None:
                     await self.session.rollback()
                     raise AppError(409, "This copy of the portfolio was closed. Review the trades again.",
                                    code="BATCH_EXPIRED")
                 current = Decimal(membership.allocated_amount) if membership.allocated_amount is not None else None
-                if batch.kind == TradeBatchKind.add_funds:
-                    membership.allocated_amount = (current or ZERO) + batch.amount
-                    self._contribution(user.id, membership.id, batch, ContributionKind.add)
-                else:
-                    membership.allocated_amount = max(ZERO, current - batch.amount) if current is not None else None
-                    self._contribution(user.id, membership.id, batch, ContributionKind.withdraw)
+                membership.allocated_amount = (current or ZERO) + batch.amount
+                self._contribution(user.id, membership.id, batch, ContributionKind.add)
             self.session.add(UserConfirmation(
                 user_id=user.id,
                 batch_id=batch.id,
@@ -481,6 +459,8 @@ class TradeBatchService:
                         ticker=planned.ticker, action=planned.action, units=planned.units,
                         notional=planned.notional, est_price=planned.est_price,
                         est_amount=planned.est_amount, account_label=_account_label(leg.connection),
+                        simulated=BrokerageFactory.get(leg.connection.brokerage_slug).IS_SIMULATED,
+                        brokerage_slug=leg.connection.brokerage_slug,
                     ))
         for leg in legs:
             dropped += leg.plan.dropped
@@ -490,6 +470,7 @@ class TradeBatchService:
         blocked = any(not c.ok and c.blocking for c in checks)
 
         token = None
+        batch_id = None
         if batch_orders and not blocked:
             token = Security.new_opaque_token()
             batch = TradeBatch(
@@ -511,6 +492,7 @@ class TradeBatchService:
                 order.batch_id = batch.id
                 self.session.add(order)
             await self.session.commit()
+            batch_id = batch.id
 
         total_buy = sum((o.est_amount for o in batch_orders if o.action == "buy"), ZERO)
         total_sell = sum((o.est_amount for o in batch_orders if o.action == "sell"), ZERO)
@@ -519,6 +501,7 @@ class TradeBatchService:
             portfolio_id=portfolio.id,
             portfolio_name=portfolio.name,
             batch_token=token,
+            batch_id=batch_id,
             expires_in=PREVIEW_SECONDS if token else 0,
             orders=preview_orders,
             checks=checks,
@@ -705,6 +688,15 @@ class TradeBatchService:
         return portfolio
 
     async def _create_membership(self, user_id: int, batch: TradeBatch) -> UserPortfolio:
+        """A new copy of the portfolio in this batch's account. One open copy per account (a user
+        may copy the same portfolio in a Roth IRA and a taxable account, not twice in one)."""
+        # Lock the account's row so two reviews for the same account confirmed at once can't
+        # both pass the check below (the second waits, then sees the first copy).
+        await self.session.execute(
+            select(BrokerageConnection.id)
+            .where(BrokerageConnection.id == batch.brokerage_connection_id)
+            .with_for_update()
+        )
         existing = (await self.session.execute(
             select(UserPortfolio).where(
                 UserPortfolio.user_id == user_id, UserPortfolio.portfolio_id == batch.portfolio_id,

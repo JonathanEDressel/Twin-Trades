@@ -8,9 +8,10 @@ interface PrimaryButtonProps extends Omit<TouchableOpacityProps, 'style'> {
   loading?: boolean;
   /**
    * primary: the one main action on a screen (light, high contrast).
-   * secondary: other actions. ghost: low-emphasis text action. danger: destructive.
+   * secondary: other actions. ghost: low-emphasis text action. danger: destructive (soft).
+   * destructive: the final, solid confirm of something destructive (e.g. in a delete sheet).
    */
-  variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+  variant?: 'primary' | 'secondary' | 'danger' | 'destructive' | 'ghost';
   icon?: React.ReactNode;
   style?: ViewStyle;
 }
@@ -19,6 +20,7 @@ const LOOK = {
   primary: { bg: colors.textPrimary, fg: colors.onLight, border: 'transparent' },
   secondary: { bg: colors.surfaceRaised, fg: colors.textPrimary, border: colors.border },
   danger: { bg: colors.dangerSoft, fg: colors.danger, border: 'transparent' },
+  destructive: { bg: colors.danger, fg: '#FFFFFF', border: 'transparent' },
   ghost: { bg: 'transparent', fg: colors.accent, border: 'transparent' },
 } as const;
 
