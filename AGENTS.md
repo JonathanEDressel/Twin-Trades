@@ -24,7 +24,7 @@
 
 ## App Overview
 
-Twin Trades is an iOS and Android mobile app (React Native / Expo) backed by a FastAPI (Python) server. Users subscribe, follow curated investment portfolios managed by admins, and the platform automatically rebalances and executes trades through connected brokerage accounts on their behalf. The core value proposition is: _follow a portfolio → connect your brokerage → trades happen automatically_.
+Twin Trades is an iOS and Android mobile app (React Native / Expo) backed by a FastAPI (Python) server, plus a separate admin web dashboard (`admin/`, Vite + React) for staff. The mobile app has no admin screens. Users subscribe, follow curated investment portfolios managed by admins, and the platform automatically rebalances and executes trades through connected brokerage accounts on their behalf. The core value proposition is: _follow a portfolio → connect your brokerage → trades happen automatically_.
 
 ---
 
@@ -33,6 +33,7 @@ Twin Trades is an iOS and Android mobile app (React Native / Expo) backed by a F
 | Layer | Technology |
 |---|---|
 | Mobile | React Native (Expo Router), TypeScript |
+| Admin dashboard | `admin/`: Vite, React 19, TypeScript, TanStack Query, React Router, Tailwind with shadcn/ui-style components; static site on S3 + CloudFront |
 | State / Data | TanStack Query (`@tanstack/react-query`) |
 | Auth storage | `expo-secure-store` via a keychain service |
 | Backend | FastAPI (Python 3.12), async SQLAlchemy |
@@ -74,7 +75,8 @@ Inherits all `user` permissions, plus:
 - Nobody can change their own password, role or active status through `/admin/users/{id}`
 - A password set by an admin forces `must_change_password`; changing a user's email, password, role or active status signs them out everywhere (`token_version` bump plus refresh-token revocation)
 - Change-log `detail` records which fields changed (and role/flag values), never emails or passwords
-- No action asks for the password again: only signing in does (there is no step-up; `/auth/step-up` was removed). The role check and the session are the gate.
+- Every `/admin*` route needs an admin role **and** a two-factor-verified session (`require_admin`): an authenticator app (TOTP) set up on the account and proven in this session within the last 12 hours. Without it: `403 MFA_ENROLL_REQUIRED` / `MFA_REQUIRED`.
+- Sensitive admin actions also need a fresh authenticator code (step-up, `X-Step-Up-Token`, single use): user edit, delete, export, erase and 2FA reset; portfolio delete, holdings replace, remove a user from a portfolio; draft publish; subscription cancel. Anything else asks for nothing more than the 2FA session. The mobile app's own actions (including deleting your own account) never ask for step-up.
 
 ### `ultimate_admin` — Site Admin
 Inherits all `admin` permissions, plus:
@@ -83,13 +85,15 @@ Inherits all `admin` permissions, plus:
 - Can promote any user to any role including `ultimate_admin`
 - Can edit `ultimate_admin` accounts
 - The last remaining active `ultimate_admin` account **cannot** be deleted, demoted or deactivated (guard in `AdminService._count_other_site_admins`, which locks the rows)
+- Can reset another account's two-factor setup (`PATCH /admin/users/{id} {reset_mfa: true}`, step-up; ends its sessions). With no other site admin, `python -m scripts.reset_mfa --email ... --apply` on a server does it.
 
 ### `subscription_exempt` flag
 A boolean on `User`. When `true`, the user bypasses all subscription checks and is treated as if they have an active `lifetime` plan. The `/subscriptions/status` endpoint returns a synthetic `lifetime` subscription record for exempt users. Typically granted to admins.
 
 ### Role enforcement
-- Backend: `require_role(*roles)` dependency (see `middleware/RoleMiddleware.py`) — raises `403` if the authenticated user's role is not in the allowed set.
-- Frontend: The Admin tab/section is only rendered when `user.role === 'admin' || user.role === 'ultimate_admin'`, and `admin/_layout.tsx` redirects anyone else home. On the Users admin screen, certain actions (delete user, assign `ultimate_admin`) are gated behind `isSiteAdmin` (`role === 'ultimate_admin'`).
+- Backend: `require_role(*roles)` (see `middleware/RoleMiddleware.py`) raises `403` if the role is not allowed; every `/admin*` route uses `require_admin(*roles, step_up=False)` instead, which adds the 2FA session check and, with `step_up=True`, consumes an `X-Step-Up-Token`. The server is the only gate: `tests/integration/test_admin_route_sweep.py` walks every `/admin` route (401 without a token, 403 for the `user` role, 403 for admins on site-admin actions).
+- Admin dashboard: only admin roles get past sign-in (anyone else is signed out at once). It hides what the server would refuse (site-admin actions, editing a site admin, your own role/password/active), but hiding is not security.
+- Mobile: no admin screens, routes or services at all.
 
 ---
 
@@ -190,22 +194,24 @@ Subscription-exempt users pass these checks unconditionally.
 |---|---|---|
 | OAuth Redirect | `oauth/` | Deep-link landing screen that receives the OAuth callback from a brokerage and calls `POST /brokerages/oauth/callback` to complete the connection. |
 
-#### Admin Group `(app)/admin/` — visible to `admin` and `ultimate_admin` only
+### Admin dashboard (`admin/`, web) — `admin` and `ultimate_admin` only
 
-| Screen | File | Purpose |
+Desktop web app, separate from the mobile app (which has no admin screens). Sign-in: password → forced password change if set (`change_password_only` scope) → role check → set up an authenticator app (QR drawn locally, 10 recovery codes shown once) or enter a code → dashboard. Tokens are held **in memory only** (never Web Storage or cookies): a reload signs out; 15 minutes without input signs out (warning a minute before) and sign-out calls `/auth/logout`. Sensitive actions open a code prompt (`StepUpProvider`); a `STEP_UP_REQUIRED` answer asks once more and retries once. Errors show the server's 4xx message or a generic one with the request id. Never `dangerouslySetInnerHTML`/`innerHTML` (ESLint refuses them, and Web Storage and `document.cookie`).
+
+| Page | File (`admin/src/pages/`) | Purpose |
 |---|---|---|
-| Admin Dashboard | `admin/index.tsx` | Revenue stats (MRR, total revenue, active subscriptions), then rows to every section with live hints (drafts to review, failed trades, health). |
-| Users | `admin/users.tsx` | Search and sort chips stay pinned above the list. Site admins also get Export data on each user and an Accounts / Deleted switch: a deleted account's sheet offers Export data and Erase personal data (privacy requests, `services/PrivacyService.py`). Each row shows role badge, subscription status and plan. Editing opens a bottom sheet (username, email, display name, password, role, active, exempt, simulated trading; Save pinned); on your own account password, role and active are hidden (the API refuses them). Site admins can also delete users. |
-| Portfolios | `admin/portfolios.tsx` | Paginated portfolio list with All / Public / Private chips and a pinned "New portfolio" (bottom sheet). Make public/private (`is_active`) or delete from each card; `portfolios/[id].tsx` edits details and holdings. |
-| Trades | `admin/trades.tsx`, `admin/trades/[id].tsx` | Order batches across users (last-7-days summary, status / Problems chips), drill-down into a batch's orders with each block or failure reason code. Users shown by username and id only. |
-| Brokerages | `admin/brokerages.tsx` | Linked and disconnected accounts per brokerage and recent link activity; account numbers as the stored last 4 only. |
-| Rebalances | `admin/rebalances.tsx` | Each update with an approved / skipped / no-answer bar, who sent it, time left and target changes (Open / Closed / All). Tap to open the portfolio. |
-| Subscriptions | `admin/subscriptions.tsx` | Paying, renewing within 7 days and exempt counts, plan split, purchases by status with their store, recent App Store and Google Play notices. |
-| System health | `admin/system.tsx` | Database check, scheduled jobs (next run, last run, last error), 24-hour and total counts, price and performance freshness. Refreshes every minute. |
-| Settings | `admin/settings.tsx` | `min_investment` (edit in a sheet) and the server's feature switches and price provider (read-only). |
-| Changelog | `admin/changelog.tsx` | Paginated audit log of all admin actions (create/update/delete events on users and portfolios). Each entry shows actor, entity type/ID, action, detail string, and timestamp. |
-| Error Logs | `admin/logs.tsx` | Paginated server-side error log entries with severity level, message, optional detail, and timestamp. |
-| Trackers | `admin/congress.tsx` | Congress and 13F fetch status and "Fetch now", create a tracker from a member, a group or a fund (CIK or preset), review drafts (diff, warnings, method) and publish or discard. |
+| Dashboard | `DashboardPage.tsx` | Revenue (MRR, total, active subscriptions, plans), paying users by store, links to every section with live hints. |
+| Users | `users/UsersPage.tsx` | Search, sort, paging; masked emails (server-side); role, status, 2FA, subscription with its store. Site admins also get the Deleted view. |
+| User detail | `users/UserDetailPage.tsx`, `users/EditUserCard.tsx` | Full email and phone, edit (step-up), billing history (no store ids), cancel subscription (step-up), followed portfolios with remove (step-up); site admins: export, delete, erase, live trading, 2FA reset. |
+| Portfolios | `portfolios/PortfoliosPage.tsx`, `portfolios/PortfolioDetailPage.tsx` | List with public/private filter, create, make public/private, delete (step-up); detail: name/description/image, holdings editor (must total 100%, step-up, starts the followers' rebalance), holding history. |
+| Trades | `trades/TradesPage.tsx`, `trades/TradeDetailPage.tsx` | 7-day summary, batches filtered by status/kind/problems/user, a batch's orders with reason codes. |
+| Rebalances | `RebalancesPage.tsx` | Open / closed / all, answers per update, target changes. |
+| Brokerages | `BrokeragesPage.tsx` | Per-broker counts and recent links (last 4 only). |
+| Subscriptions | `SubscriptionsPage.tsx` | Paying, by store, renewing soon, exempt; purchases and store notices with whichever store the API reports. |
+| Trackers | `trackers/TrackersPage.tsx`, `trackers/CreateTrackerDialog.tsx` | Congress and 13F status and Fetch now, create trackers (member, group, fund), review drafts, publish (step-up) or discard. |
+| Settings, System health, Change log, Error logs | `SettingsPage.tsx`, `SystemPage.tsx`, `ChangelogPage.tsx`, `LogsPage.tsx` | `min_investment`; switches and jobs (refreshes every minute); the audit log; error logs (exception type, request id, redacted frames). |
+
+Code shared with the mobile app goes through the `@shared` alias (`../frontend`), limited by ESLint to `models/*`, `services/api/errors.ts` and `services/api/timestamps.ts` (plain TypeScript, no React Native). Admin-only types live in `admin/src/models`. Build, hosting and headers: `docs/ADMIN_DEPLOY.md`.
 
 ### Design system
 - Dark theme from the logo (`helpers/designTokens.ts`): near-black background, quiet surfaces, blue (`accent`) for actions, teal (`success`) for gains, red for losses. Use tokens, never hex values in screens.
@@ -213,7 +219,7 @@ Subscription-exempt users pass these checks unconditionally.
 - Building blocks in `components/ui/`: `Screen` (title, back, `tab`, `keyboard`, pinned `footer`), `Card`, `Badge`, `Callout`, `ListGroup`/`ListRow`, `TextField`, `PrimaryButton` (`primary` | `secondary` | `ghost` | `danger`, plus solid `destructive` for the final confirm in a delete sheet), `SegmentedControl`, `BottomSheet`/`SheetHeader` (dimmed backdrop, close button, rises in), `BrokerLogo`, `Skeleton`/`SkeletonCard`/`EmptyState`, `Reveal`, `PressableScale`, and the floating `TabBar` (Home, Explore, Activity, Account). Auth screens share `components/auth/AuthScaffold.tsx`.
 - `components/brand/LogoMark.tsx` draws the mark as vector art; `AnimatedLogoMark` is the sign-in intro (full once per launch, tap to skip).
 - One primary action per screen; validation errors show under the field, server errors as a `Toast`.
-- Admin screens use `components/admin/AdminKit.tsx`: `FilterChips` and `SearchField` (44pt), `AdminSheet` (bottom sheet with pinned actions), `StatTile`/`StatGrid`, `KeyValue`, and `confirmAction`. Every screen asks with `confirmAction` / `chooseAction` from `helpers/confirm.ts`, never `Alert.alert` with buttons (does nothing on web) or `Alert.prompt` alone (iOS only).
+- `FilterChips` (44pt chip row) is in `components/ui/FilterChips.tsx`. Every screen asks with `confirmAction` / `chooseAction` from `helpers/confirm.ts`, never `Alert.alert` with buttons (does nothing on web) or `Alert.prompt` alone (iOS only).
 
 ---
 
@@ -235,7 +241,7 @@ Trade (M) ──────────────────── (1) Broke
 ### Key tables
 
 #### `users`
-Primary user record. Soft-deleted via `deleted_at`. `live_trading_enabled` (default `true`, turned off only by a site admin). `sim_trading_enabled` (default `false`, set only by an admin) is what lets a user link and trade the simulated broker. The `must_change_password` flag forces a restricted-scope JWT on login so the user can only call `/auth/change-password` until they comply. `rebalance_confirmation` controls how the user is notified of pending rebalances (`push` | `email` | `sms`).
+Primary user record. Soft-deleted via `deleted_at`. Admin two-factor: `totp_secret_enc` / `totp_pending_enc` (sealed, `DataKeyService`), `totp_enabled_at`, `totp_last_step` (each 30-second code is accepted once). `live_trading_enabled` (default `true`, turned off only by a site admin). `sim_trading_enabled` (default `false`, set only by an admin) is what lets a user link and trade the simulated broker. The `must_change_password` flag forces a restricted-scope JWT on login so the user can only call `/auth/change-password` until they comply. `rebalance_confirmation` controls how the user is notified of pending rebalances (`push` | `email` | `sms`).
 
 #### `portfolios`
 Created and managed exclusively by admins. `is_active = true` means the portfolio is visible in the Marketplace. A private one is visible (detail, performance) only to users still following it (`PortfolioDbContext.find_visible`). `total_return_pct` and `return_1w`…`return_1y` are the hypothetical past-year figures written daily by the `PortfolioSync` job (left null when the result is unreliable); `return_3y` is not computed. `created_by_id` references the admin who created it (nullable on cascade delete).
@@ -317,14 +323,17 @@ One row per ticker: `status` (`ok` | `missing`), `content_type`, the image bytes
 #### `price_history` / `portfolio_performance`
 `price_history`: one row per symbol with its adjusted daily closes as JSON, replaced whole on every refresh (adjusted closes re-base after splits and dividends). `portfolio_performance`: each portfolio's hypothetical past-year result against SPY (`basis` `source_data` | `holdings_history`, return, benchmark return, `coverage`, `reliable`, weekly `series`).
 
+#### `mfa_recovery_codes` / `used_step_up_tokens`
+Ten one-time recovery codes per admin (SHA-256 of 80-bit codes; `used_at`), and the `jti` of every step-up token already used (single use; rows past `expires_at` are pruned).
+
 #### `otp_tokens`
 Short-lived 6-digit codes. `purpose` is either `"login_2fa"` or `"password_reset"`. Hashed like passwords (Argon2id).
 
 #### `refresh_tokens`
-SHA-256 hashed. 30-day TTL. Rotation on every use (old token revoked, new one issued). All tokens for a user are revoked on logout or password change.
+SHA-256 hashed. 30-day TTL. Rotation on every use (old token revoked, new one issued). All tokens for a user are revoked on logout or password change. `mfa_verified_at` marks a session (family) that proved two-factor; rotation carries it over, and it counts for 12 hours.
 
 #### `login_audits`
-Immutable log of all login attempts (success and failure) with IP, user agent and, for failures, `reason` (`unknown_user` | `bad_password` | `inactive` | `locked`). Ten counted failures in 15 minutes lock the account; attempts refused *because* it is locked (`reason = locked`) don't count, so the lock ends with its window. Indexed on (`ip_address`, `created_at`) for `SecurityAlerts`.
+Immutable log of all login attempts (success and failure) with IP, user agent and, for failures, `reason` (`unknown_user` | `bad_password` | `bad_totp` | `inactive` | `locked`). Ten counted failures in 15 minutes lock the account (five for admin roles; wrong authenticator or recovery codes count); attempts refused *because* it is locked (`reason = locked`) don't count, so the lock ends with its window. Indexed on (`ip_address`, `created_at`) for `SecurityAlerts`.
 
 ---
 
@@ -451,6 +460,12 @@ All jobs are scheduled via APScheduler and run server-side.
 - Rotation: on every `/auth/refresh` call the old refresh token is revoked and a new pair is issued.
 - Logout revokes all refresh tokens for the user.
 
+### Admin two-factor and step-up (`services/MfaService.py`, `helper/Totp.py`)
+- `GET /auth/mfa/status`; `POST /auth/mfa/totp/setup` (admin roles; returns the secret and otpauth URI once, to the account itself: the only time a TOTP secret leaves the server), `/auth/mfa/totp/confirm {code}` (turns it on, returns 10 recovery codes once and a new 2FA-verified session), `/auth/mfa/verify {code | recovery_code}` (new 2FA-verified session; the old one is revoked).
+- `POST /auth/step-up {code}`: needs a 2FA-verified session and a fresh authenticator code (recovery codes are refused). Returns a 5-minute `typ=step_up` JWT bound to the user, session and token version. `require_admin(..., step_up=True)` checks it and records its `jti` in `used_step_up_tokens` (committed before the action), so each sensitive action needs a new code. Missing or reused: `403 STEP_UP_REQUIRED`.
+- A code already used (same 30-second step) is `CODE_ALREADY_USED` and doesn't count as a failure. Wrong codes are `bad_totp` login failures (lockout above).
+- Mobile sign-in is unchanged: an admin signing in on the phone gets a normal user session, which `/admin` refuses.
+
 ### `must_change_password` / Restricted Scope
 When `must_change_password = true` the access token is issued with `scope: "change_password_only"`. The `get_current_user` dependency rejects these tokens with `403`. Only `get_current_user_any_scope` (used by `/auth/change-password`) accepts them. After a successful password change, `must_change_password` is reset to `false` and a normal full-access token is returned.
 
@@ -471,6 +486,7 @@ When `must_change_password = true` the access token is issued with `scope: "chan
 ### Logging
 - structlog everywhere (`app/helper/Logger.py`). Log events as `logger.warning("snake_case_event", key=value)`, never f-strings with exception text or user data.
 - A redaction step drops values of keys that look sensitive (token, secret, password, otp, authorization, account, cookie, phone, email...) and masks bearer tokens, JWTs, sealed ciphertext and emails inside messages.
+- Admin change log (`ChangeLogService.record`): every admin write, written in the same transaction as the change and **fail closed** (if the entry can't be written, the action rolls back). Includes congress/13F Fetch now, draft publish and discard. `detail` never holds passwords, tokens or emails.
 - Every request gets an `X-Request-ID` (`middleware/RequestId.py`), bound to every log line. A database unique/foreign-key conflict returns `409 CONFLICT` with a generic message (never the database's text). A 500 returns only a generic message plus the request ID; `error_logs` stores the exception type and stack frames, never the exception message.
 - SQL echo is off unless `DB_ECHO=1`.
 - `user_id` is bound to the log context once a request is authenticated (`get_auth_context`).
@@ -486,10 +502,11 @@ When `must_change_password = true` the access token is issued with `scope: "chan
 `python -m scripts.backup_db` (nightly: `mysqldump --single-transaction`, gzip + sha256, optional S3/R2 copy, keeps `BACKUP_KEEP`) and `python -m scripts.restore_db <dump> --target <other db>` (refuses the live `DB_NAME` without `--i-know`; prints revision and row counts). The master key / KMS key and `PASSWORD_PEPPER` must be backed up separately from the dumps, or the dumps are useless. Runbook, rehearsal log and rollback notes (which migration downgrades lose data): `docs/RECOVERY.md`.
 
 ### Supply chain
-Both lockfiles are committed and CI installs exactly them (`poetry sync`, `npm ci`). `.github/workflows/ci.yml` runs the tests, `pip-audit` (fails on any known vulnerability), `tsc` and `npm audit` (fails on critical; the remaining highs ship with Expo SDK 54's tooling). Dependabot (`.github/dependabot.yml`) opens weekly updates, except for `robin-stocks` and `fidelity-trader-api`, whose upgrades are reviewed by hand.
+All three lockfiles are committed and CI installs exactly them (`poetry sync`, `npm ci`). `.github/workflows/ci.yml` runs the tests, `pip-audit` (fails on any known vulnerability), `tsc` and `npm audit` (mobile: fails on critical; the remaining highs ship with Expo SDK 54's tooling), and for `admin/`: typecheck, lint, tests, build (fails on source maps, inline scripts or secret-looking values, `scripts/check-dist.mjs`) and `npm audit --audit-level=high`. Dependabot (`.github/dependabot.yml`) opens weekly updates, except for `robin-stocks` and `fidelity-trader-api`, whose upgrades are reviewed by hand.
 
 ### Startup checks
-- `Config.validate_settings` refuses to start on a short/weak `JWT_SECRET`, an unknown `ENV`, or in production a weak `DB_PASSWORD`, `DB_ECHO` on, or a non-https `API_BASE_URL`. Missing KMS, in-memory rate limits or no trusted proxies are logged as warnings in production.
+- `Config.validate_settings` refuses to start on a short/weak `JWT_SECRET`, an unknown `ENV`, a `FRONTEND_URL` or `ADMIN_ORIGIN` that isn't an exact origin, or in production a weak `DB_PASSWORD`, `DB_ECHO` on, a non-https `API_BASE_URL` or `ADMIN_ORIGIN`.
+- CORS (`Config.cors_origins`): exactly `FRONTEND_URL` and `ADMIN_ORIGIN` (plus localhost dev ports in development), no wildcards, no credentials (no cookies are used), only the methods and headers the apps send (`Authorization`, `Content-Type`, `Accept`, `X-Step-Up-Token`, `X-Request-ID`, `X-Device-Key`). Missing KMS, in-memory rate limits or no trusted proxies are logged as warnings in production.
 - API docs (`/docs`, `/openapi.json`) exist only when `ENV=development`.
 - `python -m scripts.seed_test_users` (development only, `--remove` to undo) adds `test_*` users at `@example.com` (password `TestUser!2026`) with subscriptions, placeholder linked accounts, portfolio copies and order batches for the admin screens; run `scripts.seed_demo_portfolios` first.
 - `python -m scripts.seed_review_account --email ...` (safe in production; `--reset-password`, `--remove`) makes the app-store reviewer account: plain user, simulated trading on, live trading off, subscription-exempt, no forced password change; prints a random password once.
@@ -503,7 +520,7 @@ Both lockfiles are committed and CI installs exactly them (`poetry sync`, `npm c
 ### Mobile app
 - Purchases go through `services/iap.ts` (expo-iap 6, pinned to the Play store in `app.json`): products, buying, restore and the launch-time pickup of unfinished purchases. `expo-in-app-purchases` is gone (it shipped Play Billing 4, which Play refuses).
 - Android: the direct-broker device key is in SecureStore behind an Android Keystore key that needs a **strong biometric** (`services/deviceKey.ts` checks before linking; enrolling a new fingerprint or face invalidates it, so the account is linked again). The broker's one-time code is asked for inside the trade sheet (`CodePrompt`), not `Alert.prompt`. Wording that names Face ID / iPhone / App Store comes from `helpers/platformCopy.ts`. Android push isn't registered yet (no FCM sender); a `default` notification channel and `assets/notification-icon.png` exist. Release builds need `EXPO_PUBLIC_API_URL` (https) from the EAS environment (`eas.json`), or every request is refused.
-- Tokens live in the iOS Keychain as `WHEN_UNLOCKED_THIS_DEVICE_ONLY` (`services/keychain.ts`; Android Keystore-backed SecureStore). The web build is for development and admin use; outside development it keeps tokens in `sessionStorage`.
+- Tokens live in the iOS Keychain as `WHEN_UNLOCKED_THIS_DEVICE_ONLY` (`services/keychain.ts`; Android Keystore-backed SecureStore). The web build is for development only (admin tools are in `admin/`); outside development it keeps tokens in `sessionStorage`.
 - Brokerage linking goes through `services/brokerageConnect.ts` only: an in-app auth session (`openAuthSessionAsync`), and a redirect is used only if it answers a connection started on this device in the last 10 minutes with the same `state`. The brokerage comes from what was started, never from the URL. Deep links are plain routes (`app/oauth/callback.tsx`, `app/rebalance/[id].tsx`); there is no global URL handler. A route opened while signed out opens after sign-in (`authStore.returnTo`). A tapped push opens only `twintrades://rebalance/{id}` links (`services/push.ts`; `push.web.ts` is a no-op so the web build never loads expo-notifications). The app registers the device's APNs token (`getDevicePushTokenAsync`), since the server talks to APNs directly; `integrations/ApnsClient.send_push` is still a stub, so no push is actually sent yet.
 - The query cache (`services/queryClient.ts`) is cleared on sign-out and when a different user signs in. Zone-less timestamps from the API are read as UTC (`markTimestampsUtc` in the API client).
 - Every order batch goes through `components/trade/TradeReviewSheet.tsx`: preview, unticked acknowledgement, Face ID / passcode, swipe ("Slide to confirm"), receipt. After the swipe the orders are shown one at a time in placement order: a large card (logo in a spinning ring, ticker, side, amount) that resolves to its real status, then drops into the list below, with one progress segment per order. While `/trades/confirm` runs, the app polls `GET /trades/batches/{batch_id}` (the preview returns `batch_id`) so each order resolves when the broker has answered; the confirm's receipt is final. Nothing shows as sent or filled before the server says so. The next order never comes on stage before the current one has its answer. Real accounts move on as soon as the brokerage answers (0.6 s minimum, 0.5 s to read the result); simulated orders (`PreviewOrder.simulated`) fill instantly, so they're paced at about 1.9 s each (whole run capped near 30 s). "Show all" skips the pauses but still waits for answers; Reduce Motion shows the list only.
@@ -528,6 +545,11 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | POST | `/auth/change-password` | Bearer (any scope) | Change password |
 | POST | `/auth/forgot-password` | — | Trigger password reset OTP |
 | POST | `/auth/reset-password` | — | Complete password reset |
+| GET | `/auth/mfa/status` | Bearer | Admin 2FA: required, set up, verified this session, recovery codes left |
+| POST | `/auth/mfa/totp/setup` | Bearer (admin roles) | Start authenticator setup (secret + otpauth URI, once) |
+| POST | `/auth/mfa/totp/confirm` | Bearer | Turn it on with a code; returns recovery codes once and a 2FA-verified token pair |
+| POST | `/auth/mfa/verify` | Bearer | Prove 2FA (code or recovery code); returns a 2FA-verified token pair |
+| POST | `/auth/step-up` | Bearer (2FA-verified) | Fresh code → single-use 5-minute `X-Step-Up-Token` |
 
 ### Users — `/users`
 | Method | Path | Auth | Purpose |
@@ -586,25 +608,28 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | POST | `/trades/confirm` | Bearer | Confirm a previewed batch and place it |
 | GET | `/trades/batches/{id}` | Bearer | Receipt for a batch |
 
-### Admin — `/admin` (role: `admin` or `ultimate_admin`)
+### Admin — `/admin` (role: `admin` or `ultimate_admin`, 2FA-verified session; **step-up** marks routes that also need `X-Step-Up-Token`)
 | Method | Path | Min Role | Purpose |
 |---|---|---|---|
-| GET | `/admin/users` | admin | Paginated user list with subscription + portfolio stats (invested = `allocated_amount` of open copies, as in the portfolio lists) |
-| PATCH | `/admin/users/{id}` | admin | Update user (role, is_active, subscription_exempt, sim_trading_enabled; `live_trading_enabled` site admins only) |
-| DELETE | `/admin/users/{id}` | ultimate_admin | Soft-delete a user (cancels renewing Google subscriptions first) |
+| GET | `/admin/users` | admin | Paginated user list with subscription (and its store) + portfolio stats (invested = `allocated_amount` of open copies, as in the portfolio lists). Emails masked (`j***@e***.com`); search still matches full emails |
+| GET | `/admin/users/{id}` | admin | One account: full email and phone, followed portfolios |
+| PATCH | `/admin/users/{id}` | admin, step-up | Update user (role, is_active, subscription_exempt, sim_trading_enabled; `live_trading_enabled` and `reset_mfa` site admins only) |
+| DELETE | `/admin/users/{id}` | ultimate_admin, step-up | Soft-delete a user (cancels renewing Google subscriptions first) |
 | GET | `/admin/users?deleted=true` | ultimate_admin | Deleted accounts only (privacy requests) |
-| GET | `/admin/users/{id}/export` | ultimate_admin | Everything stored about the user as JSON, secrets left out (phone unsealed); logged in the changelog |
-| POST | `/admin/users/{id}/erase` | ultimate_admin | For a deleted account: replace email/username, clear name, phone, push token, password, data key, brokerage secrets and nicknames, sign-in IPs and user agents, tokens; keep orders, approvals, purchases, the audit chain. Logged |
+| GET | `/admin/users/{id}/export` | ultimate_admin, step-up | Everything stored about the user as JSON, secrets left out (phone unsealed); logged in the changelog |
+| POST | `/admin/users/{id}/erase` | ultimate_admin, step-up | For a deleted account: replace email/username, clear name, phone, push token, password, data key, brokerage secrets and nicknames, sign-in IPs and user agents, tokens; keep orders, approvals, purchases, the audit chain. Logged |
 | GET | `/admin/portfolios` | admin | Paginated portfolio list |
 | POST | `/admin/portfolios` | admin | Create a portfolio |
 | PATCH | `/admin/portfolios/{id}` | admin | Update portfolio name/description |
-| DELETE | `/admin/portfolios/{id}` | admin | Delete a portfolio nobody has followed (`409` otherwise) |
-| PUT | `/admin/portfolios/{id}/holdings` | admin | Replace all holdings (must sum to 100%) |
+| DELETE | `/admin/portfolios/{id}` | admin, step-up | Delete a portfolio nobody has followed (`409` otherwise) |
+| PUT | `/admin/portfolios/{id}/holdings` | admin, step-up | Replace all holdings (must sum to 100%) |
 | PATCH | `/admin/portfolios/{id}/toggle` | admin | Toggle `is_active` (public/private) |
-| DELETE | `/admin/portfolios/{id}/users/{uid}` | admin | Remove a user from a portfolio |
+| DELETE | `/admin/portfolios/{id}/users/{uid}` | admin, step-up | Remove a user from a portfolio |
 | GET | `/admin/logs?page=&page_size=` | admin | Server error logs `{ logs, total, page, page_size }` (path, method, status, exception type, redacted frames) |
 | GET | `/admin/revenue` | admin | Revenue stats (MRR, total, active subscriptions) |
 | GET | `/admin/changelog?page=&page_size=` | admin | Admin action changelog `{ entries, total, page, page_size }` |
+| GET | `/admin/users/{id}/billing-history` | admin | Billing events with their store (no transaction or order ids) |
+| POST | `/admin/users/{id}/subscription/cancel` | admin, step-up | Cancel the user's subscription (at Google for Google rows; the message says what Apple still needs) |
 | GET/PUT | `/admin/settings` | admin | The minimum amount to start a portfolio (`min_investment`, $10–$100,000) |
 | GET | `/admin/trades/batches?status=&kind=&problems=&user_id=` | admin | Order batches across users, newest first (username and id, never email) |
 | GET | `/admin/trades/batches/{id}` | admin | One batch with its orders, block reasons and trade status (reason codes only, never broker text) |
@@ -624,7 +649,7 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | POST | `/admin/congress/trackers` | Create a private tracker portfolio and its first draft |
 | GET | `/admin/congress/drafts?status=` | Drafts by status |
 | GET | `/admin/congress/drafts/{id}` | Draft detail with diff, warnings and method |
-| POST | `/admin/congress/drafts/{id}/publish` | Publish; triggers followers' rebalance |
+| POST | `/admin/congress/drafts/{id}/publish` | Publish (step-up); triggers followers' rebalance |
 | POST | `/admin/congress/drafts/{id}/discard` | Discard |
 
 ### Admin 13F — `/admin/sec13f` (role: `admin` or `ultimate_admin`)
@@ -664,10 +689,11 @@ slowapi (`middleware/RateLimiters.py`). Counters live in `RATE_LIMIT_STORAGE_URI
 | Limiter | Limit | Applied to |
 |---|---|---|
 | `auth_limiter` | 10 req / 15 min per IP | `/auth/login`, `/auth/register`, `/auth/refresh` |
-| `otp_limiter` | 5 req / 10 min per IP | `/auth/verify-otp`, `/auth/request-otp`, `/auth/change-password` (+ per user), `DELETE /users/me` (+ per user) |
+| `otp_limiter` | 5 req / 10 min per IP | `/auth/verify-otp`, `/auth/request-otp`, `/auth/change-password` (+ per user), `DELETE /users/me` (+ per user), `/auth/mfa/totp/setup`, `/auth/mfa/totp/confirm`, `/auth/mfa/verify` (+ per user) |
+| `step_up_limiter` | 20 req / 10 min per IP and per user | `/auth/step-up` |
 | `password_reset_limiter` | 5 req / hour per IP | `/auth/forgot-password`, `/auth/reset-password` |
 | `api_limiter` | 100 req / min per IP | Congress photos, `/webhooks/apple` |
-| `admin_limiter` | 200 req / min per IP | `/admin/congress`, `/admin/sec13f`, `/admin/settings` and AdminOps routes (other `/admin/*` routes get the 100/min default) |
+| `admin_limiter` | 200 req / min per IP | Every `/admin/*` route |
 | `brokerage_auth_limiter` | 10 req / hour per IP and per user | `/brokerages/oauth/initiate`, `/brokerages/oauth/callback`, `/brokerages/direct/{broker}/link` |
 | `preview_limiter` | 60 req / hour per IP and per user | `/trades/preview` (each one fetches live quotes) |
 | `trade_limiter` | 20 req / hour per IP and per user | `/trades/confirm` |

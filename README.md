@@ -8,10 +8,11 @@ TwinTrades is a **copy-trading mobile app** that lets users follow and automatic
 
 | Layer | Technology |
 |-------|-----------|
-| Mobile App | React Native (Expo) with expo-router |
+| Mobile App | React Native (Expo) with expo-router (users only) |
+| Admin Dashboard | Vite, React, TypeScript, TanStack Query, React Router, shadcn/ui-style components (`admin/`) |
 | Backend API | Python 3.11+, FastAPI, uvicorn |
 | Database | MySQL via SQLAlchemy (async) + Alembic |
-| Auth | JWT access/refresh tokens, TOTP & SMS 2FA |
+| Auth | JWT access/refresh tokens; admins: authenticator-app (TOTP) 2FA with recovery codes and a fresh code for every sensitive action |
 | Brokerages | Webull, Alpaca, Schwab |
 | Push Notifications | Apple APNs |
 | In-App Purchases | Apple StoreKit / expo-in-app-purchases |
@@ -26,8 +27,9 @@ TwinTrades is a **copy-trading mobile app** that lets users follow and automatic
 
 ```
 Twin-Trades/
+├── admin/         # Admin web dashboard (Vite + React), hosted on S3 + CloudFront
 ├── backend/       # FastAPI Python backend
-└── frontend/      # React Native / Expo mobile app
+└── frontend/      # React Native / Expo mobile app (no admin screens)
 ```
 
 ---
@@ -114,6 +116,9 @@ Twin-Trades/
    ENV=development
    PORT=8000
    FRONTEND_URL=
+   # The admin dashboard's exact origin (https in production), e.g. https://admin.example.com.
+   # CORS allows only FRONTEND_URL and ADMIN_ORIGIN (plus localhost in development).
+   ADMIN_ORIGIN=
    ```
 
 3. **Run database migrations**
@@ -196,13 +201,40 @@ npm run web       # Web browser
 
 ---
 
+## Admin Dashboard
+
+The admin tools are a separate desktop web app in `admin/`; the mobile app has none.
+Every `admin` and `ultimate_admin` account must set up an authenticator app (TOTP) at its
+first sign-in, gets 10 one-time recovery codes, and confirms each sensitive action (user
+edits and deletes, portfolio deletes and holdings, draft publishing, subscription
+cancels, privacy export/erase) with a fresh code. Tokens stay in memory: a reload signs
+out, and 15 minutes without input signs out (the session is revoked on the server).
+
+```bash
+cd admin
+cp .env.example .env.local   # VITE_API_URL=http://localhost:8000
+npm ci
+npm run dev                  # http://localhost:5173
+npm run typecheck && npm run lint && npm test
+npm run build                # dist/: no source maps; scripts/check-dist.mjs checks it
+```
+
+Only `VITE_API_URL` and `VITE_APP_ENV` are read at build time, and both end up in the
+public bundle: never put a secret in a `VITE_` variable. Hosting on S3 + CloudFront
+(security headers, optional WAF IP allowlist) is in [docs/ADMIN_DEPLOY.md](docs/ADMIN_DEPLOY.md).
+
+A site admin who lost their authenticator, with no other site admin to reset it:
+`poetry run python -m scripts.reset_mfa --email someone@example.com --apply` on a server.
+
+---
+
 ## API Overview
 
 | Prefix | Description |
 |--------|-------------|
 | `/auth` | Registration, login, token refresh, 2FA |
 | `/users` | User profile management |
-| `/admin` | Admin-only management endpoints |
+| `/admin` | Admin dashboard endpoints: admin roles, 2FA-verified session, step-up for sensitive actions |
 | `/portfolios` | Portfolio CRUD and performance data |
 | `/rebalances` | Rebalance event tracking |
 | `/subscriptions` | Copy-trading subscriptions |
