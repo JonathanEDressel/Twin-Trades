@@ -44,7 +44,7 @@ app-store-server-library = "^3.1.2"
 structlog = "^24.1.0"
 
 # AWS S3 (optional)
-aioboto3 = "^13.0.0"
+aioboto3 = ">=13,<16"
 
 # HTTP client for brokerage APIs
 httpx = "^0.28.0"
