@@ -60,6 +60,10 @@ class SubscriptionService:
 
         if tx.get("bundleId") != settings.APPLE_BUNDLE_ID:
             raise BadRequestError("Transaction does not belong to this application")
+        if tx.get("inAppOwnershipType") == "FAMILY_SHARED":
+            # Family Sharing is off for these products; a shared copy carries no account
+            # token, so each family member could otherwise claim it on its own account.
+            raise BadRequestError("Purchases shared through Family Sharing can't be used here")
         await self._check_account(user_id, tx.get("appAccountToken"), SubscriptionStore.apple)
 
         signed_product = tx.get("productId")
@@ -254,6 +258,9 @@ class SubscriptionService:
             raise BadRequestError("Purchase is for a different product")
         if purchase["status"] == PENDING:
             raise AppError(409, "The payment is still pending", code="PAYMENT_PENDING")
+        if purchase["test"] and settings.ENV == "production":
+            # License testers pay nothing: in production that would be free access.
+            raise BadRequestError("Test purchases aren't accepted")
         await self._check_account(user_id, purchase["accountId"], SubscriptionStore.google)
         sub, _ = await self._record_google(user_id, purchase_token, purchase)
         return sub
@@ -273,6 +280,8 @@ class SubscriptionService:
                 sub.google_purchase_token, sub.google_token_hash, sub.google_acknowledged = purchase_token, h, False
         if sub is not None and sub.user_id != user_id:
             raise BadRequestError("Purchase belongs to a different account")
+        if sub is not None and await self._refunded_lifetime(sub):
+            raise BadRequestError("This purchase was refunded")
         created = sub is None
         if created:
             sub = Subscription(
@@ -464,7 +473,10 @@ class SubscriptionService:
         if kind == "VOIDED" and row is not None:
             product_id = row.product_id
         outcome, purchase = None, None
-        if kind in ("wrong_package", "unknown"):
+        void_lifetime = kind == "VOIDED" and row is not None and row.plan == SubscriptionPlan.lifetime
+        if void_lifetime:
+            pass        # ended here whatever Google answers when asked again (see _void_lifetime)
+        elif kind in ("wrong_package", "unknown"):
             outcome = kind
         elif kind == "TEST":
             outcome = "test"
@@ -490,7 +502,10 @@ class SubscriptionService:
             # else makes Pub/Sub redeliver it for days. Its partial changes are undone.
             try:
                 async with self.session.begin_nested():
-                    outcome = await self._apply_google_notification(kind, token, row, purchase, order, event_ms)
+                    if void_lifetime:
+                        outcome = await self._void_lifetime(row, order)
+                    else:
+                        outcome = await self._apply_google_notification(kind, token, row, purchase, order, event_ms)
             except BadRequestError:
                 self._to_acknowledge.clear()
                 outcome = "refused"
@@ -498,6 +513,30 @@ class SubscriptionService:
         await self.session.flush()
         logger.info("google_notification", type=kind, outcome=outcome)
         return outcome
+
+    async def _refunded_lifetime(self, sub: Subscription) -> bool:
+        """A lifetime purchase with a refund on record (a voided order) gives no access."""
+        if sub.plan != SubscriptionPlan.lifetime:
+            return False
+        from app.models.SubscriptionBillingEventModel import SubscriptionBillingEvent
+        return (await self.session.execute(
+            select(SubscriptionBillingEvent.id).where(
+                SubscriptionBillingEvent.subscription_id == sub.id,
+                SubscriptionBillingEvent.event_type == BillingEventType.refund,
+            ).limit(1)
+        )).scalar_one_or_none() is not None
+
+    async def _void_lifetime(self, sub: Subscription, order: str | None) -> str:
+        """A refunded or charged-back lifetime purchase ends now. Google may still report
+        the one-time purchase as bought, so its answer isn't waited for or trusted here."""
+        sub.status = SubscriptionStatus.expired
+        refund_order = order or sub.google_order_id
+        if not refund_order or not await self.subscription_db.has_billing_event_for(
+                refund_order, SubscriptionStore.google, (BillingEventType.refund,)):
+            await self._google_event(sub, BillingEventType.refund, refund_order, None)
+        await self.session.flush()
+        logger.warning("google_lifetime_voided", subscription_id=sub.id, user_id=sub.user_id)
+        return "revoked"
 
     async def _apply_google_notification(self, kind: str, token: str, row: Subscription | None, purchase: dict,
                                          order: str | None, event_ms: int | None) -> str:
@@ -554,7 +593,8 @@ class SubscriptionService:
                                            SubscriptionStatus.cancelled])
                   & Subscription.expires_at.is_not(None) & (Subscription.expires_at <= cutoff))
                  | (Subscription.google_acknowledged.is_(False)
-                    & (Subscription.status != SubscriptionStatus.expired))),
+                    & (Subscription.status != SubscriptionStatus.expired))
+                 | self._lifetime_due_today()),
             )
         )).scalars().all()
         checked = changed = failed = 0
@@ -566,6 +606,8 @@ class SubscriptionService:
                 failed += 1
                 continue
             before = (sub.status, sub.expires_at, sub.product_id)
+            if await self._refunded_lifetime(sub):
+                continue
             self._apply_google(sub, purchase)
             await self.session.flush()
             await self._bill_google_order(sub, purchase, first=False)
@@ -608,6 +650,41 @@ class SubscriptionService:
             await GooglePlayService().cancel(sub.product_id, sub.google_purchase_token)
 
     # ── Nightly reconciliation (jobs/SubscriptionSync.py) ───────────────────
+
+    @staticmethod
+    def _lifetime_due_today():
+        """Active lifetime rows whose turn it is: each is re-checked once a week (spread
+        by id), so a refund notice that never arrived doesn't leave access forever."""
+        weekday = datetime.now(timezone.utc).weekday()
+        return ((Subscription.plan == SubscriptionPlan.lifetime)
+                & (Subscription.status == SubscriptionStatus.active)
+                & (Subscription.id % 7 == weekday))
+
+    async def reconcile_apple_lifetime(self) -> dict:
+        """Today's share of Apple lifetime purchases: one Apple refuses as refunded or
+        revoked is ended. Apple being unreachable changes nothing."""
+        rows = (await self.session.execute(
+            select(Subscription).where(
+                Subscription.store == SubscriptionStore.apple,
+                Subscription.apple_transaction_id.is_not(None),
+                self._lifetime_due_today(),
+            )
+        )).scalars().all()
+        storekit = StorekitService()
+        checked = revoked = 0
+        for sub in rows:
+            checked += 1
+            from app.services.StorekitService import RevokedTransactionError
+            try:
+                await storekit.verify_transaction(sub.apple_transaction_id)
+            except RevokedTransactionError:
+                sub.status = SubscriptionStatus.expired
+                revoked += 1
+                logger.warning("apple_lifetime_revoked", subscription_id=sub.id, user_id=sub.user_id)
+            except BadRequestError:
+                pass                    # Apple unreachable or unsure: change nothing
+        await self.session.flush()
+        return {"lifetime_checked": checked, "lifetime_revoked": revoked}
 
     async def reconcile_due(self, within: timedelta = timedelta(days=1)) -> dict:
         """Ask Apple about every subscription that expires within `within` (or already

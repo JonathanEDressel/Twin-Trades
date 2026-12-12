@@ -55,3 +55,15 @@ def with_step_up(headers: dict, user) -> dict:
     from app.helper.Security import TOKEN_TYPE_ACCESS
     sid = Security.verify_jwt(headers["Authorization"][7:], TOKEN_TYPE_ACCESS)["sid"]
     return {**headers, "X-Step-Up-Token": Security.create_step_up_token(user, sid)}
+
+
+DELETE_PASSWORD = "Delete-Me1!"
+
+
+async def delete_me(client, session, user, headers, password: str | None = DELETE_PASSWORD):
+    """DELETE /users/me the way the app does it: with the current password in the body.
+    Gives the user DELETE_PASSWORD first (test users often have a placeholder hash)."""
+    user.password_hash = Security.hash_password(DELETE_PASSWORD)
+    await session.commit()
+    body = {"current_password": password} if password is not None else None
+    return await client.request("DELETE", "/users/me", json=body, headers=headers)

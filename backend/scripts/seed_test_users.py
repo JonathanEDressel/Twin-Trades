@@ -328,12 +328,22 @@ async def remove() -> None:
         print(f"Removed {len(ids)} test users.")
 
 
+LOCAL_DB_HOSTS = {"localhost", "127.0.0.1", "::1", "mysql", "db"}
+
+
 def main() -> None:
-    if settings.ENV == "production":
-        sys.exit("Refusing to seed test users in production.")
+    # It creates an admin (test_ops) with a known password, so only ever on a local
+    # development database: not in "test" or an unset environment, not on a remote host.
+    if settings.ENV != "development":
+        sys.exit(f"Refusing to seed test users: ENV is {settings.ENV!r}, not 'development'.")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--remove", action="store_true", help="delete the test users and what they own")
+    parser.add_argument("--i-know", action="store_true",
+                        help="allow a database that isn't on this machine (it gets a known-password admin)")
     args = parser.parse_args()
+    if settings.DB_HOST.strip().lower() not in LOCAL_DB_HOSTS and not args.i_know and not args.remove:
+        sys.exit(f"Refusing to seed test users on {settings.DB_HOST!r}: not a local database. "
+                 "Pass --i-know if this really is a private development database.")
     asyncio.run(remove() if args.remove else seed())
 
 

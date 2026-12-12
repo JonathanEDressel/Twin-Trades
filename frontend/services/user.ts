@@ -12,6 +12,7 @@ export async function updateMe(payload: UserUpdatePayload): Promise<User> {
   return data;
 }
 
-export async function deleteMe(): Promise<void> {
-  await apiClient.delete(endpoints.me());
+/** Closing the account needs the current password, so a stolen token alone can't. */
+export async function deleteMe(currentPassword: string): Promise<void> {
+  await apiClient.delete(endpoints.me(), { data: { current_password: currentPassword } });
 }

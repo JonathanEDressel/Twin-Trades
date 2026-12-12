@@ -1,10 +1,17 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc, update
 from app.models.SubscriptionModel import Subscription, SubscriptionStatus, SubscriptionPlan, SubscriptionStore
 from app.models.SubscriptionBillingEventModel import SubscriptionBillingEvent, BillingEventType
 from app.helper.ErrorHandler import BadRequestError, NotFoundError
+
+
+# How long past expires_at a row still marked active / in grace gives access when no
+# notification arrived: a little slack for clocks and Apple's billing retry, and the
+# longest store grace period (Apple 28 days, Google 30) for rows already in grace.
+ACTIVE_EXPIRY_SLACK = timedelta(days=3)
+GRACE_EXPIRY_SLACK = timedelta(days=30)
 
 
 class SubscriptionDbContext:
@@ -26,10 +33,18 @@ class SubscriptionDbContext:
         )
         now = datetime.now(timezone.utc)
         for sub in result.scalars():
-            if sub.status != SubscriptionStatus.cancelled:
-                return sub
             expires = sub.expires_at
-            if expires is not None and (expires if expires.tzinfo else expires.replace(tzinfo=timezone.utc)) > now:
+            if expires is not None and expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            if expires is None:
+                if sub.status != SubscriptionStatus.cancelled:
+                    return sub          # lifetime
+                continue
+            # A missed notification must not mean access forever: past its date (plus
+            # slack) a row no longer counts, whatever status it was left in.
+            slack = {SubscriptionStatus.active: ACTIVE_EXPIRY_SLACK,
+                     SubscriptionStatus.grace_period: GRACE_EXPIRY_SLACK}.get(sub.status, timedelta(0))
+            if expires + slack > now:
                 return sub
         return None
 

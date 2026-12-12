@@ -177,7 +177,9 @@ class Settings(BaseSettings):
     MYSQL_DOCKER_CONTAINER: str = ""        # run them inside this container instead (local dev)
 
     # App runtime
-    ENV: str = "development"
+    # Required, no default: a missing ENV used to mean "development" (sandbox Apple
+    # purchases accepted, API docs on, localhost CORS, production checks skipped).
+    ENV: str
     PORT: int = 8000
     FRONTEND_URL: str = ""
     # Exact origin of the admin web dashboard (e.g. https://admin.example.com), no path,
@@ -232,6 +234,9 @@ def settings_problems(s: "Settings") -> list[str]:
             problems.append("PASSWORD_PEPPER must be at least 32 random characters")
         if s.PRICE_PROVIDER.lower() == "yahoo":
             problems.append("PRICE_PROVIDER=yahoo isn't licensed for commercial use; use alpaca in production")
+        if "*" in [ip.strip() for ip in s.TRUSTED_PROXY_IPS.split(",")]:
+            problems.append("TRUSTED_PROXY_IPS must list the proxies' addresses, never '*' "
+                            "(anyone could set X-Forwarded-For and dodge per-IP limits and lockouts)")
         if s.LOGO_PROVIDER.lower() == "fmp":
             problems.append("LOGO_PROVIDER=fmp isn't licensed for commercial use; use none (or a licensed source) in production")
     return problems

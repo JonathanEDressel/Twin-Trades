@@ -9,14 +9,20 @@ import { LoadingOverlay } from '@/components/ui/LoadingOverlay';
 import { Screen } from '@/components/ui/Screen';
 import { Callout } from '@/components/ui/Card';
 import { Reveal } from '@/components/ui/Reveal';
+import { TextField } from '@/components/ui/TextField';
 import { spacing } from '@/helpers/designTokens';
 import { confirmAction } from '@/helpers/confirm';
 
 export default function AccountScreen() {
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
+  const [password, setPassword] = useState('');
 
   async function handleDeleteAccount() {
+    if (!password) {
+      setToast({ message: 'Enter your password to delete your account.', variant: 'error' });
+      return;
+    }
     const confirmed = await confirmAction({
       title: 'Delete account',
       message: 'Are you sure? This is permanent and cannot be undone.',
@@ -32,7 +38,7 @@ export default function AccountScreen() {
     }
     setLoading(true);
     try {
-      await deleteMe();
+      await deleteMe(password);
       await endSession();   // forget the tokens on this device and go to sign-in
     } catch (e) {
       setToast({ message: e instanceof ApiError ? e.userMessage : 'Failed to delete account.', variant: 'error' });
@@ -46,7 +52,7 @@ export default function AccountScreen() {
       <Screen
         title="Delete account"
         subtitle="Close your Twin Trades account for good."
-        footer={<PrimaryButton title="Delete account" variant="danger" onPress={handleDeleteAccount} />}
+        footer={<PrimaryButton title="Delete account" variant="danger" disabled={!password} onPress={handleDeleteAccount} />}
       >
         <Reveal delay={60}>
           <Callout tone="danger" icon="warning-outline" title="This can't be undone">
@@ -60,6 +66,18 @@ export default function AccountScreen() {
             A Google Play subscription is cancelled for you. An App Store subscription keeps billing until you
             cancel it in your Apple ID's subscription settings.
           </Callout>
+        </Reveal>
+        <Reveal delay={160} style={{ marginTop: spacing.md }}>
+          <TextField
+            label="Password"
+            value={password}
+            onChangeText={setPassword}
+            secure
+            autoCapitalize="none"
+            textContentType="password"
+            maxLength={128}
+            hint="Enter your password to confirm."
+          />
         </Reveal>
       </Screen>
       {loading && <LoadingOverlay />}

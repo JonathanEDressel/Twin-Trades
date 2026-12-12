@@ -79,12 +79,12 @@ class AdminService:
             invested_amount=row["invested_amount"],
         )
 
-    async def get_user_detail(self, user_id: int):
+    async def get_user_detail(self, user_id: int, include_deleted: bool = True):
         """One account with its full email and phone (the list shows them masked)."""
         from app.schemas.User import AdminUserDetailResponse
         from app.services.DataKeyService import PHONE_NUMBER, DataKeyService
         rows, _ = await self.admin_db.find_all_users(1, 1, user_id=user_id)
-        if not rows:
+        if not rows or (rows[0]["user"].deleted_at is not None and not include_deleted):
             raise NotFoundError("User not found")
         user = rows[0]["user"]
         try:
@@ -176,8 +176,11 @@ class AdminService:
                 raise ForbiddenError("Only a site admin can turn live trading on or off")
             if target_role == "ultimate_admin":
                 raise ForbiddenError("Admins cannot edit site admin accounts")
-            if changes.get("role") == "ultimate_admin":
-                raise ForbiddenError("Admins cannot assign the site admin role")
+            # Only a site admin grants or removes admin rights: otherwise one admin could
+            # take over a regular account (email + password) and promote it to a second
+            # admin account of their own.
+            if "role" in changes:
+                raise ForbiddenError("Only a site admin can change roles")
             if target_is_admin and not is_self and changes.keys() & ADMIN_PROTECTED_FIELDS:
                 raise ForbiddenError(
                     "Only a site admin can change another admin's email, password, role or active status"
@@ -214,6 +217,13 @@ class AdminService:
             # the user must replace it before doing anything else.
             updates["password_hash"] = Security.hash_password(changes["password"])
             updates["must_change_password"] = True
+        # Becoming an admin (or losing 2FA) means setting up an authenticator next. Whoever
+        # holds the password first would get to enrol theirs, so the password must be
+        # replaced before that: the restricted token can't reach /auth/mfa/totp/setup.
+        promoted = "role" in changes and target_role not in ADMIN_ROLES and changes["role"] in ADMIN_ROLES
+        if promoted or changes.get("reset_mfa"):
+            updates["must_change_password"] = True
+        previous_email = user.email
 
         updated = await self.user_db.update_by_id(user_id, **updates) if updates else user
         if changes.get("reset_mfa"):
@@ -235,6 +245,13 @@ class AdminService:
         )
         await self.session.commit()
         await self.session.refresh(updated)
+
+        from app.services import AccountAlertService
+        changed_login = changes.keys() & {"email", "password"}
+        if changed_login and not is_self:
+            await AccountAlertService.account_changed_by_admin(previous_email, set(changed_login))
+        if "role" in changes:
+            await AccountAlertService.role_changed(self.session, user_id, target_role, changes["role"], actor_id)
         return updated
 
     async def delete_user(self, actor_id: int, user_id: int) -> None:

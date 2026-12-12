@@ -28,7 +28,9 @@ async def sync_subscriptions() -> None:
             return
         if apple:
             async with SessionFactory() as session:
-                summary = await SubscriptionService(session).reconcile_due()
+                service = SubscriptionService(session)
+                summary = await service.reconcile_due()
+                summary.update(await service.reconcile_apple_lifetime())
                 await session.commit()
             logger.info("subscription_sync_done", store="apple", **summary)
         if google:

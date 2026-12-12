@@ -53,7 +53,23 @@ class UserService:
             raise ForbiddenError("Live trading is managed by Twin Trades. Contact support to change it.")
         return self.trading_settings(user)
 
-    async def delete_self(self, user_id: int) -> None:
+    async def delete_self(self, user, current_password: str, ip: str | None = None,
+                          user_agent: str | None = None) -> None:
+        """Close the account once the current password is proven. A wrong password is a
+        failed sign-in (it counts toward the lockout); a locked address is refused too."""
+        from app.helper.Security import Security
+        from app.services.AuthService import AuthService
+        auth = AuthService(self.session)
+        await auth.throttle(user)
+        locked = await auth.account_locked(user, ip)
+        if locked or not Security.verify_password(current_password, user.password_hash):
+            await self.auth_db.insert_login_audit(user.id, ip, user_agent, False,
+                                                  "locked" if locked else "bad_password_delete")
+            await self.session.commit()
+            raise BadRequestError("Password is incorrect")
+        await self._close(user.id)
+
+    async def _close(self, user_id: int) -> None:
         # Google Play subscriptions are stopped at Google first (an App Store one can
         # only be cancelled by the user); if Google can't be asked, nothing is deleted.
         from app.services.SubscriptionService import SubscriptionService

@@ -133,38 +133,32 @@ class PortfolioService:
         investment_amount: Decimal | None = None,
         brokerage_connection_id: int | None = None,
     ) -> dict:
-        if investment_amount is not None:
+        if investment_amount is not None or brokerage_connection_id is not None:
             # Investing places orders, which needs the preview and a swiped
             # confirmation: POST /trades/preview (kind=initial_buy) then /trades/confirm.
+            # A copy tied to an account is made only there too: an empty one made here
+            # would skip the minimum to start (adding money needs only $10) and the
+            # start-time checks.
             raise AppError(400, "Please update the app to review and approve trades.", code="PREVIEW_REQUIRED")
 
         portfolio = await self.portfolio_db.find_by_id(portfolio_id)
         if portfolio is None:
             raise NotFoundError("Portfolio not found")
 
+        # One join at a time per user (as at trade confirmation), so two at once can't
+        # both pass the duplicate and slot checks below.
+        from sqlalchemy import select
+        from app.models.UserModel import User
+        await self.session.execute(select(User.id).where(User.id == user.id).with_for_update())
+
         from app.services.EntitlementService import EntitlementService
         await EntitlementService(self.session).assert_can_start(user, portfolio_id)
 
-        # Validate brokerage connection ownership if one was supplied.
-        if brokerage_connection_id is not None:
-            conn = await self.brokerage_db.find_by_id_for_user(brokerage_connection_id, user.id)
-            if conn is None:
-                raise ForbiddenError("Brokerage connection not found or does not belong to you")
+        existing = await self.portfolio_db.find_user_portfolio(user.id, portfolio_id)
+        if existing is not None:
+            raise ConflictError("Already a member of this portfolio")
 
-        # Duplicate guard. The same portfolio may be mirrored on different
-        # brokerages, but not twice on the same one (Feature #7 duplicate guard).
-        if brokerage_connection_id is not None:
-            dup = await self.portfolio_db.find_membership_on_brokerage(
-                user.id, portfolio_id, brokerage_connection_id
-            )
-            if dup is not None:
-                raise ConflictError("You are already mirroring this portfolio on this brokerage")
-        else:
-            existing = await self.portfolio_db.find_user_portfolio(user.id, portfolio_id)
-            if existing is not None:
-                raise ConflictError("Already a member of this portfolio")
-
-        await self.portfolio_db.insert_user_portfolio(user.id, portfolio_id, brokerage_connection_id)
+        await self.portfolio_db.insert_user_portfolio(user.id, portfolio_id, None)
         await self.session.commit()
         return {"trades_queued": 0}
 

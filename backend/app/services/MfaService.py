@@ -136,6 +136,8 @@ class MfaService:
         tokens = await self._elevate(user, session_id)
         await self.session.commit()
         log.info("mfa_enabled", user_id=user.id)
+        from app.services import AccountAlertService
+        await AccountAlertService.mfa_enabled(user.email)
         return MfaConfirmResponse(**tokens.model_dump(), recovery_codes=codes)
 
     async def _new_recovery_codes(self, user_id: int) -> list[str]:
@@ -256,7 +258,9 @@ class MfaService:
 
     async def _refuse_if_locked(self, user, ip, user_agent) -> None:
         from app.services.AuthService import AuthService
-        if await AuthService(self.session).account_locked(user):
+        auth = AuthService(self.session)
+        await auth.throttle(user)
+        if await auth.account_locked(user, ip):
             await self.auth_db.insert_login_audit(user.id, ip, user_agent, False, "locked")
             await self.session.commit()
             log.warning("mfa_refused_locked", user_id=user.id, ip=ip)

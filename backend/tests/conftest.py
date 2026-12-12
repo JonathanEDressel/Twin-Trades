@@ -36,6 +36,14 @@ def _reset_rate_limits():
     limiter.reset()
 
 
+@pytest.fixture(autouse=True)
+def _no_login_throttle(monkeypatch):
+    """The account-wide sign-in brake sleeps; tests that check it patch it back in."""
+    from app.services import AuthService as auth_module
+    monkeypatch.setattr(auth_module, "THROTTLE_STEP_SECONDS", 0.0)
+    monkeypatch.setattr(auth_module, "THROTTLE_MAX_SECONDS", 0.0)
+
+
 @pytest_asyncio.fixture
 async def client(session: AsyncSession):
     app = create_app()

@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -25,6 +26,9 @@ LOGIN_MAX_FAILURES = 10
 # codes all count (login_audits rows with success = false).
 ADMIN_LOGIN_MAX_FAILURES = 5
 ADMIN_ROLES = frozenset({"admin", "ultimate_admin"})
+# Failures across all IPs past the limit slow every attempt by this much more, up to the cap.
+THROTTLE_STEP_SECONDS = 0.25
+THROTTLE_MAX_SECONDS = 3.0
 OTP_SEND_WINDOW = timedelta(hours=1)
 OTP_MAX_SENDS = 3
 
@@ -35,6 +39,10 @@ _INVALID_CODE = "Invalid or expired code"
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _failure_limit(user) -> int:
+    return ADMIN_LOGIN_MAX_FAILURES if user.role.value in ADMIN_ROLES else LOGIN_MAX_FAILURES
 
 
 class AuthService:
@@ -66,10 +74,21 @@ class AuthService:
         await self.auth_db.revoke_all_refresh_tokens(user_id)
         await self.user_db.bump_token_version(user_id)
 
-    async def account_locked(self, user) -> bool:
+    async def account_locked(self, user, ip: str | None) -> bool:
+        """Locked for this IP only. Failures from other addresses never lock out the
+        owner (otherwise anyone who knows an admin's email could keep them out by
+        failing from rotating IPs); they only slow sign-in down (`throttle`)."""
+        since = _utcnow() - LOGIN_FAILURE_WINDOW
+        failures = await self.auth_db.count_failed_logins_since(user.id, since, ip=ip, by_ip=True)
+        return failures >= _failure_limit(user)
+
+    async def throttle(self, user) -> None:
+        """Account-wide brake: past the limit across all IPs, every attempt waits a
+        little longer (capped), right or wrong. A correct password still gets in."""
         failures = await self.auth_db.count_failed_logins_since(user.id, _utcnow() - LOGIN_FAILURE_WINDOW)
-        limit = ADMIN_LOGIN_MAX_FAILURES if user.role.value in ADMIN_ROLES else LOGIN_MAX_FAILURES
-        return failures >= limit
+        extra = failures - _failure_limit(user)
+        if extra >= 0:
+            await asyncio.sleep(min(THROTTLE_MAX_SECONDS, THROTTLE_STEP_SECONDS * (extra + 1)))
 
     async def login(self, payload: LoginPayload, ip: str | None, user_agent: str | None) -> TokenResponse:
         user = await self.user_db.find_by_email(payload.email)
@@ -81,7 +100,8 @@ class AuthService:
             log.warning("auth_failed_login", user_id=None, ip=ip, reason="unknown_user")
             raise UnauthorizedError(_INVALID_LOGIN)
 
-        locked = await self.account_locked(user)
+        await self.throttle(user)
+        locked = await self.account_locked(user, ip)
         password_ok = Security.verify_password(payload.password, user.password_hash)
         if locked or not password_ok or not user.is_active:
             reason = "locked" if locked else "bad_password" if not password_ok else "inactive"

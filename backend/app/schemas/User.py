@@ -32,6 +32,13 @@ class UserUpdatePayload(BaseModel):
     apns_device_token: str | None = Field(default=None, max_length=255, pattern=r"^[A-Za-z0-9_\-\[\]:.]+$")
 
 
+class DeleteAccountPayload(BaseModel):
+    """Closing an account needs the current password: a stolen access token alone can't."""
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=1, max_length=128)
+
+
 class AdminUserUpdatePayload(BaseModel):
     # Unknown fields are refused, so a typo or a crafted body can't reach the model.
     model_config = ConfigDict(extra="forbid")

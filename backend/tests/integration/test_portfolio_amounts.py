@@ -276,3 +276,33 @@ async def test_portfolio_detail_lists_my_copies(client, session):
     assert copy["positions"] == 2 and P(copy["cost_basis"]) == P("1000.00")
     other = await auth_headers(session, await _user(session))
     assert (await client.get(f"/portfolios/{portfolio.id}", headers=other)).json()["my_copies"] == []
+
+
+# ── Loopholes closed by the security audit ──────────────────────────────────
+
+class TestStartOnlyThroughAPreview:
+
+    async def test_join_with_an_account_needs_a_preview(self, client, session):
+        """An empty copy on an account would skip the minimum to start (adds need only $10)."""
+        from tests.integration.test_trade_safety import _connection, _portfolio
+        user = await _user(session)
+        portfolio = await _portfolio(session, {"AAPL": 100})
+        conn = await _connection(session, user)
+        headers = await auth_headers(session, user)
+        resp = await client.post("/portfolios/join", headers=headers,
+                                 json={"portfolio_id": portfolio.id, "brokerage_connection_id": conn.id})
+        assert resp.status_code == 400 and resp.json()["code"] == "PREVIEW_REQUIRED"
+        rows = (await session.execute(select(UserPortfolio).where(UserPortfolio.user_id == user.id))).all()
+        assert rows == []
+
+    async def test_a_start_confirmed_after_the_portfolio_went_private_is_refused(self, client, session):
+        from tests.integration.test_trade_safety import BROKER, _confirm, _join_preview
+        user = await _user(session)
+        portfolio, _, headers, resp = await _join_preview(client, session, user)
+        token = resp.json()["batch_token"]
+        assert token
+        portfolio.is_active = False
+        await session.commit()
+        out = await _confirm(client, headers, token)
+        assert out.status_code == 409 and out.json()["code"] == "PORTFOLIO_UNAVAILABLE"
+        assert BROKER.calls == []

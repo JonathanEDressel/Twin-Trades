@@ -224,7 +224,7 @@ class TestLockout:
         auth_db = AuthDbContext(session)
         old = datetime.now(timezone.utc) - timedelta(minutes=14)
         for _ in range(10):
-            await auth_db.insert_login_audit(user.id, "203.0.113.9", "test", False, "bad_password")
+            await auth_db.insert_login_audit(user.id, "127.0.0.1", "test", False, "bad_password")
         await session.flush()
         # Back-date the failures that caused the lock to just inside the window.
         for row in (await session.execute(select(LoginAudit).where(LoginAudit.user_id == user.id))).scalars():

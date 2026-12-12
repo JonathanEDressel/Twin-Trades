@@ -19,7 +19,7 @@ from app.models.SubscriptionModel import (
 )
 from app.services import GooglePlayService as gps
 from app.services.SubscriptionService import SubscriptionService
-from tests.helpers import auth_headers
+from tests.helpers import auth_headers, delete_me
 from tests.integration.test_trade_safety import _user
 
 MONTHLY = "com.twintrades.app.monthly"
@@ -616,7 +616,7 @@ async def test_deleting_the_account_cancels_google_subscriptions(client, session
     headers = await auth_headers(session, user)
     token = play.subscription()
     await _verify(client, headers, token)
-    assert (await client.delete("/users/me", headers=headers)).status_code == 200
+    assert (await delete_me(client, session, user, headers)).status_code == 200
     assert ("cancel", token) in play.calls
     assert (await _row(session, token)).status == SubscriptionStatus.cancelled
 
@@ -628,7 +628,7 @@ async def test_account_deletion_waits_when_google_cannot_be_asked(client, sessio
     token = play.subscription()
     await _verify(client, headers, token)
     play.down = True
-    assert (await client.delete("/users/me", headers=headers)).status_code == 503
+    assert (await delete_me(client, session, user, headers)).status_code == 503
     fresh = (await session.execute(select(User).where(User.id == user.id)
                                    .execution_options(populate_existing=True))).scalar_one()
     assert fresh.deleted_at is None and fresh.is_active
@@ -672,8 +672,61 @@ async def test_a_token_google_refuses_doesnt_block_account_deletion(client, sess
     async def refused(product_id, tok):
         raise BadRequestError("Google Play could not verify the purchase")
     play.cancel_subscription = refused
-    assert (await client.delete("/users/me", headers=headers)).status_code == 200
+    assert (await delete_me(client, session, user, headers)).status_code == 200
     fresh = (await session.execute(select(User).where(User.id == user.id)
                                    .execution_options(populate_existing=True))).scalar_one()
     assert fresh.deleted_at is not None
     assert (await _row(session, token)).status == SubscriptionStatus.cancelled
+
+
+# ── Refunds, testers and the weekly lifetime check (security audit) ─────────
+
+async def test_a_voided_lifetime_ends_even_if_google_still_reports_it_bought(client, session, play):
+    user = await _payer(session)
+    headers = await auth_headers(session, user)
+    token = play.lifetime()
+    assert (await _verify(client, headers, token, product=LIFETIME)).status_code == 200
+    order = play.products[token]["orderId"]           # purchaseState stays 0 (bought)
+    void = {"voidedPurchaseNotification": {"purchaseToken": token, "orderId": order, "productType": 2}}
+    assert (await _hook(client, _push(void))).json()["outcome"] == "revoked"
+    assert (await _row(session, token)).status == SubscriptionStatus.expired
+    # Verifying it again can't bring it back.
+    assert (await _verify(client, headers, token, product=LIFETIME)).status_code == 400
+    assert (await _row(session, token)).status == SubscriptionStatus.expired
+    # Nor can a later notice that re-reads Google's answer.
+    again = {"oneTimeProductNotification": {"notificationType": 1, "purchaseToken": token, "sku": LIFETIME}}
+    await _hook(client, _push(again))
+    assert (await _row(session, token)).status == SubscriptionStatus.expired
+
+
+async def test_a_voided_lifetime_ends_when_google_no_longer_knows_the_token(client, session, play):
+    user = await _payer(session)
+    token = play.lifetime()
+    await _verify(client, await auth_headers(session, user), token, product=LIFETIME)
+    del play.products[token]
+    void = {"voidedPurchaseNotification": {"purchaseToken": token, "orderId": "GPA.gone", "productType": 2}}
+    assert (await _hook(client, _push(void))).json()["outcome"] == "revoked"
+    assert (await _row(session, token)).status == SubscriptionStatus.expired
+
+
+async def test_tester_purchases_are_refused_in_production(client, session, play, monkeypatch):
+    monkeypatch.setattr(settings, "ENV", "production")
+    user = await _payer(session)
+    token = play.subscription(test=True)
+    resp = await _verify(client, await auth_headers(session, user), token)
+    assert resp.status_code == 400
+    assert await _row(session, token) is None
+
+
+async def test_lifetime_rows_are_rechecked_weekly(client, session, play, monkeypatch):
+    from app.models.SubscriptionModel import SubscriptionPlan
+    user = await _payer(session)
+    token = play.lifetime()
+    await _verify(client, await auth_headers(session, user), token, product=LIFETIME)
+    play.products[token]["purchaseState"] = 1            # Google cancelled it; the notice was missed
+    # Make every active lifetime row due today (the real rule spreads them by id).
+    monkeypatch.setattr(SubscriptionService, "_lifetime_due_today", staticmethod(
+        lambda: (Subscription.plan == SubscriptionPlan.lifetime) & (Subscription.status == SubscriptionStatus.active)))
+    await SubscriptionService(session).reconcile_google_due()
+    await session.commit()
+    assert (await _row(session, token)).status == SubscriptionStatus.expired

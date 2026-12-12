@@ -5,13 +5,14 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import jwt
+from sqlalchemy import select
 import pytest
 
 from app.controllers.AuthDbContext import AuthDbContext
 from app.helper.Config import settings
 from app.middleware.RateLimiters import limiter
 from app.helper.Security import Security, JWT_AUDIENCE, JWT_ISSUER
-from app.models.UserModel import User, UserRole
+from app.models.UserModel import LoginAudit, User, UserRole
 from tests.helpers import auth_headers, start_session, with_step_up
 
 PASSWORD = "Correct-Horse1!"
@@ -160,10 +161,32 @@ class TestLogin:
         user = await _user(session)
         auth_db = AuthDbContext(session)
         for _ in range(10):
-            await auth_db.insert_login_audit(user.id, "203.0.113.9", "test", False)
+            await auth_db.insert_login_audit(user.id, "127.0.0.1", "test", False)
         await session.commit()
-        # Even the correct password is refused while the account is locked.
+        # Even the correct password is refused from the address that failed.
         assert (await _login(client, user)).status_code == 401
+
+    async def test_failures_from_other_ips_dont_lock_out_the_owner(self, client, session):
+        """Someone who knows the email can't keep the owner out by failing from other addresses."""
+        admin = await _user(session, role=UserRole.admin)
+        auth_db = AuthDbContext(session)
+        for i in range(60):
+            await auth_db.insert_login_audit(admin.id, f"203.0.113.{i % 50}", "test", False, "bad_password")
+        await session.commit()
+        assert (await _login(client, admin)).status_code == 200
+
+    async def test_many_failures_slow_every_attempt_down(self, client, session, monkeypatch):
+        from app.services import AuthService as auth_module
+        monkeypatch.setattr(auth_module, "THROTTLE_STEP_SECONDS", 0.25)
+        monkeypatch.setattr(auth_module, "THROTTLE_MAX_SECONDS", 3.0)
+        user = await _user(session)
+        auth_db = AuthDbContext(session)
+        for i in range(30):
+            await auth_db.insert_login_audit(user.id, f"198.51.100.{i}", "test", False, "bad_password")
+        await session.commit()
+        with patch("app.services.AuthService.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            assert (await _login(client, user)).status_code == 200
+        sleep.assert_awaited_once_with(3.0)        # 21 over the limit: capped
 
 
 class TestPasswordReset:
@@ -245,10 +268,21 @@ class TestStepUp:
         resp = await client.post("/auth/step-up", json={"code": "123456"}, headers=headers)
         assert resp.status_code == 403
 
-    async def test_delete_account_needs_only_the_session(self, client, session):
+    async def test_delete_account_needs_the_password(self, client, session):
+        """A stolen access token alone can't close the account."""
         user = await _user(session)
         headers = await auth_headers(session, user)
-        assert (await client.delete("/users/me", headers=headers)).status_code == 200
+        assert (await client.delete("/users/me", headers=headers)).status_code == 422
+        wrong = await client.request("DELETE", "/users/me", json={"current_password": "Wrong-pass1!"}, headers=headers)
+        assert wrong.status_code == 400
+        await session.refresh(user)
+        assert user.deleted_at is None and user.is_active
+        reasons = (await session.execute(select(LoginAudit.reason).where(LoginAudit.user_id == user.id))).scalars().all()
+        assert reasons == ["bad_password_delete"]          # counts toward the lockout
+        ok = await client.request("DELETE", "/users/me", json={"current_password": PASSWORD}, headers=headers)
+        assert ok.status_code == 200
+        await session.refresh(user)
+        assert user.deleted_at is not None
 
     async def test_admin_delete_needs_a_step_up(self, client, session):
         admin = await _user(session, role=UserRole.ultimate_admin)

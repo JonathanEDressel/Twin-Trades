@@ -64,19 +64,21 @@ There are three roles, stored in `users.role` (enum `UserRole`).
 Inherits all `user` permissions, plus:
 - Access to the Admin section of the app
 - Can view, create, edit, toggle visibility (public/private), and delete portfolios (only ones nobody has ever followed: otherwise `409`, make it private instead, so followers' copies and history are kept)
-- Can view all users (paginated), edit user fields (`role`, `is_active`, `subscription_exempt`)
+- Can view all users (paginated), edit user fields (`is_active`, `subscription_exempt`, `sim_trading_enabled`, a regular user's email and password)
 - Can remove a user from a portfolio
 - Can view the admin changelog (audit log)
 - Can view server error logs
 - Can view revenue statistics (MRR, total revenue, active subscriptions)
-- **Cannot** promote another user to `ultimate_admin`
+- **Cannot** change anyone's role (only `ultimate_admin` can), so one admin can't take over a regular account and promote it
 - **Cannot** edit or delete an `ultimate_admin` account
-- **Cannot** change another admin's email, password, role or active status (only `ultimate_admin` can)
+- **Cannot** change another admin's email, password or active status (only `ultimate_admin` can)
 - Nobody can change their own password, role or active status through `/admin/users/{id}`
-- A password set by an admin forces `must_change_password`; changing a user's email, password, role or active status signs them out everywhere (`token_version` bump plus refresh-token revocation)
+- A password set by an admin forces `must_change_password`, and so does promoting a user to an admin role or resetting their 2FA (whoever holds the old password can't enrol an authenticator first); changing a user's email, password, role or active status signs them out everywhere (`token_version` bump plus refresh-token revocation)
 - Change-log `detail` records which fields changed (and role/flag values), never emails or passwords
+- Alert emails (`services/AccountAlertService.py`, best effort, only with SMTP): an admin changing someone's email or password tells the *previous* address; any role change tells every active site admin; turning 2FA on tells the account
+- `GET /admin/users/{id}` shows a deleted account to site admins only (404 for admins)
 - Every `/admin*` route needs an admin role **and** a two-factor-verified session (`require_admin`): an authenticator app (TOTP) set up on the account and proven in this session within the last 12 hours. Without it: `403 MFA_ENROLL_REQUIRED` / `MFA_REQUIRED`.
-- Sensitive admin actions also need a fresh authenticator code (step-up, `X-Step-Up-Token`, single use): user edit, delete, export, erase and 2FA reset; portfolio delete, holdings replace, remove a user from a portfolio; draft publish; subscription cancel. Anything else asks for nothing more than the 2FA session. The mobile app's own actions (including deleting your own account) never ask for step-up.
+- Sensitive admin actions also need a fresh authenticator code (step-up, `X-Step-Up-Token`, single use): user edit, delete, export, erase and 2FA reset; portfolio delete, holdings replace, remove a user from a portfolio; draft publish; subscription cancel. Anything else asks for nothing more than the 2FA session. The mobile app's own actions never ask for step-up; deleting your own account asks for the current password instead.
 
 ### `ultimate_admin` — Site Admin
 Inherits all `admin` permissions, plus:
@@ -144,7 +146,7 @@ Every product on sale is unlimited, so none of this limits anyone today; it stay
 - Exempt users and unlimited products have no limit.
 
 ### Subscription-gated features
-A subscription gives access while it is `active`, in `grace_period`, or `cancelled` with `expires_at` still ahead (`SubscriptionDbContext.find_active_for_user`). Checked by `EntitlementService`:
+A subscription gives access while it is `active` (until 3 days past `expires_at`), in `grace_period` (until 30 days past), or `cancelled` with `expires_at` still ahead (`SubscriptionDbContext.find_active_for_user`); lifetime rows have no expiry. So a missed store notification can't leave access on forever. A refunded or charged-back Google lifetime purchase (voided notice) is expired whatever Google later reports and can't be verified again; Apple and Google lifetime rows are re-checked once a week (spread by id). Google license-tester purchases and Apple Family Sharing copies are refused in production. Checked by `EntitlementService`:
 - Joining a portfolio (`POST /portfolios/join`, `initial_buy`), which also needs a free slot
 - Adding money (`add_funds`), which needs the user to be within their plan
 
@@ -333,7 +335,7 @@ Short-lived 6-digit codes. `purpose` is either `"login_2fa"` or `"password_reset
 SHA-256 hashed. 30-day TTL. Rotation on every use (old token revoked, new one issued). All tokens for a user are revoked on logout or password change. `mfa_verified_at` marks a session (family) that proved two-factor; rotation carries it over, and it counts for 12 hours.
 
 #### `login_audits`
-Immutable log of all login attempts (success and failure) with IP, user agent and, for failures, `reason` (`unknown_user` | `bad_password` | `bad_totp` | `inactive` | `locked`). Ten counted failures in 15 minutes lock the account (five for admin roles; wrong authenticator or recovery codes count); attempts refused *because* it is locked (`reason = locked`) don't count, so the lock ends with its window. Indexed on (`ip_address`, `created_at`) for `SecurityAlerts`.
+Immutable log of all login attempts (success and failure) with IP, user agent and, for failures, `reason` (`unknown_user` | `bad_password` | `bad_totp` | `inactive` | `locked`). Ten counted failures in 15 minutes from one IP lock the account **for that IP** (five for admin roles; wrong authenticator or recovery codes and wrong passwords on account deletion (`bad_password_delete`) count); attempts refused *because* it is locked (`reason = locked`) don't count, so the lock ends with its window. Failures from other IPs never lock the owner out (anyone knowing an admin's email could otherwise keep them out); past the limit across all IPs, every attempt is slowed (`AuthService.throttle`, 0.25 s per extra failure, at most 3 s) but a correct password still gets in. Indexed on (`ip_address`, `created_at`) for `SecurityAlerts`.
 
 ---
 
@@ -343,7 +345,7 @@ Immutable log of all login attempts (success and failure) with IP, user agent an
 1. User browses the Marketplace — sees all `is_active` portfolios they have not yet joined.
 2. User taps "Join" — `POST /portfolios/join` is called. Subscription is validated server-side.
 3. A `UserPortfolio` row is inserted (`left_at = null`).
-4. Joining with money goes through the trade flow instead: `POST /trades/preview` (`kind: initial_buy`, amount, brokerage connection) then swipe-to-confirm. The membership is created when the batch is confirmed. `POST /portfolios/join` with an amount returns `400 PREVIEW_REQUIRED`.
+4. Joining with money goes through the trade flow instead: `POST /trades/preview` (`kind: initial_buy`, amount, brokerage connection) then swipe-to-confirm. The membership is created when the batch is confirmed. `POST /portfolios/join` with an amount or a `brokerage_connection_id` returns `400 PREVIEW_REQUIRED` (an empty copy on an account would skip `min_investment`); joins lock the user row. Confirming an `initial_buy` re-checks that the portfolio is still public (`409 PORTFOLIO_UNAVAILABLE`).
 5. User's Dashboard now shows the portfolio card.
 6. To delete a portfolio from one account, the user taps its copy's delete button. Without selling: `DELETE /portfolios/{id}/leave?membership_id=` sets `left_at` on that copy only (no `membership_id`: every copy) and cancels that copy's deferred buys; the shares stay in the account. With selling: a `full_sell` preview with `brokerage_connection_id` (only that account's copy; without it, every copy), swiped, and the copy closes once every sale fills.
 7. The minimum to start is the `min_investment` app setting (default $100, `GET/PUT /admin/settings`). Adding money (`add_funds`) buys toward targets without selling; it needs at least $10, goes through preview + swipe, and only ever touches the copy's own `membership_positions`. Money never comes out of part of a copy: `withdraw` previews are refused with `400 WITHDRAW_NOT_ALLOWED`, and so is confirming a withdraw batch previewed earlier; the only way out is deleting the copy and choosing to sell. A user may copy one portfolio in several brokerage accounts but only once per account: a second `initial_buy` preview for an account with an open copy is `409`, and at confirm `_create_membership` locks the account's `brokerage_connections` row (`FOR UPDATE`) before checking, so two reviews confirmed at once make one copy. With several copies of one portfolio, `brokerage_connection_id` picks which.
@@ -505,7 +507,8 @@ When `must_change_password = true` the access token is issued with `scope: "chan
 All three lockfiles are committed and CI installs exactly them (`poetry sync`, `npm ci`). `.github/workflows/ci.yml` runs the tests, `pip-audit` (fails on any known vulnerability), `tsc` and `npm audit` (mobile: fails on critical; the remaining highs ship with Expo SDK 54's tooling), and for `admin/`: typecheck, lint, tests, build (fails on source maps, inline scripts or secret-looking values, `scripts/check-dist.mjs`) and `npm audit --audit-level=high`. Never run `npm audit fix` in `frontend/`: it nests a second `react-native` (0.89) under `node_modules/react-native/` and breaks the bundle; upgrade through `npx expo install` instead. Dependabot (`.github/dependabot.yml`) opens weekly updates, except for `robin-stocks` and `fidelity-trader-api`, whose upgrades are reviewed by hand.
 
 ### Startup checks
-- `Config.validate_settings` refuses to start on a short/weak `JWT_SECRET`, an unknown `ENV`, a `FRONTEND_URL` or `ADMIN_ORIGIN` that isn't an exact origin, or in production a weak `DB_PASSWORD`, `DB_ECHO` on, a non-https `API_BASE_URL` or `ADMIN_ORIGIN`.
+- `Config.validate_settings` refuses to start on a short/weak `JWT_SECRET`, a missing or unknown `ENV` (it has no default), a `FRONTEND_URL` or `ADMIN_ORIGIN` that isn't an exact origin, or in production a weak `DB_PASSWORD`, `DB_ECHO` on, a non-https `API_BASE_URL` or `ADMIN_ORIGIN`, or `TRUSTED_PROXY_IPS` containing `*`.
+- `scripts.seed_test_users` runs only with `ENV=development` and a local `DB_HOST` (`--i-know` overrides the host check): it creates a known-password admin.
 - CORS (`Config.cors_origins`): exactly `FRONTEND_URL` and `ADMIN_ORIGIN` (plus localhost dev ports in development), no wildcards, no credentials (no cookies are used), only the methods and headers the apps send (`Authorization`, `Content-Type`, `Accept`, `X-Step-Up-Token`, `X-Request-ID`, `X-Device-Key`). Missing KMS, in-memory rate limits or no trusted proxies are logged as warnings in production.
 - API docs (`/docs`, `/openapi.json`) exist only when `ENV=development`.
 - `python -m scripts.seed_test_users` (development only, `--remove` to undo) adds `test_*` users at `@example.com` (password `TestUser!2026`) with subscriptions, placeholder linked accounts, portfolio copies and order batches for the admin screens; run `scripts.seed_demo_portfolios` first.
@@ -558,7 +561,7 @@ Every login attempt (success or failure) is written to `login_audits` with IP ad
 | PATCH | `/users/me` | Bearer | Update own profile |
 | GET | `/users/me/trading` | Bearer | Live-trading and simulated-trading switches |
 | PUT | `/users/me/trading` | Bearer | No longer changes anything: sending a different live-trading value is `403` (site admins set it) |
-| DELETE | `/users/me` | Bearer | Delete own account |
+| DELETE | `/users/me` | Bearer + `{current_password}` | Delete own account (a wrong password counts as a failed sign-in) |
 
 ### Portfolios — `/portfolios`
 | Method | Path | Auth | Subscription? | Purpose |

@@ -252,3 +252,103 @@ class TestChangeLog:
         assert "email changed" in row.detail
         assert "password changed" in row.detail
         assert "role: user -> admin" in row.detail
+
+
+class TestOnlySiteAdminsChangeRoles:
+    """One admin can't mint another: only a site admin grants or removes admin rights."""
+
+    async def test_admin_cannot_promote_a_user(self, client, session):
+        actor = await _user(session, UserRole.admin)
+        target = await _user(session)
+        resp = await _patch(client, session, actor, target, {"role": "admin"})
+        assert resp.status_code == 403
+        await session.refresh(target)
+        assert target.role == UserRole.user
+
+    async def test_admin_cannot_take_over_then_promote(self, client, session):
+        actor = await _user(session, UserRole.admin)
+        target = await _user(session)
+        resp = await _patch(client, session, actor, target,
+                            {"email": f"{uuid.uuid4().hex[:8]}@example.org", "password": ADMIN_SET_PASSWORD,
+                             "role": "admin"})
+        assert resp.status_code == 403
+        await session.refresh(target)
+        assert target.role == UserRole.user and Security.verify_password(PASSWORD, target.password_hash)
+
+    async def test_site_admin_promotes_and_the_password_must_change_before_2fa(self, client, session):
+        actor = await _user(session, UserRole.ultimate_admin)
+        target = await _user(session)
+        assert (await _patch(client, session, actor, target, {"role": "admin"})).status_code == 200
+        await session.refresh(target)
+        assert target.role == UserRole.admin and target.must_change_password
+
+        login = await client.post("/auth/login", json={"email": target.email, "password": PASSWORD})
+        assert login.status_code == 200
+        restricted = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        # Whoever only knows the old password can't enrol an authenticator.
+        assert (await client.post("/auth/mfa/totp/setup", headers=restricted)).status_code == 403
+
+    async def test_reset_mfa_forces_a_password_change(self, client, session):
+        actor = await _user(session, UserRole.ultimate_admin)
+        target = await _user(session, UserRole.admin)
+        assert (await _patch(client, session, actor, target, {"reset_mfa": True})).status_code == 200
+        await session.refresh(target)
+        assert target.must_change_password
+
+    async def test_demotion_doesnt_force_a_password_change(self, client, session):
+        actor = await _user(session, UserRole.ultimate_admin)
+        target = await _user(session, UserRole.admin)
+        assert (await _patch(client, session, actor, target, {"role": "user"})).status_code == 200
+        await session.refresh(target)
+        assert not target.must_change_password
+
+
+class TestAccountAlerts:
+
+    async def test_previous_address_told_when_an_admin_changes_email_or_password(self, client, session, monkeypatch):
+        from unittest.mock import AsyncMock, patch
+        from app.helper.Config import settings
+        monkeypatch.setattr(settings, "SMTP_HOST", "smtp.test")
+        actor = await _user(session, UserRole.admin)
+        target = await _user(session)
+        old_email = target.email
+        new_email = f"{uuid.uuid4().hex[:8]}@example.org"
+        with patch("app.integrations.Mailer.send_email", new_callable=AsyncMock) as mail:
+            resp = await _patch(client, session, actor, target, {"email": new_email, "password": ADMIN_SET_PASSWORD})
+        assert resp.status_code == 200
+        (to, subject, body), _ = mail.await_args
+        assert to == old_email
+        assert new_email not in body and ADMIN_SET_PASSWORD not in body
+
+    async def test_site_admins_told_about_role_changes(self, client, session, monkeypatch):
+        from unittest.mock import AsyncMock, patch
+        from app.helper.Config import settings
+        monkeypatch.setattr(settings, "SMTP_HOST", "smtp.test")
+        actor = await _user(session, UserRole.ultimate_admin)
+        target = await _user(session)
+        with patch("app.integrations.Mailer.send_email", new_callable=AsyncMock) as mail:
+            assert (await _patch(client, session, actor, target, {"role": "admin"})).status_code == 200
+        recipients = {call.args[0] for call in mail.await_args_list}
+        assert actor.email in recipients
+        assert all("role" in call.args[1] for call in mail.await_args_list)
+
+    async def test_a_failing_mailer_doesnt_fail_the_edit(self, client, session, monkeypatch):
+        from unittest.mock import AsyncMock, patch
+        from app.helper.Config import settings
+        monkeypatch.setattr(settings, "SMTP_HOST", "smtp.test")
+        actor = await _user(session, UserRole.ultimate_admin)
+        target = await _user(session)
+        with patch("app.integrations.Mailer.send_email", new=AsyncMock(side_effect=OSError("down"))):
+            assert (await _patch(client, session, actor, target, {"role": "admin"})).status_code == 200
+
+
+class TestDeletedAccountDetail:
+
+    async def test_only_site_admins_see_a_deleted_account(self, client, session):
+        from datetime import datetime, timezone
+        admin = await _user(session, UserRole.admin)
+        site_admin = await _user(session, UserRole.ultimate_admin)
+        gone = await _user(session, deleted_at=datetime.now(timezone.utc), is_active=False)
+        url = f"/admin/users/{gone.id}"
+        assert (await client.get(url, headers=await auth_headers(session, admin))).status_code == 404
+        assert (await client.get(url, headers=await auth_headers(session, site_admin))).status_code == 200

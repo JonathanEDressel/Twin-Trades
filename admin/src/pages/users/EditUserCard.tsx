@@ -15,7 +15,8 @@ import type { AdminUserDetail, AdminUserUpdate } from '@/models/Admin';
  * The UI mirrors the server's rules so admins aren't offered what will be
  * refused; the server is still the only thing that decides:
  * - an admin can't change a site admin account at all;
- * - an admin can't change another admin's email, password, role or active status;
+ * - an admin can't change another admin's email, password or active status;
+ * - only a site admin changes roles (the picker is hidden for admins);
  * - nobody changes their own password, role or active status here;
  * - live trading and 2FA resets are for site admins.
  */
@@ -83,7 +84,7 @@ export function EditUserCard({ user, isSelf, isSiteAdmin, onSaved, onResetMfa }:
         {readOnly ? (
           <Alert className="mb-4">Only a site admin can change a site admin account.</Alert>
         ) : lockSensitive ? (
-          <Alert className="mb-4">Only a site admin can change another admin's email, password, role or active status.</Alert>
+          <Alert className="mb-4">Only a site admin can change another admin's email, password or active status.</Alert>
         ) : null}
         <form
           className="grid gap-4"
@@ -108,12 +109,12 @@ export function EditUserCard({ user, isSelf, isSiteAdmin, onSaved, onResetMfa }:
             <Field label="Email" htmlFor="email">
               <Input id="email" type="email" disabled={lockSensitive} value={form.email} onChange={(e) => set('email', e.target.value)} />
             </Field>
-            {!isSelf ? (
-              <Field label="Role" htmlFor="role">
-                <Select id="role" disabled={lockSensitive} value={form.role} onChange={(e) => set('role', e.target.value as UserRole)}>
+            {!isSelf && isSiteAdmin ? (
+              <Field label="Role" htmlFor="role" hint="Making someone an admin asks them for a new password, then 2FA setup.">
+                <Select id="role" value={form.role} onChange={(e) => set('role', e.target.value as UserRole)}>
                   <option value="user">User</option>
                   <option value="admin">Admin</option>
-                  {isSiteAdmin || user.role === 'ultimate_admin' ? <option value="ultimate_admin">Site admin</option> : null}
+                  <option value="ultimate_admin">Site admin</option>
                 </Select>
               </Field>
             ) : null}

@@ -45,6 +45,12 @@ def get_signed_data_verifier() -> SignedDataVerifier:
     )
 
 
+class RevokedTransactionError(BadRequestError):
+    """Apple says the purchase was refunded or revoked."""
+    def __init__(self):
+        super().__init__("This purchase was refunded or revoked")
+
+
 class StorekitService:
 
     async def verify_transaction(self, transaction_id: str) -> dict:
@@ -70,7 +76,7 @@ class StorekitService:
         if payload.transactionId != transaction_id:
             raise BadRequestError("Apple returned a different transaction")
         if payload.revocationDate is not None:
-            raise BadRequestError("This purchase was refunded or revoked")
+            raise RevokedTransactionError()
         return _transaction(payload)
 
     async def verify_notification(self, signed_payload: str) -> dict:
@@ -138,6 +144,8 @@ def _transaction(payload) -> dict:
         "expiresDate": payload.expiresDate,
         "revocationDate": payload.revocationDate,
         "appAccountToken": payload.appAccountToken,
+        # PURCHASED or FAMILY_SHARED (a family member's purchase carries no account token).
+        "inAppOwnershipType": getattr(payload, "rawInAppOwnershipType", None),
     }
 
 

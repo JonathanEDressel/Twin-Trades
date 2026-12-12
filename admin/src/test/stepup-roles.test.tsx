@@ -87,7 +87,8 @@ describe('role-gated pages', () => {
     expect(screen.queryByRole('button', { name: 'Export data' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete account' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Live trading')).not.toBeInTheDocument();
-    expect(within(screen.getByLabelText('Role')).queryByRole('option', { name: 'Site admin' })).not.toBeInTheDocument();
+    // Only a site admin changes roles: the picker isn't shown to an admin at all.
+    expect(screen.queryByLabelText('Role')).not.toBeInTheDocument();
   });
 
   it('shows site-admin actions to a site admin', async () => {

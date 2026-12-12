@@ -285,6 +285,12 @@ class TradeBatchService:
             entitlements = EntitlementService(self.session)
             if batch.kind == TradeBatchKind.initial_buy:
                 await entitlements.assert_can_start(user, batch.portfolio_id)
+                # An admin may have made it private since the preview: nobody new starts it.
+                public = (await self.session.execute(
+                    select(Portfolio.is_active).where(Portfolio.id == batch.portfolio_id))).scalar_one_or_none()
+                if not public:
+                    raise AppError(409, "This portfolio isn't available to start any more.",
+                                   code="PORTFOLIO_UNAVAILABLE")
             else:
                 await entitlements.assert_within_limit(user)
 

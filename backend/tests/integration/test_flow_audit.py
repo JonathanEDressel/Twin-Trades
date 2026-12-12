@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from app.jobs.ReconcileOrders import run_reconciliation
 from app.models.OrderModel import BatchOrderStatus, MembershipPosition, TradeBatch, TradeBatchOrder, TradeBatchStatus
 from app.models.PortfolioModel import UserPortfolio
-from tests.helpers import auth_headers
+from tests.helpers import auth_headers, delete_me
 from tests.integration.test_trade_safety import (
     BROKER, _confirm, _connection, _event, _fresh_broker, _membership, _portfolio, _preview, _user,  # noqa: F401
 )
@@ -148,6 +148,6 @@ class TestRecovery:
         conn = await _connection(session, user)
         m = await _membership(session, user, portfolio, conn, {"AAPL": 1})
         headers = await auth_headers(session, user)
-        resp = await client.delete("/users/me", headers=headers)
+        resp = await delete_me(client, session, user, headers)
         assert resp.status_code in (200, 204), resp.text
         assert (await _membership_row(session, m.id)).left_at is not None

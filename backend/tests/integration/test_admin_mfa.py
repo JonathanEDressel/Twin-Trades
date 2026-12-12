@@ -206,7 +206,7 @@ class TestLockoutThresholds:
 
     async def _fail(self, session, user, n):
         for _ in range(n):
-            session.add(LoginAudit(user_id=user.id, ip_address="203.0.113.9", user_agent="t",
+            session.add(LoginAudit(user_id=user.id, ip_address="127.0.0.1", user_agent="t",
                                    success=False, reason="bad_password"))
         await session.commit()
 

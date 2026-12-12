@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.helper.Database import get_session
 from app.middleware.AuthMiddleware import get_current_user
 from app.middleware.RateLimiters import otp_limiter, otp_user_limiter
-from app.schemas.User import UserResponse, UserUpdatePayload
+from app.schemas.User import DeleteAccountPayload, UserResponse, UserUpdatePayload
 from app.schemas.TradeBatch import TradingSettingsPayload, TradingSettingsResponse
 from app.services.UserService import UserService
 
@@ -26,8 +26,10 @@ async def update_me(body: UserUpdatePayload, current_user=Depends(get_current_us
 @router.delete("/me")
 @otp_limiter
 @otp_user_limiter
-async def delete_me(request: Request, current_user=Depends(get_current_user), session: AsyncSession = Depends(get_session)):
-    await UserService(session).delete_self(current_user.id)
+async def delete_me(request: Request, body: DeleteAccountPayload, current_user=Depends(get_current_user),
+                    session: AsyncSession = Depends(get_session)):
+    ip = request.client.host if request.client else None
+    await UserService(session).delete_self(current_user, body.current_password, ip, request.headers.get("user-agent"))
     return {"message": "Account deleted successfully"}
 
 

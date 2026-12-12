@@ -42,8 +42,10 @@ async def get_user(
     current_user=Depends(require_admin("admin", "ultimate_admin")),
     session: AsyncSession = Depends(get_session)
 ):
-    """One account with its full email and phone (lists show them masked)."""
-    return await AdminService(session).get_user_detail(user_id)
+    """One account with its full email and phone (lists show them masked). A deleted
+    account is shown to site admins only, as in the list."""
+    return await AdminService(session).get_user_detail(
+        user_id, include_deleted=current_user.role.value == "ultimate_admin")
 
 
 @router.patch("/users/{user_id}", response_model=UserResponse)

@@ -155,16 +155,19 @@ class AuthDbContext:
         self.session.add(audit)
         await self.session.flush()
 
-    async def count_failed_logins_since(self, user_id: int, since: datetime) -> int:
-        result = await self.session.execute(
-            select(func.count(LoginAudit.id)).where(
-                LoginAudit.user_id == user_id,
-                LoginAudit.success.is_(False),
-                # Attempts made while already locked don't extend the lock.
-                or_(LoginAudit.reason.is_(None), LoginAudit.reason != "locked"),
-                LoginAudit.created_at >= since,
-            )
-        )
+    async def count_failed_logins_since(self, user_id: int, since: datetime, ip: str | None = None,
+                                        by_ip: bool = False) -> int:
+        """Failed attempts on the account since `since`; with by_ip, only those from `ip`."""
+        conditions = [
+            LoginAudit.user_id == user_id,
+            LoginAudit.success.is_(False),
+            # Attempts made while already locked don't extend the lock.
+            or_(LoginAudit.reason.is_(None), LoginAudit.reason != "locked"),
+            LoginAudit.created_at >= since,
+        ]
+        if by_ip:
+            conditions.append(LoginAudit.ip_address.is_(None) if ip is None else LoginAudit.ip_address == ip)
+        result = await self.session.execute(select(func.count(LoginAudit.id)).where(*conditions))
         return result.scalar_one()
 
     # ── OAuth state ──────────────────────────────────────────────────────────
