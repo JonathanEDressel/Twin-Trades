@@ -19,6 +19,9 @@ jobs:
       ENV: test
       JWT_SECRET: ci-only-jwt-secret-0123456789abcdef0123456789abcdef0123456789abcdef
       BROKERAGE_ENCRYPTION_KEY: 0000000000000000000000000000000000000000000000000000000000000001
+      DB_HOST: 127.0.0.1
+      DB_USER: ci
+      DB_NAME: ci
       DB_PASSWORD: ci-only
     steps:
       - uses: actions/checkout@v4

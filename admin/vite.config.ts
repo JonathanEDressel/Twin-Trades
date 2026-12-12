@@ -18,6 +18,10 @@ const SHARED = [
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // Compile every file, the shared mobile ones included, with this app's tsconfig. Otherwise
+  // Vite reads frontend/tsconfig.json, which extends expo/tsconfig.base and so needs the
+  // mobile app's node_modules (not installed in the admin CI job or a plain admin checkout).
+  tsconfig: path.resolve(here, 'tsconfig.app.json'),
   // Only VITE_* variables reach the bundle, and only VITE_API_URL and VITE_APP_ENV
   // are read (src/config.ts). Nothing secret belongs in either.
   envPrefix: 'VITE_',
